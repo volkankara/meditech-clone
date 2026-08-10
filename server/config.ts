@@ -1,0 +1,46 @@
+import { z } from "zod";
+
+const booleanString = z.enum(["true", "false"]).transform((value) => value === "true");
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  HOST: z.string().default("127.0.0.1"),
+  PORT: z.coerce.number().int().min(1).max(65535).default(4100),
+  DATABASE_URL: z.string().min(1),
+  NEXTCLOUD_URL: z.string().url(),
+  NEXTCLOUD_SERVICE_USER: z.string().min(1),
+  NEXTCLOUD_SERVICE_PASSWORD: z.string().min(1),
+  NEXTCLOUD_ADMIN_USER: z.string().min(1).optional(),
+  NEXTCLOUD_ADMIN_PASSWORD: z.string().min(1).optional(),
+  SESSION_COOKIE_NAME: z.string().min(1).default("fh_session"),
+  SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(168).default(12),
+  MAX_UPLOAD_SIZE_BYTES: z.coerce.number().int().min(5 * 1024 * 1024).default(10 * 1024 ** 3),
+  UPLOAD_CHUNK_SIZE_BYTES: z.coerce.number().int().min(5 * 1024 * 1024).max(5 * 1024 ** 3).default(10 * 1024 ** 2),
+  MAX_CONCURRENT_UPLOADS: z.coerce.number().int().min(1).max(10).default(3),
+  MAX_SHARED_SPACES_PER_USER: z.coerce.number().int().min(1).max(100).default(10),
+  DEFAULT_USER_QUOTA_BYTES: z.coerce.number().int().positive().default(50 * 1024 ** 3),
+  STORAGE_WARNING_PERCENT: z.coerce.number().int().min(1).max(99).default(80),
+  STORAGE_CRITICAL_PERCENT: z.coerce.number().int().min(1).max(99).default(90),
+  STORAGE_BLOCK_PERCENT: z.coerce.number().int().min(1).max(100).default(95),
+  ARCHIVE_ENABLED: booleanString.default(true),
+  ARCHIVE_MAX_SIZE_BYTES: z.coerce.number().int().positive().default(20 * 1024 ** 3),
+  PUBLIC_APP_URL: z.string().url(),
+  TRUST_PROXY: booleanString.default(false),
+});
+
+export type AppConfig = z.infer<typeof envSchema>;
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
+  const parsed = envSchema.safeParse(env);
+  if (!parsed.success) {
+    const details = parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join(", ");
+    throw new Error(`Geçersiz ortam ayarı: ${details}`);
+  }
+
+  if (!(parsed.data.STORAGE_WARNING_PERCENT < parsed.data.STORAGE_CRITICAL_PERCENT &&
+        parsed.data.STORAGE_CRITICAL_PERCENT < parsed.data.STORAGE_BLOCK_PERCENT)) {
+    throw new Error("Storage eşikleri warning < critical < block sırasını izlemelidir.");
+  }
+
+  return parsed.data;
+}
