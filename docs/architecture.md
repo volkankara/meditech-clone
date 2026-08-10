@@ -1,8 +1,8 @@
-# Dosya Merkezi — Mimari Kararlar
+# Buray File Hub — Mimari Kararlar
 
 ## Amaç ve sınırlar
 
-Dosya Merkezi, teknik ofis çalışanlarına Nextcloud'un klasik arayüzünü göstermeden ortak alan, üye, izin ve büyük dosya yükleme deneyimi sunar. Portal dosya baytlarını hiçbir zaman kendi veritabanına veya Nextcloud `data` dizinine yazmaz. Tüm dosya işlemleri resmi WebDAV/OCS sınırından geçer.
+Buray File Hub, şirket çalışanlarına Nextcloud'un klasik arayüzünü göstermeden ortak alan, üye, izin ve büyük dosya yükleme deneyimi sunar. Portal dosya baytlarını hiçbir zaman kendi veritabanına veya Nextcloud `data` dizinine yazmaz. Tüm dosya işlemleri resmi WebDAV/OCS sınırından geçer.
 
 İlk üretim hedefi Ubuntu 22.04 LTS, Nginx, ayrı Linux servis kullanıcıları, Node.js 22, PostgreSQL 16 ve Nextcloud 34'tür. Nextcloud 35 belgeleri “upcoming” olarak işaretlendiği için üretimde en son kararlı ana sürüm sabitlenir ve yükseltme ayrı bakım çalışması olarak ele alınır.
 
@@ -41,7 +41,7 @@ Portal `SharedSpace.nextcloudFolderId` alanında yalnızca Nextcloud referansın
 - CSRF koruması, same-origin kontrolü ve değiştirici isteklerde CSRF tokenı birlikte uygulanır.
 - Yetkilendirme URL'den gelen kimliğe güvenmez. `spaceId + session.userId` birleşimiyle üyelik/rol çözülür; sonra istenen açık izin denetlenir.
 - `VIEW`, `DOWNLOAD`, `UPLOAD`, `EDIT`, `DELETE`, `MANAGE` ayrı bitlerdir. Arayüz rolleri bu bitlerin adlandırılmış paketleridir.
-- Admin ayrı `ADMIN` rolüdür ve normal üyelik izinlerinden türetilmez.
+- Sistem yöneticisi ayrı `SYSTEM_ADMIN` rolüdür ve ortak alan içerik erişimi sağlamaz. İçerik erişimi sahiplik, şirket görünürlüğü veya üyelikten türetilir.
 
 ## Upload mimarisi
 
@@ -82,4 +82,3 @@ Kota üç katmanda uygulanır: kullanıcı limiti, ortak alan limiti ve global d
 - [Nextcloud OCS Share API](https://docs.nextcloud.com/server/latest/developer_manual/client_apis/OCS/ocs-share-api.html)
 - [Nextcloud Group Folders](https://github.com/nextcloud/groupfolders)
 - [Group Folders OpenAPI](https://raw.githubusercontent.com/nextcloud/groupfolders/master/openapi.json)
-

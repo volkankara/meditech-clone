@@ -1,7 +1,7 @@
 import vinext from "vinext";
 import { defineConfig } from "vite";
-import hostingConfig from "./.openai/hosting.json";
-import { sites } from "./build/sites-vite-plugin";
+import hostingConfig from "./.openai/hosting.json" with { type: "json" };
+import { sites } from "./build/sites-vite-plugin.ts";
 
 const SITE_CREATOR_PLACEHOLDER_DATABASE_ID =
   "00000000-0000-4000-8000-000000000000";
@@ -10,6 +10,43 @@ const { d1, r2 } = hostingConfig;
 
 // macOS Seatbelt blocks FSEvents, so Codex previews need polling for HMR.
 const isCodexSeatbeltSandbox = process.env.CODEX_SANDBOX === "seatbelt";
+
+// The local Vinext server is the only supported runtime during development.
+// Keep its browser boundary explicit as well as the Fastify API boundary.
+const localUiSecurityHeaders = {
+  "Content-Security-Policy": [
+    "default-src 'self'",
+    "base-uri 'self'",
+    "object-src 'none'",
+    "frame-ancestors 'none'",
+    "form-action 'self'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "style-src 'self' 'unsafe-inline'",
+    // Vinext/Vite development hydration and HMR require inline/eval scripts.
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+    "connect-src 'self' ws: wss:",
+    "worker-src 'self' blob:",
+  ].join("; "),
+  "Referrer-Policy": "no-referrer",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+};
+
+function localSecurityHeadersPlugin() {
+  const install = (middlewares: { use: (handler: (_request: unknown, response: { setHeader: (name: string, value: string) => void }, next: () => void) => void) => void }) => {
+    middlewares.use((_request, response, next) => {
+      for (const [name, value] of Object.entries(localUiSecurityHeaders)) response.setHeader(name, value);
+      next();
+    });
+  };
+  return {
+    name: "buray-local-security-headers",
+    configureServer(server: { middlewares: Parameters<typeof install>[0] }) { install(server.middlewares); },
+    configurePreviewServer(server: { middlewares: Parameters<typeof install>[0] }) { install(server.middlewares); },
+  };
+}
 
 const localBindingConfig = {
   main: "./worker/index.ts",
@@ -46,13 +83,16 @@ export default defineConfig(async () => {
   return {
     server: {
       ...(isCodexSeatbeltSandbox ? { watch: { useFsEvents: false, usePolling: true } } : {}),
+      headers: localUiSecurityHeaders,
       proxy: {
-        "/api": "http://127.0.0.1:4100",
-        "/healthz": "http://127.0.0.1:4100",
-        "/readyz": "http://127.0.0.1:4100",
+        "/api": { target: "http://127.0.0.1:4100", changeOrigin: false },
+        "/healthz": { target: "http://127.0.0.1:4100", changeOrigin: false },
+        "/readyz": { target: "http://127.0.0.1:4100", changeOrigin: false },
       },
     },
+    preview: { headers: localUiSecurityHeaders },
     plugins: [
+      localSecurityHeadersPlugin(),
       vinext(),
       sites(),
       cloudflare({

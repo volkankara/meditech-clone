@@ -9,7 +9,7 @@ datasource db {
 
 enum UserRole {
   USER
-  ADMIN
+  SYSTEM_ADMIN
 }
 
 enum UserStatus {
@@ -75,6 +75,8 @@ model User {
   failedLoginCount  Int         @default(0)
   lockedUntil       DateTime?
   passwordChangedAt DateTime    @default(now())
+  mustChangePassword Boolean    @default(false)
+  passwordResetPending Boolean  @default(false)
   createdAt         DateTime    @default(now())
   updatedAt         DateTime    @updatedAt
   sessions          Session[]
@@ -84,6 +86,8 @@ model User {
   publicShares      PublicShare[]
   archives          ArchiveJob[]
   activity          ActivityLog[]
+  passwordResetTokens PasswordResetToken[] @relation("PasswordResetUser")
+  createdPasswordResetTokens PasswordResetToken[] @relation("PasswordResetCreator")
 }
 
 model Session {
@@ -103,6 +107,23 @@ model Session {
   @@index([expiresAt, revokedAt])
 }
 
+model PasswordResetToken {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @db.Uuid
+  createdById String?   @db.Uuid
+  tokenHash   String    @unique @db.Char(64)
+  expiresAt   DateTime
+  usedAt      DateTime?
+  revokedAt   DateTime?
+  usedFromIp  String?   @db.VarChar(64)
+  createdAt   DateTime  @default(now())
+  user        User      @relation("PasswordResetUser", fields: [userId], references: [id], onDelete: Cascade)
+  createdBy   User?     @relation("PasswordResetCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([userId, expiresAt, usedAt, revokedAt])
+  @@index([createdAt])
+}
+
 model SharedSpace {
   id                    String             @id @default(uuid()) @db.Uuid
   name                  String             @db.VarChar(120)
@@ -118,6 +139,7 @@ model SharedSpace {
   provisioningError    String?             @db.VarChar(500)
   createdAt             DateTime           @default(now())
   updatedAt             DateTime           @updatedAt
+  closedAt              DateTime?
   deletedAt             DateTime?
   owner                 User               @relation("SpaceOwner", fields: [ownerId], references: [id], onDelete: Restrict)
   members               SpaceMember[]
@@ -126,8 +148,8 @@ model SharedSpace {
   archives              ArchiveJob[]
   activity              ActivityLog[]
 
-  @@index([ownerId, deletedAt])
-  @@index([visibility, provisioningStatus, deletedAt])
+  @@index([ownerId, closedAt, deletedAt])
+  @@index([visibility, provisioningStatus, closedAt, deletedAt])
 }
 
 model SpaceMember {
@@ -222,6 +244,7 @@ model ActivityLog {
   objectType String       @db.VarChar(80)
   objectId   String?      @db.VarChar(255)
   objectName String?      @db.VarChar(500)
+  outcome    String       @default("SUCCESS") @db.VarChar(16)
   ipAddress  String?      @db.VarChar(64)
   requestId  String?      @db.VarChar(100)
   metadata   Json?

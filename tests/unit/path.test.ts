@@ -3,6 +3,7 @@ import test from "node:test";
 import { assertAllowedFilename, encodeDavPath, normalizeRelativePath, UnsafePathError } from "../../server/lib/path.js";
 
 test("güvenli göreli yolu normalize ve segment bazında encode eder", () => {
+  assert.equal(normalizeRelativePath(""), "");
   assert.equal(normalizeRelativePath("/Proje A/Çizimler/"), "Proje A/Çizimler");
   assert.equal(encodeDavPath("Proje A/Çizimler"), "Proje%20A/%C3%87izimler");
 });
@@ -21,4 +22,3 @@ test("çalıştırılabilir dosya türlerini engeller, teknik dosyalara izin ver
     assert.doesNotThrow(() => assertAllowedFilename(value));
   }
 });
-

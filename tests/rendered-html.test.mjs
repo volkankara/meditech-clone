@@ -12,13 +12,12 @@ async function render() {
   );
 }
 
-test("Dosya Merkezi giriş yüzeyini server-render eder", async () => {
+test("Buray File Hub giriş yüzeyini server-render eder", async () => {
   const response = await render();
   assert.equal(response.status, 200);
   assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
   const html = await response.text();
-  assert.match(html, /<title>Dosya Merkezi<\/title>/i);
-  assert.match(html, /Güvenli çalışma alanı hazırlanıyor|Dosya Merkezi/);
+  assert.match(html, /<title>Buray File Hub<\/title>/i);
+  assert.match(html, /Güvenli çalışma alanı hazırlanıyor|Buray File Hub/);
   assert.doesNotMatch(html, /codex-preview|Your site is taking shape|react-loading-skeleton/i);
 });
-

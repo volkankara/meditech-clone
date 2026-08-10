@@ -10,7 +10,9 @@
 - Uzantı, gönderilen MIME ve magic-byte sonucu birlikte değerlendirilir. Çalıştırılabilir türler varsayılan olarak engellenir; liste ayardan yönetilir.
 - Her dosya endpointi önce ortak alana erişimi, sonra açık izni, son olarak dosyanın aynı Nextcloud mount kökü altında olduğunu doğrular.
 - Login ve public-link parola denemeleri IP + hesap anahtarıyla sınırlandırılır. Başarısız login artan gecikme ve geçici kilit uygular.
-- Audit logları append-only uygulama davranışına sahiptir. Parola, cookie, Basic Authorization, token ve dosya içeriği loglanmaz.
+- Audit logları uygulama endpoint'leri ve PostgreSQL trigger'ı ile append-only'dir. Parola, cookie, Basic Authorization, token ve dosya içeriği loglanmaz.
+- UI/API güvenlik başlıkları CSP, frame engeli, MIME sniffing engeli, referrer ve özellik politikalarını uygular. Kimlikli API yanıtları `no-store` taşır.
+- Session cookie `HttpOnly`, `SameSite=Strict` ve production HTTPS'te `Secure` olur. Mutasyonlar opaque CSRF tokenı ve same-origin kontrolü gerektirir.
 
 ## Tehdit sınırları
 
@@ -24,10 +26,9 @@ Group Folder yetkileri tek başına portal yetkilendirmesi sayılmaz. Portal ver
 
 ## Operasyonel kontrol listesi
 
-1. `SESSION_SECRET` en az 32 rastgele byte olmalı.
+1. Opaque oturum ve CSRF tokenları kriptografik rastgele üretilmeli; veritabanında yalnız SHA-256 hash tutulmalı.
 2. Service account mümkün olan en dar Nextcloud uygulama parolasını kullanmalı.
 3. Nginx `client_max_body_size` chunk boyutundan biraz büyük, tek dosya limitinden küçük olmalı.
 4. PM2 env dosyası `0600`, uygulama dizinleri `0750`, storage `0700/0750` olmalı.
-5. Production log seviyesi `info`; hassas headerlar redakte edilmeli.
-6. Güvenlik testleri IDOR, traversal, CSRF, login brute force, public-link expiration ve quota bypass senaryolarını kapsamalı.
-
+5. Production log seviyesi `info`; hassas header ve gövde alanları redakte edilmeli.
+6. Güvenlik testleri IDOR, traversal, CSRF, login brute force, public-link expiration, quota bypass ve append-only audit senaryolarını kapsamalı.

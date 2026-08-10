@@ -5,6 +5,7 @@ import { Permission } from "../lib/permissions.js";
 import { assertAllowedFilename, normalizeRelativePath } from "../lib/path.js";
 import type { NextcloudClient } from "../nextcloud/client.js";
 import { requireSpacePermission } from "../services/access.js";
+import { writeAudit } from "../services/audit.js";
 import { requireAuth, requireCsrf } from "../services/auth.js";
 
 const paramsSchema = z.object({ id: z.string().uuid() });
@@ -19,14 +20,17 @@ export async function fileRoutes(app: FastifyInstance, nextcloud: NextcloudClien
   app.get("/api/spaces/:id/files", { preHandler: [requireAuth] }, async (request) => {
     const { id } = paramsSchema.parse(request.params);
     const { path } = pathQuery.parse(request.query);
-    const access = await requireSpacePermission(id, request.auth!.userId, request.auth!.role, Permission.VIEW);
-    return nextcloud.listFiles(access.space.nextcloudMountPoint!, normalizeRelativePath(path));
+    const access = await requireSpacePermission(id, request.auth!.userId, Permission.VIEW);
+    const normalized = normalizeRelativePath(path);
+    const entries = await nextcloud.listFiles(access.space.nextcloudMountPoint!, normalized);
+    await writeAudit(request, { spaceId: id, action: "SPACE_FILES_VIEWED", objectType: "folder", objectName: normalized || "/", metadata: { itemCount: entries.length } });
+    return entries;
   });
 
   app.get("/api/spaces/:id/files/download", { preHandler: [requireAuth] }, async (request, reply) => {
     const { id } = paramsSchema.parse(request.params);
     const query = downloadQuery.parse(request.query);
-    const access = await requireSpacePermission(id, request.auth!.userId, request.auth!.role, Permission.DOWNLOAD);
+    const access = await requireSpacePermission(id, request.auth!.userId, Permission.DOWNLOAD);
     const normalized = normalizeRelativePath(query.path);
     const response = await nextcloud.downloadFile(access.space.nextcloudMountPoint!, normalized);
     const contentType = response.headers.get("content-type")?.split(";")[0] ?? "application/octet-stream";
@@ -38,6 +42,7 @@ export async function fileRoutes(app: FastifyInstance, nextcloud: NextcloudClien
     if (contentLength) reply.header("Content-Length", contentLength);
     const etag = response.headers.get("etag");
     if (etag) reply.header("ETag", etag);
+    await writeAudit(request, { spaceId: id, action: disposition === "inline" ? "FILE_PREVIEWED" : "FILE_DOWNLOADED", objectType: "file", objectName: normalized, metadata: { contentType, contentLength } });
     if (!response.body) return reply.code(204).send();
     return reply.send(Readable.fromWeb(response.body as import("node:stream/web").ReadableStream));
   });
@@ -45,29 +50,33 @@ export async function fileRoutes(app: FastifyInstance, nextcloud: NextcloudClien
   app.post("/api/spaces/:id/folders", { preHandler: [requireAuth, requireCsrf] }, async (request, reply) => {
     const { id } = paramsSchema.parse(request.params);
     const { path } = folderSchema.parse(request.body);
-    const access = await requireSpacePermission(id, request.auth!.userId, request.auth!.role, Permission.UPLOAD);
+    const access = await requireSpacePermission(id, request.auth!.userId, Permission.UPLOAD);
     const normalized = normalizeRelativePath(path);
     assertAllowedFilename(normalized.split("/").at(-1)!);
     await nextcloud.createFolder(access.space.nextcloudMountPoint!, normalized);
+    await writeAudit(request, { spaceId: id, action: "FOLDER_CREATED", objectType: "folder", objectName: normalized });
     return reply.code(201).send({ path: normalized });
   });
 
   app.patch("/api/spaces/:id/files", { preHandler: [requireAuth, requireCsrf] }, async (request, reply) => {
     const { id } = paramsSchema.parse(request.params);
     const body = moveSchema.parse(request.body);
-    const access = await requireSpacePermission(id, request.auth!.userId, request.auth!.role, Permission.EDIT);
+    const access = await requireSpacePermission(id, request.auth!.userId, Permission.EDIT);
     const sourcePath = normalizeRelativePath(body.sourcePath);
     const destinationPath = normalizeRelativePath(body.destinationPath);
     assertAllowedFilename(destinationPath.split("/").at(-1)!);
     await nextcloud.move(access.space.nextcloudMountPoint!, sourcePath, destinationPath, false);
+    await writeAudit(request, { spaceId: id, action: "FILE_RENAMED", objectType: "file", objectName: destinationPath, metadata: { sourcePath } });
     return reply.code(204).send();
   });
 
   app.delete("/api/spaces/:id/files", { preHandler: [requireAuth, requireCsrf] }, async (request, reply) => {
     const { id } = paramsSchema.parse(request.params);
     const { path } = deleteSchema.parse(request.body);
-    const access = await requireSpacePermission(id, request.auth!.userId, request.auth!.role, Permission.DELETE);
-    await nextcloud.delete(access.space.nextcloudMountPoint!, normalizeRelativePath(path));
+    const access = await requireSpacePermission(id, request.auth!.userId, Permission.DELETE);
+    const normalized = normalizeRelativePath(path);
+    await nextcloud.delete(access.space.nextcloudMountPoint!, normalized);
+    await writeAudit(request, { spaceId: id, action: "FILE_DELETED", objectType: "file", objectName: normalized });
     return reply.code(204).send();
   });
 }

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 const booleanString = z.enum(["true", "false"]).transform((value) => value === "true");
+const optionalSecret = z.preprocess((value) => value === "" ? undefined : value, z.string().min(1).optional());
 
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -10,8 +11,9 @@ const envSchema = z.object({
   NEXTCLOUD_URL: z.string().url(),
   NEXTCLOUD_SERVICE_USER: z.string().min(1),
   NEXTCLOUD_SERVICE_PASSWORD: z.string().min(1),
-  NEXTCLOUD_ADMIN_USER: z.string().min(1).optional(),
-  NEXTCLOUD_ADMIN_PASSWORD: z.string().min(1).optional(),
+  NEXTCLOUD_SERVICE_GROUP: z.string().min(1).default("filehub-service"),
+  NEXTCLOUD_ADMIN_USER: optionalSecret,
+  NEXTCLOUD_ADMIN_PASSWORD: optionalSecret,
   SESSION_COOKIE_NAME: z.string().min(1).default("fh_session"),
   SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(168).default(12),
   MAX_UPLOAD_SIZE_BYTES: z.coerce.number().int().min(5 * 1024 * 1024).default(10 * 1024 ** 3),

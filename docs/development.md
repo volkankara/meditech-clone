@@ -13,5 +13,18 @@
 3. Nextcloud ilk kurulumu tamamlandıktan sonra Group Folders uygulamasını etkinleştirin ve `fileportal-service` hesabı/app password oluşturun.
 4. `npm install`, `npm run db:migrate`, `npm run dev:api` ve `npm run dev` komutlarını çalıştırın.
 
-Repository gerçek secret içermez. Geliştirme verisi üretimden kopyalanmamalıdır. Büyük upload testleri fixture üretip gerçekten WebDAV chunk yolundan gitmelidir.
+## Yerel persona ve yetki testleri
 
+`npm run seed:local` komutu 10 çalışan hesabını, 8 ortak alanı ve rol/üyelik matrisini idempotent biçimde oluşturur. Komutun yazdığı `.local/test-persona-credentials.json` dosyası yalnız yerel test içindir, `0600` iznine sahiptir ve Git tarafından yok sayılır.
+
+Çalışan yerel PostgreSQL ve Nextcloud servislerine karşı entegrasyon matrisini çalıştırmak için:
+
+```bash
+SYSTEM_ADMIN_TEST_PASSWORD='yerel-admin-parolası' npm run test:integration
+```
+
+Test; 10 hesabın gerçek parola girişini, alan görünürlüğünü, owner-only üye yönetimini, sahiplik devrini, sistem yöneticisi görev ayrılığını, güvenli parola sıfırlamayı ve güvenli kullanıcı silmeyi doğrular. Bu geliştirme akışında deploy yapılmaz.
+
+`NEXTCLOUD_SERVICE_GROUP` ile tanımlanan servis grubu Nextcloud üzerinde oluşturulmalı ve `fileportal-service` hesabı bu gruba eklenmelidir. Portal yeni Team Folder oluşturduğunda bu grubu tam dosya yetkisiyle otomatik bağlar. Yönetim çağrıları için üretimde servis hesabından ayrı bir `NEXTCLOUD_ADMIN_USER` ve app password kullanın.
+
+Repository gerçek secret içermez. Geliştirme verisi üretimden kopyalanmamalıdır. Büyük upload testleri fixture üretip gerçekten WebDAV chunk yolundan gitmelidir.

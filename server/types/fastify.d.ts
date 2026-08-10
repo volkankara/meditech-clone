@@ -8,10 +8,10 @@ declare module "fastify" {
       username: string;
       displayName: string;
       role: UserRole;
+      mustChangePassword: boolean;
       csrfTokenHash: string;
     } | null;
   }
 }
 
 export {};
-

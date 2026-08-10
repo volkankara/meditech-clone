@@ -30,6 +30,11 @@ export interface CreatedShare {
   url: string;
 }
 
+export interface StorageUsage {
+  usedBytes: bigint;
+  availableBytes: bigint | null;
+}
+
 interface OcsEnvelope<T> {
   ocs: {
     meta: { status: string; statuscode: number; message?: string };
@@ -101,11 +106,8 @@ export class NextcloudClient {
           : response.status === 404
             ? "Dosya veya klasör bulunamadı."
             : "Dosya servisi işlemi tamamlayamadı.";
-      const bodyText = (await response.text()).slice(0, 800);
-      throw new AppError(response.status >= 500 ? 502 : response.status, `NEXTCLOUD_${response.status}`, message, {
-        status: response.status,
-        response: bodyText,
-      });
+      await response.body?.cancel().catch(() => undefined);
+      throw new AppError(response.status === 404 ? 404 : 502, `NEXTCLOUD_${response.status}`, message, { status: response.status });
     }
     return response;
   }
@@ -129,6 +131,12 @@ export class NextcloudClient {
     return normalized ? `${root}/${encodeDavPath(normalized)}` : root;
   }
 
+  private serviceFilesUrl(relativePath = ""): string {
+    const root = `/remote.php/dav/files/${encodeURIComponent(this.config.NEXTCLOUD_SERVICE_USER)}`;
+    const normalized = normalizeRelativePath(relativePath);
+    return normalized ? `${root}/${encodeDavPath(normalized)}` : root;
+  }
+
   async ping(): Promise<void> {
     await this.request("/status.php", { method: "GET" });
   }
@@ -147,16 +155,50 @@ export class NextcloudClient {
     const mountPoint = String(data.mount_point ?? data.mountPoint ?? name);
     if (!Number.isInteger(id)) throw new AppError(502, "GROUP_FOLDER_RESPONSE_INVALID", "Ortak alan oluşturulamadı.");
 
+    await this.configureGroupFolder(id, quotaBytes);
+    return { id, mountPoint };
+  }
+
+  private async configureGroupFolder(id: number, quotaBytes: bigint, groupAlreadyAssigned = false): Promise<void> {
+
+    if (!groupAlreadyAssigned) {
+      await this.ocs(`/index.php/apps/groupfolders/folders/${id}/groups`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ group: this.config.NEXTCLOUD_SERVICE_GROUP }),
+      }, true);
+    }
     await this.ocs(`/index.php/apps/groupfolders/folders/${id}/quota`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ quota: Number(quotaBytes) }),
     }, true);
-    return { id, mountPoint };
+  }
+
+  async ensureGroupFolder(name: string, quotaBytes: bigint): Promise<CreatedGroupFolder> {
+    const folders = await this.ocs<Record<string, { id?: number | string; mount_point?: string; mountPoint?: string; groups?: Record<string, number> }>>(
+      "/index.php/apps/groupfolders/folders",
+      {},
+      true,
+    );
+    const existing = Object.values(folders).find((folder) => String(folder.mount_point ?? folder.mountPoint ?? "") === name);
+    if (!existing) return this.createGroupFolder(name, quotaBytes);
+    const id = Number(existing.id);
+    if (!Number.isInteger(id)) throw new AppError(502, "GROUP_FOLDER_RESPONSE_INVALID", "Ortak alan dosya servisi kaydı doğrulanamadı.");
+    await this.configureGroupFolder(id, quotaBytes, Object.hasOwn(existing.groups ?? {}, this.config.NEXTCLOUD_SERVICE_GROUP));
+    return { id, mountPoint: String(existing.mount_point ?? existing.mountPoint ?? name) };
   }
 
   async deleteGroupFolder(folderId: number): Promise<void> {
     await this.ocs(`/index.php/apps/groupfolders/folders/${folderId}`, { method: "DELETE" }, true);
+  }
+
+  async updateGroupFolderQuota(folderId: number, quotaBytes: bigint): Promise<void> {
+    await this.ocs(`/index.php/apps/groupfolders/folders/${folderId}/quota`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ quota: Number(quotaBytes) }),
+    }, true);
   }
 
   async listFiles(mountPoint: string, relativePath = ""): Promise<DavEntry[]> {
@@ -189,6 +231,23 @@ export class NextcloudClient {
         modifiedAt: prop.getlastmodified ? String(prop.getlastmodified) : null,
       };
     });
+  }
+
+  async getStorageUsage(mountPoint: string): Promise<StorageUsage> {
+    const response = await this.request(this.groupFolderUrl(mountPoint), {
+      method: "PROPFIND",
+      headers: { Depth: "0", "Content-Type": "application/xml; charset=utf-8" },
+      body: `<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:quota-used-bytes/><d:quota-available-bytes/></d:prop></d:propfind>`,
+    });
+    const parsed = xmlParser.parse(await response.text()) as Record<string, unknown>;
+    const multistatus = parsed.multistatus as { response?: Record<string, unknown> } | undefined;
+    const item = (asArray(multistatus?.response)[0] ?? {}) as Record<string, unknown>;
+    const propstats = asArray(item.propstat as Record<string, unknown> | Array<Record<string, unknown>> | undefined);
+    const successful = propstats.find((entry) => String(entry.status ?? "").includes(" 200 ")) ?? propstats[0] ?? {};
+    const prop = (successful.prop ?? {}) as Record<string, unknown>;
+    const used = BigInt(String(prop["quota-used-bytes"] ?? "0"));
+    const availableValue = prop["quota-available-bytes"];
+    return { usedBytes: used, availableBytes: availableValue === undefined ? null : BigInt(String(availableValue)) };
   }
 
   async createFolder(mountPoint: string, relativePath: string): Promise<void> {
@@ -267,6 +326,34 @@ export class NextcloudClient {
     });
   }
 
+  async ensureServiceFolder(relativePath: string): Promise<void> {
+    try {
+      await this.request(this.serviceFilesUrl(relativePath), { method: "MKCOL" });
+    } catch (error) {
+      if (error instanceof AppError && error.code === "NEXTCLOUD_405") return;
+      throw error;
+    }
+  }
+
+  async uploadServiceFile(relativePath: string, body: Readable, contentLength: number): Promise<void> {
+    await this.request(this.serviceFilesUrl(relativePath), {
+      method: "PUT",
+      headers: {
+        "Content-Length": String(contentLength),
+        "Content-Type": "application/zip",
+      },
+      body,
+    });
+  }
+
+  async downloadServiceFile(relativePath: string): Promise<Response> {
+    return this.request(this.serviceFilesUrl(relativePath), { method: "GET" });
+  }
+
+  async deleteServiceFile(relativePath: string): Promise<void> {
+    await this.request(this.serviceFilesUrl(relativePath), { method: "DELETE" });
+  }
+
   async createPublicShare(options: {
     mountPoint: string;
     path: string;
@@ -291,5 +378,9 @@ export class NextcloudClient {
       body: form,
     });
     return { id: Number(data.id), token: String(data.token ?? ""), url: String(data.url ?? "") };
+  }
+
+  async revokePublicShare(shareId: number): Promise<void> {
+    await this.ocs(`/ocs/v2.php/apps/files_sharing/api/v1/shares/${shareId}`, { method: "DELETE" });
   }
 }

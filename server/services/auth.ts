@@ -2,16 +2,24 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import type { AppConfig } from "../config.js";
 import { constantTimeEqual, randomToken, sha256, verifyPassword } from "../lib/crypto.js";
 import { AppError, unauthorized } from "../lib/errors.js";
+import { normalizeIdentifier } from "../lib/identifiers.js";
 import { prisma } from "../lib/prisma.js";
 
 const LOCK_MINUTES = 15;
 const MAX_FAILED_LOGINS = 5;
 
 export async function authenticateUser(username: string, password: string, ipAddress: string) {
-  const normalized = username.trim().toLocaleLowerCase("tr-TR");
-  const user = await prisma.user.findUnique({ where: { username: normalized } });
+  const normalized = normalizeIdentifier(username);
+  const user = await prisma.user.findFirst({
+    where: {
+      OR: [
+        { username: normalized },
+        { email: { equals: normalized, mode: "insensitive" } },
+      ],
+    },
+  });
   const now = new Date();
-  if (!user || user.status !== "ACTIVE" || (user.lockedUntil && user.lockedUntil > now)) {
+  if (!user || user.status !== "ACTIVE" || user.passwordResetPending || (user.lockedUntil && user.lockedUntil > now)) {
     throw new AppError(401, "INVALID_CREDENTIALS", "Kullanıcı adı veya parola hatalı.");
   }
 
@@ -25,7 +33,7 @@ export async function authenticateUser(username: string, password: string, ipAdd
       },
     });
     await prisma.activityLog.create({
-      data: { userId: user.id, action: "USER_LOGIN_FAILED", objectType: "user", objectId: user.id, ipAddress },
+      data: { userId: user.id, action: "USER_LOGIN_FAILED", objectType: "user", objectId: user.id, outcome: "DENIED", ipAddress },
     });
     throw new AppError(401, "INVALID_CREDENTIALS", "Kullanıcı adı veya parola hatalı.");
   }
@@ -34,10 +42,11 @@ export async function authenticateUser(username: string, password: string, ipAdd
   return user;
 }
 
-export async function createSession(userId: string, request: FastifyRequest, config: AppConfig) {
+export async function createSession(userId: string, request: FastifyRequest, config: AppConfig, remember = false) {
   const token = randomToken();
   const csrfToken = randomToken();
-  const expiresAt = new Date(Date.now() + config.SESSION_TTL_HOURS * 60 * 60_000);
+  const ttlHours = remember ? Math.max(config.SESSION_TTL_HOURS, 24 * 7) : config.SESSION_TTL_HOURS;
+  const expiresAt = new Date(Date.now() + ttlHours * 60 * 60_000);
   const session = await prisma.session.create({
     data: {
       userId,
@@ -79,12 +88,20 @@ export async function resolveSession(request: FastifyRequest, config: AppConfig)
     username: session.user.username,
     displayName: session.user.displayName,
     role: session.user.role,
+    mustChangePassword: session.user.mustChangePassword,
     csrfTokenHash: session.csrfTokenHash,
   };
 }
 
-export async function requireAuth(request: FastifyRequest) {
+export async function requireSession(request: FastifyRequest) {
   if (!request.auth) throw unauthorized();
+}
+
+export async function requireAuth(request: FastifyRequest) {
+  await requireSession(request);
+  if (request.auth!.mustChangePassword) {
+    throw new AppError(403, "PASSWORD_CHANGE_REQUIRED", "Devam etmek için geçici parolanızı değiştirmeniz gerekiyor.");
+  }
 }
 
 export async function requireCsrf(request: FastifyRequest) {
@@ -97,4 +114,3 @@ export async function requireCsrf(request: FastifyRequest) {
     throw new AppError(403, "CSRF_TOKEN", "Güvenlik doğrulaması başarısız.");
   }
 }
-

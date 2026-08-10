@@ -1,0 +1,469 @@
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { Readable } from "node:stream";
+import { z } from "zod";
+import type { AppConfig } from "../config.js";
+import { hashPassword, randomToken, sha256 } from "../lib/crypto.js";
+import { AppError, conflict, notFound } from "../lib/errors.js";
+import { normalizeIdentifier } from "../lib/identifiers.js";
+import { securePasswordSchema } from "../lib/validation.js";
+import { prisma } from "../lib/prisma.js";
+import type { NextcloudClient } from "../nextcloud/client.js";
+import { requireSpaceOwner } from "../services/access.js";
+import type { ArchiveWorker } from "../services/archives.js";
+import { writeAudit } from "../services/audit.js";
+import { requireAuth, requireCsrf } from "../services/auth.js";
+import { getEffectiveSystemSettings, settingKeys } from "../services/settings.js";
+
+const listQuery = z.object({ limit: z.coerce.number().int().min(1).max(200).default(80) });
+const userParams = z.object({ id: z.string().uuid() });
+const archiveParams = z.object({ id: z.string().uuid() });
+const adminActivityQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(5000).default(100),
+  cursor: z.string().uuid().optional(),
+  action: z.string().trim().max(80).optional(),
+  userId: z.string().uuid().optional(),
+  spaceId: z.string().uuid().optional(),
+  outcome: z.enum(["SUCCESS", "DENIED", "FAILED"]).optional(),
+  from: z.coerce.date().optional(),
+  to: z.coerce.date().optional(),
+});
+const createUserSchema = z.object({
+  username: z.string().trim().min(2).max(64).regex(/^[\p{L}\p{N}._-]+$/u, "Kullanıcı adı yalnız harf, sayı, nokta, tire ve alt çizgi içerebilir."),
+  displayName: z.string().trim().min(2).max(120),
+  email: z.string().trim().email().max(254).optional(),
+  password: securePasswordSchema,
+  role: z.enum(["USER", "SYSTEM_ADMIN"]).default("USER"),
+  quotaBytes: z.coerce.bigint().min(1024n ** 3n).max(1024n ** 4n).optional(),
+}).strict();
+const updateUserSchema = z.object({
+  role: z.enum(["USER", "SYSTEM_ADMIN"]).optional(),
+  status: z.enum(["ACTIVE", "DISABLED"]).optional(),
+  quotaBytes: z.coerce.bigint().positive().optional(),
+}).strict().refine((value) => value.role !== undefined || value.status !== undefined || value.quotaBytes !== undefined, "En az bir alan güncellenmelidir.");
+const systemSettingsSchema = z.object({
+  sessionTtlHours: z.coerce.number().int().min(1).max(168),
+  maxUploadSizeBytes: z.coerce.bigint().min(5n * 1024n ** 2n).max(100n * 1024n ** 3n),
+  maxConcurrentUploads: z.coerce.number().int().min(1).max(10),
+  maxSharedSpacesPerUser: z.coerce.number().int().min(1).max(100),
+  defaultUserQuotaBytes: z.coerce.bigint().min(1024n ** 3n).max(1024n ** 4n),
+  archiveEnabled: z.boolean(),
+  publicSharingEnabled: z.boolean(),
+  storageWarningPercent: z.coerce.number().int().min(1).max(98),
+  storageCriticalPercent: z.coerce.number().int().min(2).max(99),
+}).strict().refine((value) => value.storageWarningPercent < value.storageCriticalPercent, {
+  message: "Uyarı eşiği kritik eşikten düşük olmalıdır.",
+  path: ["storageCriticalPercent"],
+});
+
+async function requireAdmin(request: FastifyRequest) {
+  await requireAuth(request);
+  if (request.auth!.role !== "SYSTEM_ADMIN") throw new AppError(403, "SYSTEM_ADMIN_REQUIRED", "Bu işlem için sistem yöneticisi yetkisi gerekiyor.");
+}
+
+function csvCell(value: unknown): string {
+  const raw = value === null || value === undefined ? "" : String(value);
+  const safe = /^[=+\-@]/.test(raw) ? `'${raw}` : raw;
+  return `"${safe.replaceAll('"', '""')}"`;
+}
+
+export async function managementRoutes(app: FastifyInstance, config: AppConfig, nextcloud: NextcloudClient, archiveWorker: ArchiveWorker) {
+  app.get("/api/activity", { preHandler: [requireAuth] }, async (request) => {
+    const { limit } = listQuery.parse(request.query);
+    const auth = request.auth!;
+    return prisma.activityLog.findMany({
+      where: {
+        OR: [
+          { userId: auth.userId },
+          { space: { ownerId: auth.userId } },
+          { space: { members: { some: { userId: auth.userId } } } },
+          { space: { visibility: "COMPANY_PUBLIC" } },
+        ],
+      },
+      take: limit,
+      orderBy: { createdAt: "desc" },
+      include: {
+        user: { select: { id: true, displayName: true } },
+        space: { select: { id: true, name: true } },
+      },
+    });
+  });
+
+  app.get("/api/admin/activity", { preHandler: [requireAdmin] }, async (request) => {
+    const query = adminActivityQuery.parse(request.query);
+    const items = await prisma.activityLog.findMany({
+      where: {
+        action: query.action,
+        userId: query.userId,
+        spaceId: query.spaceId,
+        outcome: query.outcome,
+        createdAt: query.from || query.to ? { gte: query.from, lte: query.to } : undefined,
+      },
+      take: Math.min(query.limit, 200) + 1,
+      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      include: {
+        user: { select: { id: true, username: true, displayName: true } },
+        space: { select: { id: true, name: true } },
+      },
+    });
+    const pageLimit = Math.min(query.limit, 200);
+    const hasMore = items.length > pageLimit;
+    const page = hasMore ? items.slice(0, pageLimit) : items;
+    return { items: page, nextCursor: hasMore ? page.at(-1)!.id : null };
+  });
+
+  app.get("/api/admin/activity/export", {
+    preHandler: [requireAdmin],
+    config: { rateLimit: { max: 10, timeWindow: "1 hour" } },
+  }, async (request, reply) => {
+    const query = adminActivityQuery.parse(request.query);
+    const items = await prisma.activityLog.findMany({
+      where: {
+        action: query.action,
+        userId: query.userId,
+        spaceId: query.spaceId,
+        outcome: query.outcome,
+        createdAt: query.from || query.to ? { gte: query.from, lte: query.to } : undefined,
+      },
+      take: query.limit,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      include: {
+        user: { select: { username: true, displayName: true } },
+        space: { select: { name: true } },
+      },
+    });
+    const header = ["id", "zaman", "sonuc", "eylem", "aktor", "kullanici_adi", "ortak_alan", "nesne_turu", "nesne_id", "nesne_adi", "ip", "istek_id", "metadata"];
+    const rows = items.map((item) => [
+      item.id, item.createdAt.toISOString(), item.outcome, item.action, item.user?.displayName, item.user?.username,
+      item.space?.name, item.objectType, item.objectId, item.objectName, item.ipAddress, item.requestId,
+      item.metadata ? JSON.stringify(item.metadata) : "",
+    ].map(csvCell).join(","));
+    await writeAudit(request, { action: "AUDIT_EXPORTED", objectType: "audit", objectName: "Yönetim denetim kaydı CSV", metadata: { recordCount: items.length, filters: { action: query.action, userId: query.userId, spaceId: query.spaceId, outcome: query.outcome, from: query.from?.toISOString(), to: query.to?.toISOString() } } });
+    reply.header("Content-Type", "text/csv; charset=utf-8");
+    reply.header("Content-Disposition", `attachment; filename="buray-file-hub-audit-${new Date().toISOString().slice(0, 10)}.csv"`);
+    return `\uFEFF${header.map(csvCell).join(",")}\n${rows.join("\n")}`;
+  });
+
+  app.get("/api/archives", { preHandler: [requireAuth] }, async (request) => {
+    const { limit } = listQuery.parse(request.query);
+    const auth = request.auth!;
+    const jobs = await prisma.archiveJob.findMany({
+      where: { OR: [{ requestedById: auth.userId }, { space: { ownerId: auth.userId } }] },
+      take: limit,
+      orderBy: { createdAt: "desc" },
+      include: {
+        space: { select: { id: true, name: true } },
+        requestedBy: { select: { id: true, displayName: true } },
+      },
+    });
+    return jobs.map((job) => ({ ...job, sizeBytes: job.sizeBytes?.toString() ?? null }));
+  });
+
+  app.post("/api/spaces/:id/archives", {
+    preHandler: [requireAuth, requireCsrf],
+    config: { rateLimit: { max: 10, timeWindow: "1 hour" } },
+  }, async (request, reply) => {
+    const { id } = archiveParams.parse(request.params);
+    const space = await requireSpaceOwner(id, request.auth!.userId);
+    const settings = await getEffectiveSystemSettings(config);
+    if (!settings.archiveEnabled) throw new AppError(403, "ARCHIVE_DISABLED", "Arşiv oluşturma sistem yöneticisi tarafından kapatılmış.");
+    const activeJob = await prisma.archiveJob.findFirst({ where: { spaceId: id, status: { in: ["QUEUED", "PROCESSING"] } }, select: { id: true } });
+    if (activeJob) throw conflict("ARCHIVE_ALREADY_ACTIVE", "Bu ortak alan için devam eden bir arşiv işi zaten var.", { archiveId: activeJob.id });
+    const usage = await nextcloud.getStorageUsage(space.nextcloudMountPoint!);
+    if (usage.usedBytes > BigInt(config.ARCHIVE_MAX_SIZE_BYTES)) {
+      throw new AppError(413, "ARCHIVE_TOO_LARGE", "Ortak alan arşiv boyutu sistem sınırını aşıyor.");
+    }
+    const job = await prisma.archiveJob.create({ data: { spaceId: id, requestedById: request.auth!.userId } });
+    await writeAudit(request, { spaceId: id, action: "ARCHIVE_REQUESTED", objectType: "archive", objectId: job.id, objectName: space.name, metadata: { estimatedBytes: usage.usedBytes.toString() } });
+    archiveWorker.wake();
+    return reply.code(202).send({ ...job, sizeBytes: null });
+  });
+
+  app.get("/api/archives/:id/download", { preHandler: [requireAuth] }, async (request, reply) => {
+    const { id } = archiveParams.parse(request.params);
+    const job = await prisma.archiveJob.findFirst({
+      where: { id, OR: [{ requestedById: request.auth!.userId }, { space: { ownerId: request.auth!.userId } }] },
+      include: { space: { select: { id: true, name: true } } },
+    });
+    if (!job) throw notFound("Arşiv işi bulunamadı.");
+    if (job.status !== "READY" || !job.resultRef) throw conflict("ARCHIVE_NOT_READY", "Arşiv henüz indirilmeye hazır değil.");
+    if (job.expiresAt && job.expiresAt <= new Date()) throw new AppError(410, "ARCHIVE_EXPIRED", "Arşivin indirme süresi dolmuş.");
+    const response = await nextcloud.downloadServiceFile(job.resultRef);
+    const filename = `${job.space.name.replace(/["\r\n/\\]/g, "_")}.zip`;
+    reply.header("Content-Type", "application/zip");
+    reply.header("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`);
+    const contentLength = response.headers.get("content-length");
+    if (contentLength) reply.header("Content-Length", contentLength);
+    await writeAudit(request, { spaceId: job.spaceId, action: "ARCHIVE_DOWNLOADED", objectType: "archive", objectId: job.id, objectName: job.space.name, metadata: { sizeBytes: job.sizeBytes?.toString() ?? contentLength } });
+    if (!response.body) return reply.code(204).send();
+    return reply.send(Readable.fromWeb(response.body as import("node:stream/web").ReadableStream));
+  });
+
+  app.delete("/api/archives/:id", { preHandler: [requireAuth, requireCsrf] }, async (request, reply) => {
+    const { id } = archiveParams.parse(request.params);
+    const job = await prisma.archiveJob.findFirst({
+      where: { id, OR: [{ requestedById: request.auth!.userId }, { space: { ownerId: request.auth!.userId } }] },
+      include: { space: { select: { name: true } } },
+    });
+    if (!job) throw notFound("Arşiv işi bulunamadı.");
+    if (["EXPIRED", "CANCELLED"].includes(job.status)) return reply.code(204).send();
+    if (job.status === "READY" && job.resultRef) await nextcloud.deleteServiceFile(job.resultRef);
+    await prisma.archiveJob.update({ where: { id }, data: { status: "CANCELLED", resultRef: null, completedAt: new Date() } });
+    await writeAudit(request, { spaceId: job.spaceId, action: "ARCHIVE_CANCELLED", objectType: "archive", objectId: job.id, objectName: job.space.name, metadata: { previousStatus: job.status } });
+    return reply.code(204).send();
+  });
+
+  app.get("/api/admin/users", { preHandler: [requireAdmin] }, async () => {
+    const users = await prisma.user.findMany({
+      orderBy: { displayName: "asc" },
+      select: {
+        id: true,
+        username: true,
+        email: true,
+        displayName: true,
+        role: true,
+        status: true,
+        quotaBytes: true,
+        mustChangePassword: true,
+        passwordResetPending: true,
+        createdAt: true,
+        updatedAt: true,
+        _count: { select: { ownedSpaces: true, memberships: true } },
+      },
+    });
+    return users.map((user) => ({ ...user, quotaBytes: user.quotaBytes.toString() }));
+  });
+
+  app.get("/api/admin/users/:id", { preHandler: [requireAdmin] }, async (request) => {
+    const { id } = userParams.parse(request.params);
+    const user = await prisma.user.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        username: true,
+        email: true,
+        displayName: true,
+        role: true,
+        status: true,
+        quotaBytes: true,
+        mustChangePassword: true,
+        passwordResetPending: true,
+        failedLoginCount: true,
+        lockedUntil: true,
+        passwordChangedAt: true,
+        createdAt: true,
+        updatedAt: true,
+        sessions: {
+          orderBy: { createdAt: "desc" },
+          take: 20,
+          select: { id: true, ipAddress: true, userAgent: true, createdAt: true, lastSeenAt: true, expiresAt: true, revokedAt: true },
+        },
+        ownedSpaces: {
+          where: { deletedAt: null },
+          orderBy: { name: "asc" },
+          select: { id: true, name: true, visibility: true, provisioningStatus: true, quotaBytes: true, usedBytes: true },
+        },
+        memberships: {
+          orderBy: { createdAt: "desc" },
+          select: { id: true, role: true, permissions: true, createdAt: true, space: { select: { id: true, name: true, visibility: true, provisioningStatus: true } } },
+        },
+        passwordResetTokens: {
+          orderBy: { createdAt: "desc" },
+          take: 10,
+          select: { id: true, createdAt: true, expiresAt: true, usedAt: true, revokedAt: true, createdBy: { select: { id: true, displayName: true } } },
+        },
+      },
+    });
+    if (!user) throw new AppError(404, "USER_NOT_FOUND", "Kullanıcı bulunamadı.");
+    const activity = await prisma.activityLog.findMany({
+      where: { OR: [{ userId: id }, { objectType: "user", objectId: id }] },
+      orderBy: { createdAt: "desc" },
+      take: 30,
+      select: { id: true, action: true, objectType: true, objectName: true, outcome: true, createdAt: true, user: { select: { id: true, displayName: true } } },
+    });
+    return {
+      ...user,
+      quotaBytes: user.quotaBytes.toString(),
+      ownedSpaces: user.ownedSpaces.map((space) => ({ ...space, quotaBytes: space.quotaBytes.toString(), usedBytes: space.usedBytes.toString() })),
+      activity,
+    };
+  });
+
+  app.post("/api/admin/users", { preHandler: [requireAdmin, requireCsrf], config: { rateLimit: { max: 30, timeWindow: "1 hour" } } }, async (request, reply) => {
+    const body = createUserSchema.parse(request.body);
+    const settings = await getEffectiveSystemSettings(config);
+    const username = normalizeIdentifier(body.username);
+    const email = body.email ? normalizeIdentifier(body.email) : undefined;
+    const existing = await prisma.user.findFirst({ where: { OR: [{ username }, ...(email ? [{ email }] : [])] }, select: { username: true, email: true } });
+    if (existing) {
+      const fields: Record<string, string[]> = {};
+      if (existing.username === username) fields.username = ["Bu kullanıcı adı başka bir hesapta kullanılıyor."];
+      if (email && existing.email?.toLocaleLowerCase("en-US") === email) fields.email = ["Bu e-posta adresi başka bir hesapta kullanılıyor."];
+      throw new AppError(409, "USER_EXISTS", "Kullanıcı bilgileri mevcut bir hesapla çakışıyor.", { fields });
+    }
+    const user = await prisma.user.create({
+      data: {
+        username,
+        email,
+        displayName: body.displayName,
+        role: body.role,
+        quotaBytes: body.quotaBytes ?? BigInt(settings.defaultUserQuotaBytes),
+        passwordHash: await hashPassword(body.password),
+        mustChangePassword: true,
+      },
+      select: { id: true, username: true, email: true, displayName: true, role: true, status: true, quotaBytes: true, mustChangePassword: true, passwordResetPending: true, createdAt: true },
+    });
+    await prisma.activityLog.create({
+      data: { userId: request.auth!.userId, action: "USER_CREATED", objectType: "user", objectId: user.id, objectName: user.displayName, ipAddress: request.ip, requestId: request.id },
+    });
+    return reply.code(201).send({ ...user, quotaBytes: user.quotaBytes.toString() });
+  });
+
+  app.patch("/api/admin/users/:id", { preHandler: [requireAdmin, requireCsrf], config: { rateLimit: { max: 60, timeWindow: "1 hour" } } }, async (request) => {
+    const { id } = userParams.parse(request.params);
+    const body = updateUserSchema.parse(request.body);
+    if (id === request.auth!.userId && (body.status === "DISABLED" || body.role === "USER")) {
+      throw new AppError(422, "SELF_LOCKOUT", "Kendi yönetici hesabınızı devre dışı bırakamaz veya yetkisini düşüremezsiniz.");
+    }
+    const target = await prisma.user.findUniqueOrThrow({ where: { id }, select: { role: true, status: true } });
+    const removesActiveSystemAdmin = target.role === "SYSTEM_ADMIN" && target.status === "ACTIVE"
+      && (body.status === "DISABLED" || body.role === "USER");
+    if (removesActiveSystemAdmin) {
+      const activeSystemAdmins = await prisma.user.count({ where: { role: "SYSTEM_ADMIN", status: "ACTIVE" } });
+      if (activeSystemAdmins <= 1) {
+        throw new AppError(422, "LAST_SYSTEM_ADMIN", "Son aktif sistem yöneticisinin yetkisi kaldırılamaz veya hesabı devre dışı bırakılamaz.");
+      }
+    }
+    const user = await prisma.user.update({
+      where: { id },
+      data: body,
+      select: { id: true, username: true, email: true, displayName: true, role: true, status: true, quotaBytes: true, mustChangePassword: true, passwordResetPending: true, createdAt: true, updatedAt: true },
+    });
+    if (body.status === "DISABLED") {
+      const now = new Date();
+      await prisma.$transaction([
+        prisma.session.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: now } }),
+        prisma.passwordResetToken.updateMany({ where: { userId: id, usedAt: null, revokedAt: null }, data: { revokedAt: now } }),
+        prisma.user.update({ where: { id }, data: { passwordResetPending: false } }),
+      ]);
+    }
+    await prisma.activityLog.create({
+      data: { userId: request.auth!.userId, action: "USER_UPDATED", objectType: "user", objectId: id, objectName: user.displayName, ipAddress: request.ip, requestId: request.id, metadata: { ...body, quotaBytes: body.quotaBytes?.toString() } },
+    });
+    return { ...user, quotaBytes: user.quotaBytes.toString() };
+  });
+
+  app.post("/api/admin/users/:id/password-reset", {
+    preHandler: [requireAdmin, requireCsrf],
+    config: { rateLimit: { max: 20, timeWindow: "1 hour" } },
+  }, async (request) => {
+    const { id } = userParams.parse(request.params);
+    const target = await prisma.user.findUnique({ where: { id } });
+    if (!target || target.status !== "ACTIVE") throw new AppError(404, "USER_NOT_FOUND", "Etkin kullanıcı bulunamadı.");
+    if (id === request.auth!.userId) {
+      throw new AppError(422, "SELF_PASSWORD_RESET", "Kendi parolanızı hesap güvenliği ekranından değiştirmelisiniz.");
+    }
+    const resetToken = randomToken(32);
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + 15 * 60_000);
+    await prisma.$transaction([
+      prisma.passwordResetToken.updateMany({ where: { userId: id, usedAt: null, revokedAt: null }, data: { revokedAt: now } }),
+      prisma.passwordResetToken.create({ data: { userId: id, createdById: request.auth!.userId, tokenHash: sha256(resetToken), expiresAt } }),
+      prisma.user.update({ where: { id }, data: { passwordResetPending: true, mustChangePassword: false, failedLoginCount: 0, lockedUntil: null } }),
+      prisma.session.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: now } }),
+      prisma.activityLog.create({ data: { userId: request.auth!.userId, action: "USER_PASSWORD_RESET_REQUESTED", objectType: "user", objectId: id, objectName: target.displayName, ipAddress: request.ip, requestId: request.id, metadata: { sessionsRevoked: true, expiresAt: expiresAt.toISOString(), delivery: "out_of_band" } } }),
+    ]);
+    return { resetToken, expiresAt: expiresAt.toISOString() };
+  });
+
+  app.delete("/api/admin/users/:id", { preHandler: [requireAdmin, requireCsrf], config: { rateLimit: { max: 30, timeWindow: "1 hour" } } }, async (request, reply) => {
+    const { id } = userParams.parse(request.params);
+    if (id === request.auth!.userId) throw new AppError(422, "SELF_DELETE", "Kendi sistem yöneticisi hesabınızı silemezsiniz.");
+    const target = await prisma.user.findUnique({ where: { id }, include: { ownedSpaces: { where: { deletedAt: null }, select: { id: true, name: true } } } });
+    if (!target) throw new AppError(404, "USER_NOT_FOUND", "Kullanıcı bulunamadı.");
+    if (target.ownedSpaces.length) {
+      throw new AppError(409, "OWNED_SPACES_EXIST", "Kullanıcı silinmeden önce sahip olduğu ortak alanlar başka bir kullanıcıya devredilmelidir.", { spaces: target.ownedSpaces });
+    }
+    if (target.role === "SYSTEM_ADMIN" && target.status === "ACTIVE") {
+      const activeSystemAdmins = await prisma.user.count({ where: { role: "SYSTEM_ADMIN", status: "ACTIVE" } });
+      if (activeSystemAdmins <= 1) throw new AppError(422, "LAST_SYSTEM_ADMIN", "Son aktif sistem yöneticisi silinemez.");
+    }
+    const redactedName = `${target.displayName.slice(0, 109)} (Silindi)`;
+    await prisma.$transaction([
+      prisma.session.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } }),
+      prisma.passwordResetToken.updateMany({ where: { userId: id, usedAt: null, revokedAt: null }, data: { revokedAt: new Date() } }),
+      prisma.spaceMember.deleteMany({ where: { userId: id } }),
+      prisma.user.update({ where: { id }, data: { status: "DISABLED", role: "USER", email: null, displayName: redactedName, mustChangePassword: false, passwordResetPending: false } }),
+      prisma.activityLog.create({ data: { userId: request.auth!.userId, action: "USER_SAFELY_DELETED", objectType: "user", objectId: id, objectName: target.displayName, ipAddress: request.ip, requestId: request.id, metadata: { physicalDelete: false, personalDataRedacted: true } } }),
+    ]);
+    return reply.code(204).send();
+  });
+
+  app.get("/api/system/status", { preHandler: [requireAdmin] }, async () => {
+    let database = "online";
+    let fileService = "online";
+    try { await prisma.$queryRaw`SELECT 1`; } catch { database = "offline"; }
+    try { await nextcloud.ping(); } catch { fileService = "offline"; }
+    const [users, spaces, activeUploads, sessions] = await Promise.all([
+      prisma.user.count({ where: { status: "ACTIVE" } }),
+      prisma.sharedSpace.count({ where: { deletedAt: null, provisioningStatus: "ACTIVE" } }),
+      prisma.uploadSession.count({ where: { status: { in: ["PENDING", "UPLOADING", "PAUSED"] } } }),
+      prisma.session.count({ where: { revokedAt: null, expiresAt: { gt: new Date() } } }),
+    ]);
+    return {
+      status: database === "online" && fileService === "online" ? "operational" : "degraded",
+      services: { api: "online", database, fileService },
+      counts: { users, spaces, activeUploads, sessions },
+      uptimeSeconds: Math.floor(process.uptime()),
+      environment: config.NODE_ENV,
+      checkedAt: new Date().toISOString(),
+    };
+  });
+
+  app.get("/api/admin/settings", { preHandler: [requireAdmin] }, async () => getEffectiveSystemSettings(config));
+
+  app.patch("/api/admin/settings", { preHandler: [requireAdmin, requireCsrf] }, async (request) => {
+    const body = systemSettingsSchema.parse(request.body);
+    const previous = await getEffectiveSystemSettings(config);
+    const values: Record<(typeof settingKeys)[number], string | number | boolean> = {
+      sessionTtlHours: body.sessionTtlHours,
+      maxUploadSizeBytes: body.maxUploadSizeBytes.toString(),
+      maxConcurrentUploads: body.maxConcurrentUploads,
+      maxSharedSpacesPerUser: body.maxSharedSpacesPerUser,
+      defaultUserQuotaBytes: body.defaultUserQuotaBytes.toString(),
+      archiveEnabled: body.archiveEnabled,
+      publicSharingEnabled: body.publicSharingEnabled,
+      storageWarningPercent: body.storageWarningPercent,
+      storageCriticalPercent: body.storageCriticalPercent,
+    };
+    await prisma.$transaction([
+      ...settingKeys.map((key) => prisma.systemSetting.upsert({
+        where: { key },
+        create: { key, value: values[key], updatedBy: request.auth!.userId },
+        update: { value: values[key], updatedBy: request.auth!.userId },
+      })),
+      prisma.activityLog.create({
+        data: {
+          userId: request.auth!.userId,
+          action: "SYSTEM_SETTINGS_UPDATED",
+          objectType: "settings",
+          objectId: "global",
+          ipAddress: request.ip,
+          requestId: request.id,
+          metadata: { previous, next: values },
+        },
+      }),
+    ]);
+    return getEffectiveSystemSettings(config);
+  });
+
+  app.get("/api/settings", { preHandler: [requireAuth] }, async () => getEffectiveSystemSettings(config));
+
+  app.post("/api/settings/sessions/revoke-others", { preHandler: [requireAuth, requireCsrf] }, async (request) => {
+    const result = await prisma.session.updateMany({
+      where: { userId: request.auth!.userId, id: { not: request.auth!.sessionId }, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    return { revokedSessions: result.count };
+  });
+}

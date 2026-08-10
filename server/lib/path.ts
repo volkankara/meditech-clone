@@ -10,9 +10,11 @@ export class UnsafePathError extends Error {
 }
 
 export function safePathSegments(path: string): string[] {
-  if (!path || path.length > 2048 || path.includes("\0") || path.includes("\\")) {
+  if (path.length > 2048 || path.includes("\0") || path.includes("\\")) {
     throw new UnsafePathError();
   }
+
+  if (!path) return [];
 
   const segments = path.split("/").filter(Boolean);
   if (segments.length === 0) return [];

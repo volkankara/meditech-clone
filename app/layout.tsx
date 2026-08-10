@@ -14,9 +14,8 @@ export async function generateMetadata(): Promise<Metadata> {
   const protocol = requestHeaders.get("x-forwarded-proto")?.split(",")[0]?.trim()
     || (host.startsWith("localhost") || host.startsWith("127.0.0.1") ? "http" : "https");
   const origin = `${protocol}://${host}`;
-  const title = "Dosya Merkezi";
-  const description = "Teknik ofis ekipleri için güvenli ortak dosya alanı.";
-  const socialImage = new URL("/og.png", origin).toString();
+  const title = "Buray File Hub";
+  const description = "Buray Demiryolu ekipleri için güvenli kurumsal dosya paylaşım merkezi.";
 
   return {
     title,
@@ -26,9 +25,8 @@ export async function generateMetadata(): Promise<Metadata> {
       description,
       type: "website",
       url: origin,
-      images: [{ url: socialImage, width: 1536, height: 1024, alt: "Dosya Merkezi — Teknik ofis için güvenli ortak alan" }],
     },
-    twitter: { card: "summary_large_image", title, description, images: [socialImage] },
+    twitter: { card: "summary", title, description },
   };
 }
 
