@@ -25,7 +25,7 @@ const completePasswordResetSchema = z.object({
 
 export async function authRoutes(app: FastifyInstance, config: AppConfig) {
   app.post("/api/auth/login", {
-    config: { rateLimit: { max: 10, timeWindow: "15 minutes" } },
+    config: { rateLimit: { max: config.RATE_LIMIT_LOGIN_MAX, timeWindow: "15 minutes" } },
   }, async (request, reply) => {
     const body = loginSchema.parse(request.body);
     const user = await authenticateUser(body.username, body.password, request.ip);

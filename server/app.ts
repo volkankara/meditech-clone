@@ -66,7 +66,7 @@ export async function buildApp(config: AppConfig) {
     },
     crossOriginResourcePolicy: { policy: "same-site" },
   });
-  await app.register(rateLimit, { max: 240, timeWindow: "1 minute" });
+  await app.register(rateLimit, { max: config.RATE_LIMIT_GLOBAL_MAX, timeWindow: "1 minute" });
   // Belge Merkezi yüklemeleri: tek dosya, bellekte doğrulama (imza, DOCX yapısı, SHA-256), ardından Nextcloud'a yazım.
   await app.register(multipart, {
     attachFieldsToBody: true,

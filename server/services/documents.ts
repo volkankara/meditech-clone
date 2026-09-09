@@ -12,11 +12,11 @@ import {
 import type { ValidatedDocumentFile } from "../dms/files.js";
 import { documentStoragePath, type DocumentStorage } from "../dms/storage.js";
 import { AppError, forbidden, notFound } from "../lib/errors.js";
-import { hasPermission, Permission, RolePermissions } from "../lib/permissions.js";
+import { hasPermission, Permission } from "../lib/permissions.js";
 import { prisma } from "../lib/prisma.js";
-import { getSpaceAccess } from "./access.js";
+import { effectivePermissions, getSpaceAccess } from "./access.js";
 
-export type SpaceAccessEntry = {
+type SpaceAccessEntry = {
   id: string;
   name: string;
   kind: SharedSpace["kind"];
@@ -28,7 +28,7 @@ export type SpaceAccessEntry = {
   isOwner: boolean;
 };
 
-export type DocumentWithVersion = Document & { currentVersion: DocumentVersion | null };
+type DocumentWithVersion = Document & { currentVersion: DocumentVersion | null };
 export type DocumentAccess = {
   document: DocumentWithVersion;
   space: SharedSpace;
@@ -38,7 +38,7 @@ export type DocumentAccess = {
 
 const spaceClosed = () => new AppError(409, "SPACE_CLOSED", "Bu ortak alan kapalıdır. Belge işlemleri yeniden açılana kadar kullanılamaz.");
 
-export function isUniqueViolation(error: unknown): boolean {
+function isUniqueViolation(error: unknown): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
 }
 
@@ -67,7 +67,7 @@ export function auditEntry(request: FastifyRequest, event: {
 }
 
 /** Kullanıcının görüntüleyebildiği tüm alanlar ve etkin izin bitleri (sahip, üye veya şirket içi görünürlük). */
-export async function accessibleSpaces(userId: string): Promise<Map<string, SpaceAccessEntry>> {
+async function accessibleSpaces(userId: string): Promise<Map<string, SpaceAccessEntry>> {
   const spaces = await prisma.sharedSpace.findMany({
     where: {
       deletedAt: null,
@@ -80,9 +80,7 @@ export async function accessibleSpaces(userId: string): Promise<Map<string, Spac
     include: { members: { where: { userId }, select: { permissions: true } } },
   });
   return new Map(spaces.map((space) => {
-    const isOwner = space.ownerId === userId;
-    const publicPermissions = space.visibility === "COMPANY_PUBLIC" ? Permission.VIEW | Permission.DOWNLOAD : 0;
-    const permissions = isOwner ? RolePermissions.OWNER : (space.members[0]?.permissions ?? 0) | publicPermissions;
+    const { permissions, isOwner } = effectivePermissions(space, space.members[0]?.permissions, userId);
     return [space.id, {
       id: space.id,
       name: space.name,
@@ -123,11 +121,7 @@ export function serializeVersion(version: DocumentVersion) {
   return { ...rest, size: size.toString() };
 }
 
-export function serializeDocument<T extends Document>(document: T) {
-  return document;
-}
-
-export function documentFields(metadata: DocumentMetadata, number: string) {
+function documentFields(metadata: DocumentMetadata, number: string) {
   return {
     title: metadata.title,
     number,
@@ -150,7 +144,7 @@ function numberConflict(): AppError {
   return new AppError(409, "DOCUMENT_NUMBER_EXISTS", "Bu belge numarası bu ortak alanda kullanılıyor veya kayıt başka bir işlemle değişti.", { fields: { number: ["Bu belge numarası aynı ortak alanda başka bir belgeye ait."] } });
 }
 
-export type CreateDocumentInput = {
+type CreateDocumentInput = {
   request: FastifyRequest;
   userId: string;
   space: SharedSpace;
@@ -161,7 +155,7 @@ export type CreateDocumentInput = {
   intakeNote?: string;
 };
 
-export type CreateDocumentResult = {
+type CreateDocumentResult = {
   id: string;
   versionId: string;
   duplicate: { id: string; title: string } | null;
@@ -247,12 +241,12 @@ export async function createDocument(storage: DocumentStorage, input: CreateDocu
   return { id: documentId, versionId, duplicate, replayed: false };
 }
 
-export type VersionContent =
+type VersionContent =
   | { kind: "file"; file: ValidatedDocumentFile }
   | { kind: "copy"; source: DocumentVersion }
   | { kind: "generated"; bytes: Buffer; filename: string; mime: string; sha256: string; pages: ValidatedPage[]; processor: string };
 
-export type AppendVersionInput = {
+type AppendVersionInput = {
   request: FastifyRequest;
   userId: string;
   document: DocumentWithVersion;
@@ -365,7 +359,7 @@ export async function appendVersion(storage: DocumentStorage, input: AppendVersi
   }
 }
 
-export type TransitionInput = {
+type TransitionInput = {
   request: FastifyRequest;
   userId: string;
   access: DocumentAccess;
@@ -417,7 +411,7 @@ export async function applyTransition(input: TransitionInput): Promise<DocumentS
   return next;
 }
 
-export type ProcessingInput = { pages: ValidatedPage[]; processor: string } | { error: string };
+type ProcessingInput = { pages: ValidatedPage[]; processor: string } | { error: string };
 
 /**
  * Tarayıcıda çıkarılan metni kalıcılaştırır. Sayfa ekleme idempotenttir; yarıda kalan istek güvenle
@@ -454,7 +448,7 @@ export async function recordProcessing(request: FastifyRequest, userId: string, 
   return { alreadyProcessed: false, pages: rows.length };
 }
 
-export type DocumentListQuery = { space?: string; status?: DocumentStatusValue; type?: string; q?: string; page: number };
+type DocumentListQuery = { space?: string; status?: DocumentStatusValue; type?: string; q?: string; page: number };
 
 const pageSize = 30;
 const listLimit = 2000;
@@ -505,7 +499,6 @@ export async function listDocuments(userId: string, query: DocumentListQuery) {
   return {
     documents: matched.slice((page - 1) * pageSize, page * pageSize).map((row) => ({
       ...row,
-      permissions: spaces.get(row.spaceId)?.permissions ?? 0,
       currentVersion: row.currentVersion ? { ...row.currentVersion, size: row.currentVersion.size.toString() } : null,
     })),
     total,

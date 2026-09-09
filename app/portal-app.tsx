@@ -300,6 +300,19 @@ export function PortalApp() {
 
   const showNotice = useCallback((kind: Notice["kind"], message: string) => setNotice({ kind, message }), []);
 
+  // Oturum verileri paralel alınır; her istek kendi zincirinde ayrıştırılır ki bir 403 diğeri beklenirken
+  // işlenmemiş promise reddine dönüşmesin. Geçici parola değişimi bekleyen kullanıcı için çağrılmaz.
+  const loadPortalData = useCallback(async () => {
+    const [items, settings, dms] = await Promise.all([
+      fetch("/api/spaces", { credentials: "include" }).then((response) => parseResponse<Space[]>(response)),
+      fetch("/api/settings", { credentials: "include" }).then((response) => parseResponse<PortalSettings>(response)),
+      fetch("/api/dms/settings", { credentials: "include" }).then((response) => parseResponse<DmsSettings>(response)).catch(() => null),
+    ]);
+    setSpaces(items);
+    setPortalSettings(settings);
+    setDmsSettings(dms);
+  }, []);
+
   const loadView = useCallback(async (nextView: PortalView) => {
     setContentLoading(true);
     try {
@@ -340,13 +353,7 @@ export function PortalApp() {
         const csrfResponse = await parseResponse<{ csrfToken: string }>(await fetch("/api/auth/csrf", { credentials: "include" }));
         setUser(currentUser);
         setCsrf(csrfResponse.csrfToken);
-        const [items, settings] = await Promise.all([
-          parseResponse<Space[]>(await fetch("/api/spaces", { credentials: "include" })),
-          parseResponse<PortalSettings>(await fetch("/api/settings", { credentials: "include" })),
-        ]);
-        setSpaces(items);
-        setPortalSettings(settings);
-        setDmsSettings(await fetch("/api/dms/settings", { credentials: "include" }).then((response) => parseResponse<DmsSettings>(response)).catch(() => null));
+        if (!currentUser.mustChangePassword) await loadPortalData();
         const restoredUploads = await loadUploadStates(currentUser.id);
         if (restoredUploads.length) {
           setUploads(restoredUploads);
@@ -360,7 +367,7 @@ export function PortalApp() {
         setBooting(false);
       }
     })();
-  }, []);
+  }, [loadPortalData]);
 
   const resetAccountState = () => {
     setView("overview");
@@ -438,13 +445,7 @@ export function PortalApp() {
       setUser(result.user);
       setCsrf(result.csrfToken);
       setConnectionError(false);
-      const [items, settings] = await Promise.all([
-        parseResponse<Space[]>(await fetch("/api/spaces", { credentials: "include" })),
-        parseResponse<PortalSettings>(await fetch("/api/settings", { credentials: "include" })),
-      ]);
-      setSpaces(items);
-      setPortalSettings(settings);
-      setDmsSettings(await fetch("/api/dms/settings", { credentials: "include" }).then((response) => parseResponse<DmsSettings>(response)).catch(() => null));
+      if (!result.user.mustChangePassword) await loadPortalData();
     } catch (error) {
       focusFormError(error, formElement);
       setAuthError(error instanceof Error ? error.message : "Giriş yapılamadı.");
@@ -925,13 +926,21 @@ export function PortalApp() {
     setFormPending(formElement, true);
     try {
       await api("/api/auth/password", { method: "POST", body: JSON.stringify({ currentPassword: form.get("currentPassword"), newPassword }) });
-      setUser((current) => current ? { ...current, mustChangePassword: false } : current);
-      showNotice("success", "Parolanız değiştirildi. File Hub’ı kullanmaya devam edebilirsiniz.");
     } catch (error) {
       focusFormError(error, formElement);
       showNotice("error", errorMessage(error, "Parola değiştirilemedi."));
+      setFormPending(formElement, false);
+      return;
+    }
+    // Parola değişti; geçici parola engeli kalktığı için portal verileri ancak şimdi yüklenebilir.
+    try {
+      await loadPortalData();
+      showNotice("success", "Parolanız değiştirildi. File Hub’ı kullanmaya devam edebilirsiniz.");
+    } catch {
+      showNotice("error", "Parolanız değiştirildi ancak portal verileri yüklenemedi. Sayfayı yenileyin.");
     } finally {
       setFormPending(formElement, false);
+      setUser((current) => current ? { ...current, mustChangePassword: false } : current);
     }
   };
 
@@ -1210,7 +1219,7 @@ export function PortalApp() {
           : activeView === "archives" ? <ArchivesView items={archiveItems} search={search} onRefresh={() => void loadView("archives")} onCancel={(item) => void cancelArchive(item)} />
             : activeView === "users" && user.role === "SYSTEM_ADMIN" ? <UsersView users={managedUsers} currentUserId={user.id} search={search} onCreate={() => setCreateUserOpen(true)} onInspect={(target) => void openManagedUserDetail(target)} onUpdate={updateManagedUser} onReset={resetManagedUserPassword} onDelete={safelyDeleteManagedUser} onRefresh={() => void loadView("users")} />
               : activeView === "system" && user.role === "SYSTEM_ADMIN" ? <SystemView status={systemStatus} onRefresh={() => void loadView("system")} />
-                : activeView === "settings" ? <SettingsView user={user} settings={portalSettings} onRevokeSessions={() => void revokeOtherSessions()} onUpdateSystemSettings={updateSystemSettings} />
+                : activeView === "settings" ? <SettingsView user={user} settings={portalSettings} dms={dmsSettings} onRevokeSessions={() => void revokeOtherSessions()} onUpdateSystemSettings={updateSystemSettings} />
                   : null}
       </main>
 
@@ -1428,10 +1437,10 @@ function SystemView({ status, onRefresh }: { status: SystemStatus | null; onRefr
   return <section className="content"><PageTitle eyebrow="OPERASYON" title="Sistem Durumu" description="File Hub bileşenlerinin canlı sağlık ve kullanım özeti." action={<button className="secondary-button" onClick={onRefresh}><RefreshCw size={16}/>Kontrol Et</button>}/>{status ? <><div className={`system-banner ${status.status}`}><ShieldCheck size={22}/><div><strong>{status.status === "operational" ? "Tüm sistemler çalışıyor" : "Bazı servisler dikkat gerektiriyor"}</strong><span>Son kontrol: {formatDateTime(status.checkedAt)}</span></div></div><div className="service-grid"><ServiceCard icon={<Server size={20}/>} name="Portal API" value={status.services.api}/><ServiceCard icon={<Database size={20}/>} name="PostgreSQL" value={status.services.database}/><ServiceCard icon={<Cloud size={20}/>} name="Nextcloud" value={status.services.fileService}/></div><div className="summary-grid system-counts"><article><span>Aktif kullanıcı</span><strong>{status.counts.users}</strong><small>Şirket hesabı</small></article><article><span>Ortak alan</span><strong>{status.counts.spaces}</strong><small>Aktif dosya alanı</small></article><article><span>Aktif oturum</span><strong>{status.counts.sessions}</strong><small>Doğrulanmış oturum</small></article></div></> : <EmptyPanel icon={<Gauge size={28}/>} title="Sistem bilgisi yükleniyor" text="Sağlık kontrolünü yenileyin."/>}</section>;
 }
 
-function SettingsView({ user, settings, onRevokeSessions, onUpdateSystemSettings }: { user: User; settings: PortalSettings | null; onRevokeSessions: () => void; onUpdateSystemSettings: (event: FormEvent<HTMLFormElement>) => void }) {
+function SettingsView({ user, settings, dms, onRevokeSessions, onUpdateSystemSettings }: { user: User; settings: PortalSettings | null; dms: DmsSettings | null; onRevokeSessions: () => void; onUpdateSystemSettings: (event: FormEvent<HTMLFormElement>) => void }) {
   // Checkbox labels contain their visible text in the adjacent strong/small content block.
   // eslint-disable-next-line jsx-a11y/label-has-associated-control
-  return <section className="content"><PageTitle eyebrow="HESAP VE GÜVENLİK" title="Ayarlar" description={user.role === "SYSTEM_ADMIN" ? "Hesap güvenliğinizi ve platform politikalarını yönetin." : "Hesap bilgilerinizi ve aktif oturum güvenliğini yönetin."}/><div className="settings-grid"><article className="settings-card"><div className="settings-card-head"><span className="avatar settings-avatar">{initials(user.displayName)}</span><div><h2>{user.displayName}</h2><p>{user.email || user.username}</p></div></div><dl><div><dt>Rol</dt><dd>{user.role === "SYSTEM_ADMIN" ? "Sistem yöneticisi" : "Şirket kullanıcısı"}</dd></div><div><dt>Kullanıcı adı</dt><dd>{user.username}</dd></div><div><dt>Hesap kotası</dt><dd>{formatBytes(Number(user.quotaBytes))}</dd></div></dl></article><article className="settings-card"><h2>Oturum güvenliği</h2><p>Bu cihaz dışındaki açık oturumları güvenli şekilde sonlandırın.</p><button className="secondary-button danger-outline" onClick={onRevokeSessions}><LogOut size={16}/>Diğer oturumları kapat</button></article><article className="settings-card"><h2>Sistem sınırları</h2>{settings ? <dl><div><dt>Oturum süresi</dt><dd>{settings.sessionTtlHours} saat</dd></div><div><dt>En büyük dosya</dt><dd>{formatBytes(Number(settings.maxUploadSizeBytes))}</dd></div><div><dt>Eşzamanlı yükleme</dt><dd>{settings.maxConcurrentUploads}</dd></div><div><dt>Dış paylaşım</dt><dd>{settings.publicSharingEnabled ? "Etkin" : "Kapalı"}</dd></div><div><dt>Arşiv</dt><dd>{settings.archiveEnabled ? "Etkin" : "Kapalı"}</dd></div></dl> : <p>Ayar bilgileri yükleniyor.</p>}</article></div>{user.role === "SYSTEM_ADMIN" && settings && <form className="system-settings-form" onSubmit={onUpdateSystemSettings}><div className="panel-heading"><div><span className="eyebrow">PLATFORM POLİTİKALARI</span><h2>Sistem Ayarları</h2><p>Değişiklikler kalıcıdır, denetim izine yazılır ve yeni işlemlerde uygulanır.</p></div></div><div className="system-settings-fields"><label>Oturum süresi (saat)<input name="sessionTtlHours" type="number" min={1} max={168} required defaultValue={settings.sessionTtlHours}/></label><label>En büyük dosya (GB)<input name="maxUploadSizeGb" type="number" min={1} max={100} required defaultValue={Math.round(Number(settings.maxUploadSizeBytes) / 1024 ** 3)}/></label><label>Eşzamanlı yükleme<input name="maxConcurrentUploads" type="number" min={1} max={10} required defaultValue={settings.maxConcurrentUploads}/></label><label>Kullanıcı başına alan limiti<input name="maxSharedSpacesPerUser" type="number" min={1} max={100} required defaultValue={settings.maxSharedSpacesPerUser}/></label><label>Varsayılan kullanıcı kotası (GB)<input name="defaultUserQuotaGb" type="number" min={1} max={1024} required defaultValue={Math.round(Number(settings.defaultUserQuotaBytes) / 1024 ** 3)}/></label><label>Depolama uyarı eşiği (%)<input name="storageWarningPercent" type="number" min={1} max={98} required defaultValue={settings.storageWarningPercent}/></label><label>Depolama kritik eşiği (%)<input name="storageCriticalPercent" type="number" min={2} max={99} required defaultValue={settings.storageCriticalPercent}/></label><fieldset><legend>Özellik politikaları</legend><label className="setting-toggle"><input name="publicSharingEnabled" type="checkbox" defaultChecked={settings.publicSharingEnabled}/><span><strong>Dış paylaşım bağlantıları</strong><small>Yetkili alan kullanıcıları güvenli bağlantı oluşturabilir.</small></span></label><label className="setting-toggle"><input name="archiveEnabled" type="checkbox" defaultChecked={settings.archiveEnabled}/><span><strong>Arşiv işleri</strong><small>Uzun süreli saklama taleplerine izin ver.</small></span></label></fieldset></div><div className="space-settings-actions"><button className="primary-button"><Check size={16}/>Sistem Ayarlarını Kaydet</button></div></form>}</section>;
+  return <section className="content"><PageTitle eyebrow="HESAP VE GÜVENLİK" title="Ayarlar" description={user.role === "SYSTEM_ADMIN" ? "Hesap güvenliğinizi ve platform politikalarını yönetin." : "Hesap bilgilerinizi ve aktif oturum güvenliğini yönetin."}/><div className="settings-grid"><article className="settings-card"><div className="settings-card-head"><span className="avatar settings-avatar">{initials(user.displayName)}</span><div><h2>{user.displayName}</h2><p>{user.email || user.username}</p></div></div><dl><div><dt>Rol</dt><dd>{user.role === "SYSTEM_ADMIN" ? "Sistem yöneticisi" : "Şirket kullanıcısı"}</dd></div><div><dt>Kullanıcı adı</dt><dd>{user.username}</dd></div><div><dt>Hesap kotası</dt><dd>{formatBytes(Number(user.quotaBytes))}</dd></div></dl></article><article className="settings-card"><h2>Oturum güvenliği</h2><p>Bu cihaz dışındaki açık oturumları güvenli şekilde sonlandırın.</p><button className="secondary-button danger-outline" onClick={onRevokeSessions}><LogOut size={16}/>Diğer oturumları kapat</button></article><article className="settings-card"><h2>Sistem sınırları</h2>{settings ? <dl><div><dt>Oturum süresi</dt><dd>{settings.sessionTtlHours} saat</dd></div><div><dt>En büyük dosya</dt><dd>{formatBytes(Number(settings.maxUploadSizeBytes))}</dd></div><div><dt>Eşzamanlı yükleme</dt><dd>{settings.maxConcurrentUploads}</dd></div><div><dt>Dış paylaşım</dt><dd>{settings.publicSharingEnabled ? "Etkin" : "Kapalı"}</dd></div><div><dt>Arşiv</dt><dd>{settings.archiveEnabled ? "Etkin" : "Kapalı"}</dd></div></dl> : <p>Ayar bilgileri yükleniyor.</p>}</article><article className="settings-card"><h2>Belge Merkezi</h2><p>Belge yönetimi sınırları ve bağlı dış servisler.</p>{dms ? <dl><div><dt>Belge dosyası sınırı</dt><dd>{formatBytes(dms.maxDocumentBytes)}</dd></div><div><dt>Belge türleri</dt><dd>{dms.documentTypes.length} tür</dd></div><div><dt>Metin çıkarımı / OCR</dt><dd>Tarayıcıda · Türkçe, İngilizce</dd></div><div><dt>AI sözleşme incelemesi</dt><dd>{dms.contractReviewConfigured ? `Sunucu anahtarı · ${dms.contractModel}` : "İstek başına anahtar"}</dd></div><div><dt>Gmail belge kabul</dt><dd>{dms.gmailIntakeSpaceId ? "Bağlı" : "Bağlı değil"}</dd></div></dl> : <p>Belge Merkezi bilgileri yükleniyor.</p>}</article></div>{user.role === "SYSTEM_ADMIN" && settings && <form className="system-settings-form" onSubmit={onUpdateSystemSettings}><div className="panel-heading"><div><span className="eyebrow">PLATFORM POLİTİKALARI</span><h2>Sistem Ayarları</h2><p>Değişiklikler kalıcıdır, denetim izine yazılır ve yeni işlemlerde uygulanır.</p></div></div><div className="system-settings-fields"><label>Oturum süresi (saat)<input name="sessionTtlHours" type="number" min={1} max={168} required defaultValue={settings.sessionTtlHours}/></label><label>En büyük dosya (GB)<input name="maxUploadSizeGb" type="number" min={1} max={100} required defaultValue={Math.round(Number(settings.maxUploadSizeBytes) / 1024 ** 3)}/></label><label>Eşzamanlı yükleme<input name="maxConcurrentUploads" type="number" min={1} max={10} required defaultValue={settings.maxConcurrentUploads}/></label><label>Kullanıcı başına alan limiti<input name="maxSharedSpacesPerUser" type="number" min={1} max={100} required defaultValue={settings.maxSharedSpacesPerUser}/></label><label>Varsayılan kullanıcı kotası (GB)<input name="defaultUserQuotaGb" type="number" min={1} max={1024} required defaultValue={Math.round(Number(settings.defaultUserQuotaBytes) / 1024 ** 3)}/></label><label>Depolama uyarı eşiği (%)<input name="storageWarningPercent" type="number" min={1} max={98} required defaultValue={settings.storageWarningPercent}/></label><label>Depolama kritik eşiği (%)<input name="storageCriticalPercent" type="number" min={2} max={99} required defaultValue={settings.storageCriticalPercent}/></label><fieldset><legend>Özellik politikaları</legend><label className="setting-toggle"><input name="publicSharingEnabled" type="checkbox" defaultChecked={settings.publicSharingEnabled}/><span><strong>Dış paylaşım bağlantıları</strong><small>Yetkili alan kullanıcıları güvenli bağlantı oluşturabilir.</small></span></label><label className="setting-toggle"><input name="archiveEnabled" type="checkbox" defaultChecked={settings.archiveEnabled}/><span><strong>Arşiv işleri</strong><small>Uzun süreli saklama taleplerine izin ver.</small></span></label></fieldset></div><div className="space-settings-actions"><button className="primary-button"><Check size={16}/>Sistem Ayarlarını Kaydet</button></div></form>}</section>;
 }
 
 function ServiceCard({ icon, name, value }: { icon: React.ReactNode; name: string; value: string }) {
@@ -1445,7 +1454,7 @@ function CreateFolderModal({ onClose, onSubmit }: { onClose: () => void; onSubmi
 
 function CreateUserModal({ defaultQuotaBytes, onClose, onSubmit }: { defaultQuotaBytes: string; onClose: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
   const dialogRef = useModalFocus<HTMLFormElement>(onClose);
-  return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><form ref={dialogRef} className="modal" role="dialog" aria-modal="true" aria-label="Kullanıcı oluştur" onSubmit={onSubmit}><div className="modal-head"><div><span className="eyebrow">YENİ ŞİRKET HESABI</span><h2>Kullanıcı Oluştur</h2><p>File Hub’a erişecek çalışan hesabını tanımlayın.</p></div><button type="button" className="icon-button" onClick={onClose} aria-label="Pencereyi kapat"><X size={19}/></button></div><div className="modal-body two-column-form"><label>Ad soyad<input name="displayName" required minLength={2} maxLength={120}/><small>Çalışanın uygulamada görünecek tam adı.</small></label><label>Kullanıcı adı<input name="username" required minLength={2} maxLength={64} pattern="[\p{L}\p{N}._-]+"/><small>Harf, sayı, nokta, tire ve alt çizgi kullanın.</small></label><label className="span-two">E-posta (opsiyonel)<input name="email" type="email" maxLength={254} autoComplete="email"/></label><label>Geçici parola<input name="password" type="password" required minLength={12} maxLength={256} autoComplete="new-password"/><small>En az 12 karakter; büyük/küçük harf, rakam ve özel karakter.</small></label><label>Rol<select name="role" defaultValue="USER"><option value="USER">Kullanıcı</option><option value="SYSTEM_ADMIN">Sistem yöneticisi</option></select><small>Sistem yöneticiliği ortak alan içeriğine erişim vermez.</small></label><label>Kullanıcı kotası (GB)<input name="quotaGb" type="number" required min={1} max={1024} step={1} defaultValue={Math.max(1, Math.round(Number(defaultQuotaBytes) / 1024 ** 3))}/><small>Bu kullanıcıya ait ortak alanların üst sınırı.</small></label></div><div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose}>Vazgeç</button><button className="primary-button"><UserPlus size={16}/>Kullanıcı Oluştur</button></div></form></div>;
+  return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><form ref={dialogRef} className="modal" role="dialog" aria-modal="true" aria-label="Kullanıcı oluştur" onSubmit={onSubmit}><div className="modal-head"><div><span className="eyebrow">YENİ ŞİRKET HESABI</span><h2>Kullanıcı Oluştur</h2><p>File Hub’a erişecek çalışan hesabını tanımlayın.</p></div><button type="button" className="icon-button" onClick={onClose} aria-label="Pencereyi kapat"><X size={19}/></button></div><div className="modal-body two-column-form"><label>Ad soyad<input name="displayName" required minLength={2} maxLength={120}/><small>Çalışanın uygulamada görünecek tam adı.</small></label><label>Kullanıcı adı<input name="username" required minLength={2} maxLength={64} pattern="[\p{L}\p{N}._\-]+"/><small>Harf, sayı, nokta, tire ve alt çizgi kullanın.</small></label><label className="span-two">E-posta (opsiyonel)<input name="email" type="email" maxLength={254} autoComplete="email"/></label><label>Geçici parola<input name="password" type="password" required minLength={12} maxLength={256} autoComplete="new-password"/><small>En az 12 karakter; büyük/küçük harf, rakam ve özel karakter.</small></label><label>Rol<select name="role" defaultValue="USER"><option value="USER">Kullanıcı</option><option value="SYSTEM_ADMIN">Sistem yöneticisi</option></select><small>Sistem yöneticiliği ortak alan içeriğine erişim vermez.</small></label><label>Kullanıcı kotası (GB)<input name="quotaGb" type="number" required min={1} max={1024} step={1} defaultValue={Math.max(1, Math.round(Number(defaultQuotaBytes) / 1024 ** 3))}/><small>Bu kullanıcıya ait ortak alanların üst sınırı.</small></label></div><div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose}>Vazgeç</button><button className="primary-button"><UserPlus size={16}/>Kullanıcı Oluştur</button></div></form></div>;
 }
 
 function AddMemberModal({ candidates, onClose, onSubmit }: { candidates: MemberCandidate[]; onClose: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {

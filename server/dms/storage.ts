@@ -9,7 +9,7 @@ import { sanitizeDocumentFilename } from "./files.js";
  * böylece belge sürüm kayıtları ile fiziksel dosyalar arasındaki bağ korunur. Kota, arşiv ve alan
  * yaşam döngüsü kuralları bu klasör için de aynen geçerlidir.
  */
-export const documentRootFolder = ".belge-merkezi";
+const documentRootFolder = ".belge-merkezi";
 
 export function isReservedDocumentPath(relativePath: string): boolean {
   const segments = safePathSegments(relativePath);
@@ -23,7 +23,7 @@ export function assertNotReservedPath(relativePath: string): void {
   }
 }
 
-export function documentFolderPath(documentId: string): string {
+function documentFolderPath(documentId: string): string {
   return `${documentRootFolder}/${documentId}`;
 }
 

@@ -13,7 +13,7 @@
 - Metin çıkarımı ve OCR tarayıcıda, aynı origin'den sunulan motorlarla çalışır; belge içeriği yalnız kullanıcı açıkça başlattığında ve yalnız sözleşme incelemesi için OpenAI'a gönderilir. Sunucuda `OPENAI_API_KEY` tanımlı değilse kullanıcı tek istek için anahtar girebilir; anahtar loglara, denetim izine ve veritabanına yazılmaz (`apiKey` redakte edilir).
 - Gmail belge kabul yalnız `gmail.readonly` kapsamı kullanır; ileti gönderilmez, değiştirilmez veya silinmez. Posta kutusu yapılandırılan adresle eşleşmezse alım reddedilir.
 - Her dosya endpointi önce ortak alana erişimi, sonra açık izni, son olarak dosyanın aynı Nextcloud mount kökü altında olduğunu doğrular.
-- Login ve public-link parola denemeleri IP + hesap anahtarıyla sınırlandırılır. Başarısız login artan gecikme ve geçici kilit uygular.
+- Login ve public-link parola denemeleri IP + hesap anahtarıyla sınırlandırılır. Başarısız login artan gecikme ve geçici kilit uygular. IP başına genel istek sınırı `RATE_LIMIT_GLOBAL_MAX` (dakikada, varsayılan 240) ve giriş denemesi sınırı `RATE_LIMIT_LOGIN_MAX` (15 dakikada, varsayılan 10) ile ayarlanır; üretimde varsayılanlar korunmalı, yalnız yerel test yığını bunları gevşetir.
 - Audit logları uygulama endpoint'leri ve PostgreSQL trigger'ı ile append-only'dir. Parola, cookie, Basic Authorization, token ve dosya içeriği loglanmaz.
 - UI/API güvenlik başlıkları CSP, frame engeli, MIME sniffing engeli, referrer ve özellik politikalarını uygular. Kimlikli API yanıtları `no-store` taşır.
 - Session cookie `HttpOnly`, `SameSite=Strict` ve production HTTPS'te `Secure` olur. Mutasyonlar opaque CSRF tokenı ve same-origin kontrolü gerektirir.

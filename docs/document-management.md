@@ -114,6 +114,8 @@ Belge detayı → "AI sözleşme incelemesi". Şirketin sözleşmedeki tam adı,
 
 - Birim testleri (`npm test`): üstveri doğrulama, durum geçişleri, Türkçe normalizasyon, sınıflandırma kuralları, dosya imzası/DOCX denetimi, sistem klasörü koruması, depolama adaptörü, sözleşme alıntı doğrulama/uygulama, OpenAI istek sözleşmesi ve hata modları, Word taslağı, Gmail adaptörü.
 - Entegrasyon (`npm run test:integration`, gerçek PostgreSQL + Nextcloud): `tests/integration/document-lifecycle.test.ts` yükleme, idempotent yükleme, imza reddi, numara çakışması, Nextcloud'dan bayt doğrulama, sistem klasörü gizleme/koruma, erişim gizleme, 120 sayfa işleme ve idempotent tekrar, içerik/Türkçe arama, onay iş akışı ve rol ayrımı, üstveri sürümü, yeni dosya sürümü, hata/kurtarma, arşiv/geri yükleme, envanter ve denetim izi.
+- Uçtan uca (`npm run test:local` veya `npm run test:e2e`, Playwright + Chromium, gerçek tarayıcıda): giriş/yetki, zorunlu parola değişimi, ortak alan ve dosya işlemleri (klasör, chunk yükleme, indirme, yeniden adlandırma, silme, yetkisiz erişim), belge yükleme ve tarayıcıda metin çıkarımı, içerik araması, doğrulama hataları (imza uyuşmazlığı, numara çakışması), üstveri sürümü, onaya gönderme, onaylayan rolünün onay verip düzenleyememesi, yeni dosya sürümü, arşiv/geri yükleme, envanter, dijital PDF önizleme ve Türkçe OCR, departman kurulumu, otomatik ve elle yönlendirme, yönetim ekranları. Her E2E testi sayfada konsol hatası veya işlenmemiş istisna olmadığını da doğrular.
+- Yerel doğrulama yığını (gömülü PostgreSQL + Nextcloud test çifti) [geliştirme belgesinde](development.md) anlatılır.
 - Gerçek OpenAI ve Gmail hesaplarıyla test yapılmadı; adaptörler sentetik yanıtlarla doğrulandı.
 
 ## Pilottan farklar ve bilinen sınırlar

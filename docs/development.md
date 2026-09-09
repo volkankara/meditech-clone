@@ -13,6 +13,12 @@
 3. Nextcloud ilk kurulumu tamamlandıktan sonra Group Folders uygulamasını etkinleştirin ve `fileportal-service` hesabı/app password oluşturun.
 4. `npm install`, `npm run processors:prepare`, `npm run db:migrate`, `npm run dev:api` ve `npm run dev` komutlarını çalıştırın. `processors:prepare` tarayıcı OCR/PDF motorlarını `public/processors` altına hazırlar; dil verileri için bir kez internet erişimi gerekir.
 
+## Docker'sız yerel doğrulama yığını
+
+`npm run stack:local`, gömülü bir PostgreSQL kümesi (`embedded-postgres`, veri dizini `%LOCALAPPDATA%\buray-file-hub\postgres` veya `~/.cache/buray-file-hub/postgres`), Nextcloud'un portal tarafından kullanılan WebDAV/OCS yüzeyini taklit eden test çiftini (`tests/support/fake-nextcloud.ts`, durumu `.local/fake-nextcloud-state.json` içinde saklar), migration'ları, `admin` yöneticisini, yerel personaları, Fastify API'yi ve vinext geliştirme sunucusunu tek komutla ayağa kaldırır. Yönetici parolası `SYSTEM_ADMIN_TEST_PASSWORD` ile verilmezse `LocalAdmin!2026Start` kullanılır. `--no-web` yalnız API'yi, `--reset` sıfır veritabanını başlatır. Bu yığın yalnız geliştirme ve test içindir; Nextcloud test çifti üretim Nextcloud'un yerine geçmez.
+
+`npm run test:local`, aynı yığını sıfırdan kurup önce entegrasyon testlerini (`tests/integration`), ardından Playwright uçtan uca testlerini (`tests/e2e`) koşturur ve yığını kapatır. `--skip-e2e` / `--skip-integration` ile aşamalar atlanabilir, `--keep` mevcut yerel veriyi korur. Playwright tarayıcısı için bir kez `npx playwright install chromium` gerekir. `npm run test:e2e` yığın çalışıyorsa doğrudan ona bağlanır, çalışmıyorsa `scripts/local-stack.mjs` ile kendisi başlatır. Uçtan uca testler her sayfada konsol hatası ve işlenmemiş istisna olmadığını da doğrular.
+
 ## Yerel persona ve yetki testleri
 
 `npm run seed:local` komutu 10 çalışan hesabını, 8 ortak alanı ve rol/üyelik matrisini idempotent biçimde oluşturur. Komutun yazdığı `.local/test-persona-credentials.json` dosyası yalnız yerel test içindir, `0600` iznine sahiptir ve Git tarafından yok sayılır.

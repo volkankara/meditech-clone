@@ -16,11 +16,11 @@ import { appendVersion, auditEntry, createDocument, getDocumentAccess, requireMo
 import { assertSpaceAllowance, getSpaceAllowance, provisionSpace } from "./spaces.js";
 
 /** Çalışan kişisel alanı için varsayılan kota; kalan kullanıcı kotasıyla sınırlanır. */
-export const personalSpaceQuotaBytes = 2n * 1024n ** 3n;
+const personalSpaceQuotaBytes = 2n * 1024n ** 3n;
 const personalSpaceMinimumQuota = 256n * 1024n ** 2n;
 
 /** Belge türü → departman adı varsayılan eşleştirmeleri (departman kurulumu sırasında kural olarak yazılır). */
-export const defaultRoutingTargets: Record<string, string> = {
+const defaultRoutingTargets: Record<string, string> = {
   "Sözleşme": "Hukuk",
   "Fatura": "Finans",
   "Personel belgesi": "İnsan Kaynakları",
@@ -86,7 +86,7 @@ export async function ensurePersonalSpace(
   return { id: result.space.id, created: true };
 }
 
-export type DepartmentSetupResult = {
+type DepartmentSetupResult = {
   departments: Array<{ id: string; name: string; department: string; created: boolean }>;
   intake: { id: string; name: string; created: boolean };
   rules: number;
@@ -176,7 +176,7 @@ export async function setupDepartments(
   return { departments, intake: { ...intake, created: intakeCreated }, rules };
 }
 
-export type RoutingChoice = { targetSpaceId: string; type: string };
+type RoutingChoice = { targetSpaceId: string; type: string };
 export type RoutingResult =
   | { status: "not_intake" }
   | { status: "manual"; reason: string }
@@ -284,12 +284,12 @@ export async function classifyAndRoute(storage: DocumentStorage, request: Fastif
   }
 }
 
-export function deterministicDocumentId(...parts: string[]): string {
+function deterministicDocumentId(...parts: string[]): string {
   const hex = createHash("sha256").update(parts.join("\0")).digest("hex");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
 
-export type GmailImportResult = { imported: Array<{ id: string; versionId: string; filename: string }>; skipped: string[]; more: boolean };
+type GmailImportResult = { imported: Array<{ id: string; versionId: string; filename: string }>; skipped: string[]; more: boolean };
 
 /**
  * Belge kabul etiketindeki ekleri içe alır. Aynı posta kutusu/ileti/ek üçlüsü ikinci kez belge oluşturmaz.

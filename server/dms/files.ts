@@ -3,7 +3,7 @@ import { unzipSync } from "fflate";
 import { AppError } from "../lib/errors.js";
 import { assertAllowedFilename } from "../lib/path.js";
 
-export const documentMimeTypes: Record<string, string> = {
+const documentMimeTypes: Record<string, string> = {
   pdf: "application/pdf",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   txt: "text/plain",

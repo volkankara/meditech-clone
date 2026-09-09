@@ -9,7 +9,7 @@ import type { Worker as TesseractWorker } from "tesseract.js";
 export type ExtractedPage = { text: string; confidence?: number | null };
 export type ExtractionResult = { pages: ExtractedPage[]; processor: string };
 
-export const extractionLimits = { maxPages: 1000 } as const;
+const extractionLimits = { maxPages: 1000 } as const;
 
 export async function loadPdfJs() {
   const pdfjs = await import("pdfjs-dist");

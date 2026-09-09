@@ -3,13 +3,13 @@ import { AppError } from "../lib/errors.js";
 // AI sözleşme incelemesi alan kuralları. Sağlayıcıdan gelen bulgular kaynak sayfa metniyle birebir ve tekil
 // olarak doğrulanır; doğrulanamayan alıntılar taslağa uygulanamaz.
 
-export const CONTRACT_SOURCE_LIMIT = 160_000;
-export const CONTRACT_MAX_FINDINGS = 50;
+const CONTRACT_SOURCE_LIMIT = 160_000;
+const CONTRACT_MAX_FINDINGS = 50;
 
 export type ContractPage = { number: number; text: string; confidence?: number | null };
 export type ContractProfile = { company: string; role: string; law: string; priorities: string };
-export type FindingPosition = "favorable" | "adverse" | "neutral" | "uncertain";
-export type FindingRisk = "critical" | "high" | "medium" | "low";
+type FindingPosition = "favorable" | "adverse" | "neutral" | "uncertain";
+type FindingRisk = "critical" | "high" | "medium" | "low";
 export type Finding = {
   id: string;
   title: string;
@@ -25,9 +25,9 @@ export type Finding = {
   verified: boolean;
   offset: number;
 };
-export type ContractCoverage = { pages: number; characters: number; empty_pages: number[]; low_confidence_pages: number[] };
+type ContractCoverage = { pages: number; characters: number; empty_pages: number[]; low_confidence_pages: number[] };
 export type ContractReport = { summary: string; warnings: string[]; missing_terms: string[]; findings: Finding[]; coverage: ContractCoverage };
-export type ContractSelection = { id: string; replacement: string };
+type ContractSelection = { id: string; replacement: string };
 
 const positions: FindingPosition[] = ["favorable", "adverse", "neutral", "uncertain"];
 const risks: FindingRisk[] = ["critical", "high", "medium", "low"];
@@ -148,7 +148,7 @@ export function validateContractReport(raw: unknown, pages: ContractPage[]): Con
   };
 }
 
-export function parseContractSelections(input: unknown): ContractSelection[] {
+function parseContractSelections(input: unknown): ContractSelection[] {
   if (!Array.isArray(input) || !input.length || input.length > CONTRACT_MAX_FINDINGS) {
     throw new AppError(400, "CONTRACT_SELECTION_REQUIRED", "En az bir değişiklik seçin.");
   }

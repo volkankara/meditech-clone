@@ -25,9 +25,9 @@ export type SpaceOption = {
   provisioningStatus?: string;
 };
 
-export type DocumentStatus = "DRAFT" | "REVIEW" | "APPROVED" | "REJECTED" | "ARCHIVED";
-export type ProcessingStatus = "QUEUED" | "PROCESSING" | "READY" | "FAILED";
-export type DecisionAction = "SUBMIT" | "APPROVE" | "REJECT" | "ARCHIVE" | "RESTORE";
+type DocumentStatus = "DRAFT" | "REVIEW" | "APPROVED" | "REJECTED" | "ARCHIVED";
+type ProcessingStatus = "QUEUED" | "PROCESSING" | "READY" | "FAILED";
+type DecisionAction = "SUBMIT" | "APPROVE" | "REJECT" | "ARCHIVE" | "RESTORE";
 
 export type DocumentMetadata = {
   title: string;
@@ -55,7 +55,7 @@ export type DocumentCore = DocumentMetadata & {
   updatedAt: string;
 };
 
-export type VersionSummary = { id: string; filename: string; mime: string; size: string; pageCount: number; processing: ProcessingStatus; error: string };
+type VersionSummary = { id: string; filename: string; mime: string; size: string; pageCount: number; processing: ProcessingStatus; error: string };
 export type VersionRow = VersionSummary & {
   documentId: string;
   sequence: number;
@@ -65,16 +65,15 @@ export type VersionRow = VersionSummary & {
   createdAt: string;
   createdBy?: { id: string; displayName: string };
 };
-export type DocumentRow = DocumentCore & {
+type DocumentRow = DocumentCore & {
   currentVersion: VersionSummary | null;
   space: { id: string; name: string; kind: SpaceKind };
-  permissions: number;
   matchPage: number | null;
   excerpt: string | null;
 };
 export type DocumentList = { documents: DocumentRow[]; total: number; page: number; pages: number };
 export type DocumentStats = { total: number; review: number; pages: number; bytes: string; expiring: number; pending: number; archived: number };
-export type DecisionRow = { id: string; action: DecisionAction; reason: string; versionId: string; createdAt: string; actor: { id: string; displayName: string } };
+type DecisionRow = { id: string; action: DecisionAction; reason: string; versionId: string; createdAt: string; actor: { id: string; displayName: string } };
 export type IntakeRecordRow = {
   id: string;
   source: "UPLOAD" | "GMAIL";
@@ -124,14 +123,10 @@ export type RoutingResult = {
 export type ProcessingResponse = { ok: boolean; alreadyProcessed: boolean; pages: number; routing: RoutingResult | null };
 export type ActivityRow = { id: string; action: string; objectName?: string | null; outcome?: string; createdAt: string; user?: { id: string; displayName: string } | null; metadata?: Record<string, unknown> | null };
 
-export const PermissionBits = { VIEW: 1, DOWNLOAD: 2, UPLOAD: 4, EDIT: 8, DELETE: 16, SHARE: 32, APPROVE: 64 } as const;
-export const hasBit = (permissions: number, bit: number): boolean => (permissions & bit) === bit;
-
 export const statusLabels: Record<DocumentStatus, string> = { DRAFT: "Taslak", REVIEW: "Onay bekliyor", APPROVED: "Onaylı", REJECTED: "Düzeltme gerekli", ARCHIVED: "Arşivde" };
 export const processingLabels: Record<ProcessingStatus, string> = { QUEUED: "İşleme bekliyor", PROCESSING: "İşleniyor", READY: "Aranabilir", FAILED: "İşleme hatası" };
 export const decisionLabels: Record<DecisionAction, string> = { SUBMIT: "Onaya gönderildi", APPROVE: "Onaylandı", REJECT: "Düzeltme istendi", ARCHIVE: "Arşivlendi", RESTORE: "Arşivden çıkarıldı" };
 export const confidentialityLabels = { INTERNAL: "Şirket içi", CONFIDENTIAL: "Gizli" } as const;
-export const spaceKindLabels: Record<SpaceKind, string> = { SHARED: "Ortak alan", PERSONAL: "Kişisel alan", INTAKE: "Belge kabul alanı" };
 export const intakeStatusLabels: Record<IntakeRecordRow["status"], string> = { PENDING: "Metin çıkarımı bekliyor", NEEDS_REVIEW: "Kontrol gerekli", ROUTED: "Yönlendirildi" };
 
 export const fallbackDocumentTypes = ["Sözleşme", "Kalite sertifikası", "Teknik çizim", "Fatura", "Personel belgesi", "Satın alma talebi", "Prosedür", "Yazışma", "Diğer"];

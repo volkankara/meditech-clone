@@ -4,8 +4,8 @@ import { useEffect, useRef } from "react";
 
 // Portal ekranlarının ve Belge Merkezi bileşenlerinin paylaştığı biçimlendirme, form ve diyalog yardımcıları.
 
-export type ApiErrorPayload = { error?: { code?: string; message?: string; details?: unknown; fields?: Record<string, string[]>; requestId?: string } };
-export type ApiError = Error & { code?: string; details?: unknown; fields?: Record<string, string[]>; requestId?: string };
+type ApiErrorPayload = { error?: { code?: string; message?: string; details?: unknown; fields?: Record<string, string[]>; requestId?: string } };
+type ApiError = Error & { code?: string; details?: unknown; fields?: Record<string, string[]>; requestId?: string };
 export type ApiClient = <T>(path: string, init?: RequestInit) => Promise<T>;
 export type NoticeKind = "success" | "error" | "info";
 

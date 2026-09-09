@@ -82,7 +82,12 @@ export default defineConfig(async () => {
 
   return {
     server: {
-      ...(isCodexSeatbeltSandbox ? { watch: { useFsEvents: false, usePolling: true } } : {}),
+      watch: {
+        // Yerel yığın günlükleri, Playwright izleri ve Wrangler durumu proje ağacına yazılır; HMR ve sayfa
+        // yenilemesini tetiklememeli (Playwright iz kaynakları HTML dosyalarıdır).
+        ignored: ["**/.local/**", "**/.wrangler/**"],
+        ...(isCodexSeatbeltSandbox ? { useFsEvents: false, usePolling: true } : {}),
+      },
       headers: localUiSecurityHeaders,
       proxy: {
         "/api": { target: "http://127.0.0.1:4100", changeOrigin: false },

@@ -49,6 +49,8 @@ npm test
 SYSTEM_ADMIN_TEST_PASSWORD='yerel-admin-parolası' npm run test:integration
 ```
 
+Docker veya gerçek Nextcloud olmadan tam doğrulama için `npm run test:local` (gömülü PostgreSQL + Nextcloud test çifti üzerinde entegrasyon ve Playwright uçtan uca testleri) ve geliştirme için `npm run stack:local` kullanılabilir; ayrıntılar [yerel geliştirme](docs/development.md) belgesindedir.
+
 `npm run seed:local` 10 çalışan personasını ve 8 ortak alanı idempotent biçimde hazırlar. Üretilen parolalar yalnız `.local/test-persona-credentials.json` dosyasında `0600` izniyle tutulur; `.local/` Git tarafından yok sayılır. Bu komut production ortamında çalışmayı reddeder.
 
 ## Belgeler

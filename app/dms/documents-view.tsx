@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpen, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, Clock, FileText, Files, LoaderCircle, Plus, RefreshCw, ScanText, Upload, X } from "lucide-react";
+import { ArrowDownToLine, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, Clock, FileText, Files, LoaderCircle, Plus, RefreshCw, ScanText, Upload, X } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EmptyPanel, errorMessage, focusFormError, formatBytes, formatDate, PageTitle, useModalFocus, type ApiClient, type NoticeKind } from "../portal-ui";
 import { DocumentDetailModal } from "./document-detail";
@@ -169,7 +169,7 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
     { label: "Geçerliliği yaklaşan", value: stats.expiring, hint: "Önümüzdeki 30 gün", icon: <Clock size={20} /> },
   ] : [];
 
-  const actions = <div className="heading-actions"><button type="button" className="secondary-button" onClick={() => void refresh()} disabled={loading}><RefreshCw size={16} />Yenile</button><button type="button" className="primary-button" onClick={() => setUploadOpen(true)} disabled={!uploadTargets.length || Boolean(progress)}><Plus size={17} />Belge Yükle</button></div>;
+  const actions = <div className="heading-actions">{!embedded && <a className="secondary-button" href="/api/dms/export" title="Belge bilgileri, sürüm kimlikleri ve dosya özetlerini JSON olarak indirir"><ArrowDownToLine size={16} />Envanteri indir</a>}<button type="button" className="secondary-button" onClick={() => void refresh()} disabled={loading}><RefreshCw size={16} />Yenile</button><button type="button" className="primary-button" onClick={() => setUploadOpen(true)} disabled={!uploadTargets.length || Boolean(progress)}><Plus size={17} />Belge Yükle</button></div>;
 
   const body = <>
     {embedded
@@ -200,7 +200,7 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
   return embedded ? <div className="space-panel-section dms-embedded">{body}</div> : <section className="content dms-content">{body}</section>;
 }
 
-export function UploadDocumentModal({ spaces, defaultSpaceId, settings, onClose, onSubmit }: {
+function UploadDocumentModal({ spaces, defaultSpaceId, settings, onClose, onSubmit }: {
   spaces: SpaceOption[];
   defaultSpaceId: string;
   settings: DmsSettings | null;

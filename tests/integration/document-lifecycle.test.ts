@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import type { Prisma } from "@prisma/client";
 import { buildApp } from "../../server/app.js";
 import { loadConfig } from "../../server/config.js";
 import { prisma } from "../../server/lib/prisma.js";
@@ -18,6 +20,18 @@ type Session = { cookie: string; csrfToken: string };
 
 function headersFor(session: Session, extra: Record<string, string> = {}) {
   return { cookie: session.cookie, "x-csrf-token": session.csrfToken, origin: "http://localhost:3002", host: "localhost:3002", ...extra };
+}
+
+/**
+ * Reddedilen/başarısız istekler yanıt gönderildikten sonra (onResponse) denetim izine yazılır. Kaydın oluştuğunu
+ * beklemek hem bu davranışı doğrular hem de uygulama kapanırken yarım kalan yazımı (yarış) önler.
+ */
+async function waitForAudit(where: Prisma.ActivityLogWhereInput) {
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    if (await prisma.activityLog.findFirst({ where, select: { id: true } })) return;
+    await delay(50);
+  }
+  assert.fail(`Beklenen denetim kaydı oluşmadı: ${JSON.stringify(where)}`);
 }
 
 function multipart(fields: Record<string, string>, file: { name: string; content: string; type: string }) {
@@ -55,7 +69,7 @@ test("belge yaşam döngüsü: yükleme, işleme, arama, onay, sürümleme, arş
     await prisma.user.update({ where: { id }, data: { mustChangePassword: false } });
     return id;
   };
-  const ownerId = await createUser(`dms.owner.${suffix}`, "DMS Alan Sahibi");
+  await createUser(`dms.owner.${suffix}`, "DMS Alan Sahibi");
   const reviewerId = await createUser(`dms.reviewer.${suffix}`, "DMS Onaylayan");
   const outsiderId = await createUser(`dms.outsider.${suffix}`, "DMS Dışarıdan");
   const owner = await login(`dms.owner.${suffix}`, password, "10.70.0.2");
@@ -114,10 +128,12 @@ test("belge yaşam döngüsü: yükleme, işleme, arama, onay, sürümleme, arş
 
   const outsiderDetail = await app.inject({ method: "GET", url: `/api/dms/documents/${document.id}`, headers: { cookie: outsider.cookie } });
   assert.equal(outsiderDetail.statusCode, 404, "Erişimi olmayan kullanıcı belgenin varlığını görmemeli.");
+  await waitForAudit({ userId: outsiderId, action: "REQUEST_FAILED", objectName: "GET /api/dms/documents/:id", metadata: { path: ["statusCode"], equals: 404 } });
   const outsiderList = await app.inject({ method: "GET", url: `/api/dms/documents?q=kalite`, headers: { cookie: outsider.cookie } });
   assert.equal(outsiderList.json<{ total: number }>().total, 0);
 
-  const pages = Array.from({ length: 120 }, (_, index) => ({ text: `Kalite pilotu sayfa ${index + 1}. İstanbul ray bağlantısı. ${index === 98 ? "ozelbulgukoduZXCV" : "standart"}`, confidence: 98 }));
+  // İlk sayfa orijinal sertifika metnidir (tür/numara önerisi için); sonraki sayfalar sentetik içerik.
+  const pages = Array.from({ length: 120 }, (_, index) => ({ text: index === 0 ? content : `Kalite pilotu sayfa ${index + 1}. İstanbul ray bağlantısı. ${index === 98 ? "ozelbulgukoduZXCV" : "standart"}`, confidence: 98 }));
   const processed = await app.inject({ method: "POST", url: `/api/dms/documents/${document.id}/processing`, headers: headersFor(owner), payload: { versionId: document.versionId, pages, processor: "synthetic-test" } });
   assert.equal(processed.statusCode, 200, processed.body);
   const again = await app.inject({ method: "POST", url: `/api/dms/documents/${document.id}/processing`, headers: headersFor(owner), payload: { versionId: document.versionId, pages, processor: "synthetic-test" } });
@@ -133,7 +149,9 @@ test("belge yaşam döngüsü: yükleme, işleme, arama, onay, sürümleme, arş
   assert.ok(turkishSearch.json<{ documents: Array<{ id: string }> }>().documents.some((row) => row.id === document.id), "Türkçe büyük/küçük harf normalizasyonu çalışmalı.");
 
   const suggestions = await app.inject({ method: "GET", url: `/api/dms/documents/${document.id}/suggestions`, headers: { cookie: owner.cookie } });
+  assert.equal(suggestions.statusCode, 200, suggestions.body);
   assert.equal(suggestions.json<{ type: string }>().type, "Kalite sertifikası");
+  assert.equal(suggestions.json<{ number: string }>().number, "TEST-500");
 
   const directApprove = await app.inject({ method: "POST", url: `/api/dms/documents/${document.id}/decision`, headers: headersFor(reviewer), payload: { revision: 1, action: "approve" } });
   assert.equal(directApprove.statusCode, 409, "Taslak doğrudan onaylanamamalı.");
@@ -204,6 +222,5 @@ test("belge yaşam döngüsü: yükleme, işleme, arama, onay, sürümleme, arş
   assert.equal(removeReviewer.statusCode, 204);
   const revoked = await app.inject({ method: "GET", url: `/api/dms/documents/${document.id}/pages`, headers: { cookie: reviewer.cookie } });
   assert.equal(revoked.statusCode, 404, "Üyeliği kaldırılan kullanıcı belge metnine erişememeli.");
-  void ownerId;
-  void outsiderId;
+  await waitForAudit({ userId: reviewerId, action: "REQUEST_FAILED", objectName: "GET /api/dms/documents/:id/pages" });
 });

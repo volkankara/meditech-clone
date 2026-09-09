@@ -1,9 +1,10 @@
 import type { SharedSpace, SpaceKind, SpaceVisibility } from "@prisma/client";
 import type { AppConfig } from "../config.js";
 import { AppError } from "../lib/errors.js";
-import { Permission, permissionNames, RolePermissions } from "../lib/permissions.js";
+import { permissionNames } from "../lib/permissions.js";
 import { prisma } from "../lib/prisma.js";
 import type { NextcloudClient } from "../nextcloud/client.js";
+import { effectivePermissions } from "./access.js";
 import { getEffectiveSystemSettings } from "./settings.js";
 
 /** Nextcloud Team Folder mount noktası: okunabilir ad + kısa kimlik; yol ayraçları ve kontrol karakterleri temizlenir. */
@@ -22,13 +23,11 @@ export function serializeSpaceAccess(
   memberPermissions: number | null,
   userId: string,
 ): { permissions: string[]; isOwner: boolean } {
-  const isOwner = space.ownerId === userId;
-  const publicPermissions = space.visibility === "COMPANY_PUBLIC" ? Permission.VIEW | Permission.DOWNLOAD : 0;
-  const permissions = isOwner ? RolePermissions.OWNER : (memberPermissions ?? 0) | publicPermissions;
-  return { permissions: permissionNames(permissions), isOwner };
+  const access = effectivePermissions(space, memberPermissions, userId);
+  return { permissions: permissionNames(access.permissions), isOwner: access.isOwner };
 }
 
-export type SpaceAllowance = { spaceCount: number; maxSpaces: number; remainingQuota: bigint };
+type SpaceAllowance = { spaceCount: number; maxSpaces: number; remainingQuota: bigint };
 
 /** Kullanıcının yeni alan açma hakkını (adet ve kalan kota) döndürür. */
 export async function getSpaceAllowance(config: AppConfig, ownerId: string): Promise<SpaceAllowance> {
@@ -54,7 +53,7 @@ export function assertSpaceAllowance(allowance: SpaceAllowance, quotaBytes: bigi
   }
 }
 
-export type ProvisionSpaceInput = {
+type ProvisionSpaceInput = {
   ownerId: string;
   name: string;
   description?: string | null;
@@ -67,6 +66,25 @@ export type ProvisionSpaceInput = {
 export type ProvisionResult =
   | { ok: true; space: SharedSpace }
   | { ok: false; space: SharedSpace; errorCode: string; error: unknown };
+
+/** Nextcloud Team Folder'ı oluşturur/uzlaştırır ve satırı ACTIVE yapar; hata durumunda FAILED bırakır. */
+async function attachGroupFolder(nextcloud: NextcloudClient, space: SharedSpace): Promise<ProvisionResult> {
+  try {
+    const folder = await nextcloud.ensureGroupFolder(mountPointFor(space.name, space.id), space.quotaBytes);
+    const active = await prisma.sharedSpace.update({
+      where: { id: space.id },
+      data: { provisioningStatus: "ACTIVE", nextcloudFolderId: folder.id, nextcloudMountPoint: folder.mountPoint, provisioningError: null },
+    });
+    return { ok: true, space: active };
+  } catch (error) {
+    const errorCode = error instanceof AppError ? error.code : "PROVISIONING_FAILED";
+    const failed = await prisma.sharedSpace.update({
+      where: { id: space.id },
+      data: { provisioningStatus: "FAILED", provisioningError: errorCode },
+    });
+    return { ok: false, space: failed, errorCode, error };
+  }
+}
 
 /**
  * Telafi edilebilir sıra: portal satırı PROVISIONING → Nextcloud Team Folder → ACTIVE. Nextcloud adımı
@@ -84,19 +102,11 @@ export async function provisionSpace(nextcloud: NextcloudClient, input: Provisio
       quotaBytes: input.quotaBytes,
     },
   });
-  try {
-    const folder = await nextcloud.ensureGroupFolder(mountPointFor(input.name, space.id), input.quotaBytes);
-    const active = await prisma.sharedSpace.update({
-      where: { id: space.id },
-      data: { provisioningStatus: "ACTIVE", nextcloudFolderId: folder.id, nextcloudMountPoint: folder.mountPoint },
-    });
-    return { ok: true, space: active };
-  } catch (error) {
-    const errorCode = error instanceof AppError ? error.code : "PROVISIONING_FAILED";
-    const failed = await prisma.sharedSpace.update({
-      where: { id: space.id },
-      data: { provisioningStatus: "FAILED", provisioningError: errorCode },
-    });
-    return { ok: false, space: failed, errorCode, error };
-  }
+  return attachGroupFolder(nextcloud, space);
+}
+
+/** FAILED/PROVISIONING durumundaki alanı Nextcloud ile idempotent biçimde yeniden uzlaştırır. */
+export async function reconcileSpace(nextcloud: NextcloudClient, space: SharedSpace): Promise<ProvisionResult> {
+  const pending = await prisma.sharedSpace.update({ where: { id: space.id }, data: { provisioningStatus: "PROVISIONING", provisioningError: null } });
+  return attachGroupFolder(nextcloud, pending);
 }

@@ -121,8 +121,8 @@ export function IntakeCenter({ api, spaces, settings, search, notify, onSpacesCh
     form.set("metadata", JSON.stringify({ title: file.name.replace(/\.[^.]+$/, ""), type: "Diğer" }));
     form.set("file", file);
     const created = await api<{ id: string; versionId: string; replayed: boolean }>("/api/dms/documents", { method: "POST", body: form });
+    // Sonuç bildirimi (yönlendirildi / kontrol bekliyor / hata) işleme adımından gelir; ikinci bir bildirim onu örtmemeli.
     await processFile(created.id, created.versionId, file);
-    notify("success", "Belge kabul edildi; sınıflandırma ve yönlendirme sonucu listede.");
   });
 
   const syncGmail = useCallback(() => run(async () => {

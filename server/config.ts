@@ -28,6 +28,9 @@ const envSchema = z.object({
   ARCHIVE_MAX_SIZE_BYTES: z.coerce.number().int().positive().default(20 * 1024 ** 3),
   PUBLIC_APP_URL: z.string().url(),
   TRUST_PROXY: booleanString.default(false),
+  // IP başına hız sınırları; yerel test yığını yüksek değerler verir, üretimde varsayılanlar korunur.
+  RATE_LIMIT_GLOBAL_MAX: z.coerce.number().int().min(1).default(240),
+  RATE_LIMIT_LOGIN_MAX: z.coerce.number().int().min(1).default(10),
   // Belge Merkezi: tek belge dosyası sınırı, sözleşme incelemesi ve Gmail belge kabul bağlantısı.
   DMS_MAX_DOCUMENT_BYTES: z.coerce.number().int().min(1024 * 1024).max(200 * 1024 ** 2).default(20 * 1024 ** 2),
   OPENAI_API_KEY: optionalSecret,

@@ -18,23 +18,8 @@ export const documentTypes = [
 export type DocumentType = (typeof documentTypes)[number];
 
 export type DocumentStatusValue = "DRAFT" | "REVIEW" | "APPROVED" | "REJECTED" | "ARCHIVED";
-export type DocumentDecisionValue = "SUBMIT" | "APPROVE" | "REJECT" | "ARCHIVE" | "RESTORE";
-export type ConfidentialityValue = "INTERNAL" | "CONFIDENTIAL";
-
-export const documentStatusLabels: Record<DocumentStatusValue, string> = {
-  DRAFT: "Taslak",
-  REVIEW: "Onay bekliyor",
-  APPROVED: "Onaylı",
-  REJECTED: "Düzeltme gerekli",
-  ARCHIVED: "Arşivde",
-};
-
-export const processingLabels: Record<string, string> = {
-  QUEUED: "İşleme bekliyor",
-  PROCESSING: "İşleniyor",
-  READY: "Aranabilir",
-  FAILED: "İşleme hatası",
-};
+type DocumentDecisionValue = "SUBMIT" | "APPROVE" | "REJECT" | "ARCHIVE" | "RESTORE";
+type ConfidentialityValue = "INTERNAL" | "CONFIDENTIAL";
 
 /** Türkçe duyarlı, aksan ve büyük/küçük harften bağımsız arama anahtarı üretir. */
 export function normalizeSearchText(value: string): string {
@@ -54,7 +39,7 @@ function isIsoDate(value: string): boolean {
 
 const dateField = z.string().trim().max(10).default("").refine(isIsoDate, "Geçerli bir tarih girin (YYYY-AA-GG).");
 
-export const documentMetadataSchema = z.object({
+const documentMetadataSchema = z.object({
   title: z.string().trim().min(1, "Belge başlığı gerekli.").max(250),
   number: z.string().trim().max(80).default(""),
   type: z.enum(documentTypes, { message: "Geçerli bir belge türü seçin." }),
@@ -94,7 +79,7 @@ export function metadataFromDocument(document: {
   });
 }
 
-export const allowedTransitions: Record<DocumentDecisionValue, DocumentStatusValue[]> = {
+const allowedTransitions: Record<DocumentDecisionValue, DocumentStatusValue[]> = {
   SUBMIT: ["DRAFT", "REJECTED"],
   APPROVE: ["REVIEW"],
   REJECT: ["REVIEW"],
@@ -102,7 +87,7 @@ export const allowedTransitions: Record<DocumentDecisionValue, DocumentStatusVal
   RESTORE: ["ARCHIVED"],
 };
 
-export const transitionTarget: Record<DocumentDecisionValue, DocumentStatusValue> = {
+const transitionTarget: Record<DocumentDecisionValue, DocumentStatusValue> = {
   SUBMIT: "REVIEW",
   APPROVE: "APPROVED",
   REJECT: "REJECTED",
@@ -122,7 +107,7 @@ export function defaultDocumentNumber(documentId: string): string {
   return `BRY-${documentId.replaceAll("-", "").slice(0, 8).toUpperCase()}`;
 }
 
-export type MetadataSuggestion = { type: DocumentType; number: string; method: string };
+type MetadataSuggestion = { type: DocumentType; number: string; method: string };
 
 /** Çıkarılan metinden açıklanabilir kurallarla belge türü ve numara önerir. */
 export function suggestMetadata(text: string): MetadataSuggestion {
@@ -143,7 +128,7 @@ export const pageLimits = {
   maxTotalCharacters: 3_000_000,
 } as const;
 
-export type ExtractedPageInput = { text: string; confidence?: number | null };
+type ExtractedPageInput = { text: string; confidence?: number | null };
 export type ValidatedPage = { number: number; text: string; confidence: number | null };
 
 /** İstemcinin gönderdiği sayfa metinlerini boyut ve tür sınırlarına göre doğrular. */
