@@ -6,6 +6,7 @@ import { hashPassword } from "../lib/crypto.js";
 import { Permission, RolePermissions } from "../lib/permissions.js";
 import { prisma } from "../lib/prisma.js";
 import { NextcloudClient } from "../nextcloud/client.js";
+import { mountPointFor } from "../services/spaces.js";
 
 const credentialsPath = path.resolve(".local/test-persona-credentials.json");
 
@@ -40,15 +41,6 @@ async function loadOrCreateCredentials(): Promise<Credentials> {
   await writeFile(credentialsPath, `${JSON.stringify(credentials, null, 2)}\n`, { mode: 0o600 });
   await chmod(credentialsPath, 0o600);
   return credentials;
-}
-
-function mountPointFor(name: string, id: string): string {
-  const normalized = Array.from(name.normalize("NFKC"))
-    .map((character) => character === "/" || character === "\\" || character.charCodeAt(0) <= 31 ? " " : character)
-    .join("")
-    .replace(/\s+/g, " ")
-    .trim();
-  return `${normalized.slice(0, 90)} — ${id.slice(0, 8)}`;
 }
 
 async function ensureSpace(

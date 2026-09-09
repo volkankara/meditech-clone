@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
+import { assertNotReservedPath } from "../dms/storage.js";
 import { AppError } from "../lib/errors.js";
 import { Permission } from "../lib/permissions.js";
 import { normalizeRelativePath } from "../lib/path.js";
@@ -43,6 +44,7 @@ export async function publicShareRoutes(app: FastifyInstance, config: AppConfig,
       throw new AppError(403, "PUBLIC_SHARING_DISABLED", "Sistem politikası dış paylaşım bağlantılarını devre dışı bırakmış.");
     }
     const access = await requireSpacePermission(id, request.auth!.userId, Permission.SHARE);
+    assertNotReservedPath(normalizeRelativePath(body.path));
     const created = await nextcloud.createPublicShare({
       mountPoint: access.space.nextcloudMountPoint!,
       path: normalizeRelativePath(body.path),

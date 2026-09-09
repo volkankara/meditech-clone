@@ -41,3 +41,6 @@ yarn-error.log*
 /work/
 /.local/
 *.tsbuildinfo
+
+# Belge Merkezi tarayıcı OCR/PDF motorları (npm run processors:prepare ile üretilir)
+/public/processors/

@@ -7,7 +7,7 @@ server {
     listen 443 ssl http2;
     server_name dosya.example.com;
 
-    client_max_body_size 16m;
+    client_max_body_size 32m;
 
     location /api/ {
         proxy_pass http://127.0.0.1:4100;
@@ -28,5 +28,5 @@ server {
 }
 ```
 
-Upload chunkı varsayılan 10 MiB olduğu için Nginx body limiti 16 MiB'dir; tek dosya limiti burada kullanılmaz. `proxy_request_buffering off`, chunkın önce Nginx temp alanına bütünüyle yazılmasını önler.
+Upload chunkı varsayılan 10 MiB, Belge Merkezi belge dosyası varsayılan 20 MB (`DMS_MAX_DOCUMENT_BYTES`) olduğu için Nginx body limiti 32 MiB'dir; büyük dosya limiti burada kullanılmaz. `proxy_request_buffering off`, chunkın önce Nginx temp alanına bütünüyle yazılmasını önler. `proxy_read_timeout 300s`, sözleşme AI incelemesinin en fazla 180 saniyelik sağlayıcı bekleme süresini karşılar.
 

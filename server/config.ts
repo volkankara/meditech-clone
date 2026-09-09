@@ -28,6 +28,16 @@ const envSchema = z.object({
   ARCHIVE_MAX_SIZE_BYTES: z.coerce.number().int().positive().default(20 * 1024 ** 3),
   PUBLIC_APP_URL: z.string().url(),
   TRUST_PROXY: booleanString.default(false),
+  // Belge Merkezi: tek belge dosyası sınırı, sözleşme incelemesi ve Gmail belge kabul bağlantısı.
+  DMS_MAX_DOCUMENT_BYTES: z.coerce.number().int().min(1024 * 1024).max(200 * 1024 ** 2).default(20 * 1024 ** 2),
+  OPENAI_API_KEY: optionalSecret,
+  OPENAI_CONTRACT_MODEL: z.string().min(1).default("gpt-5.4"),
+  GOOGLE_CLIENT_ID: optionalSecret,
+  GOOGLE_CLIENT_SECRET: optionalSecret,
+  GOOGLE_REFRESH_TOKEN: optionalSecret,
+  GMAIL_LABEL_ID: optionalSecret,
+  GMAIL_MAILBOX: optionalSecret,
+  GMAIL_INTAKE_SPACE_ID: z.preprocess((value) => value === "" ? undefined : value, z.string().uuid().optional()),
 });
 
 export type AppConfig = z.infer<typeof envSchema>;

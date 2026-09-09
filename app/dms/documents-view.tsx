@@ -1,0 +1,262 @@
+"use client";
+
+import { BookOpen, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, Clock, FileText, Files, LoaderCircle, Plus, RefreshCw, ScanText, Upload, X } from "lucide-react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { EmptyPanel, errorMessage, focusFormError, formatBytes, formatDate, PageTitle, useModalFocus, type ApiClient, type NoticeKind } from "../portal-ui";
+import { DocumentDetailModal } from "./document-detail";
+import { extractDocumentText } from "./processing";
+import {
+  DocumentStatusPill,
+  emptyMetadata,
+  fallbackAccept,
+  fallbackDocumentTypes,
+  fetchVersionFile,
+  MetadataFields,
+  postJson,
+  processingLabels,
+  statusLabels,
+  uploadableSpaces,
+  type DmsSettings,
+  type DocumentList,
+  type DocumentMetadata,
+  type DocumentStats,
+  type JobRow,
+  type ProcessingResponse,
+  type RoutingResult,
+  type SpaceOption,
+} from "./shared";
+
+export type Notify = (kind: NoticeKind, message: string) => void;
+type CenterTab = "all" | "review" | "jobs" | "archive";
+type LoadedCenter = { key: string; list: DocumentList; stats: DocumentStats; jobs: JobRow[] };
+
+const emptyList: DocumentList = { documents: [], total: 0, page: 1, pages: 1 };
+
+/** Tarayıcıda metin çıkarımı yapar ve sonucu sunucuya kalıcılaştırır; hata durumunda iş kuyruğunda kalır. */
+export function useDocumentProcessor(api: ApiClient, notify: Notify) {
+  const [progress, setProgress] = useState("");
+  const processFile = useCallback(async (documentId: string, versionId: string, file: File): Promise<RoutingResult | null> => {
+    setProgress("Belge metni hazırlanıyor…");
+    try {
+      const extracted = await extractDocumentText(file, setProgress);
+      const processed = await postJson<ProcessingResponse>(api, `/api/dms/documents/${documentId}/processing`, { versionId, pages: extracted.pages, processor: extracted.processor });
+      const routing = processed.routing;
+      notify("success", routing?.status === "routed"
+        ? "Belge türü belirlendi ve departman alanına yönlendirildi."
+        : routing?.status === "needs_review"
+          ? "Belge işlendi; belge kabul alanında yönlendirme kontrolü bekliyor."
+          : processed.alreadyProcessed ? "Belge daha önce işlenmişti." : "Belge kaydedildi ve içerik aramasına eklendi.");
+      return routing;
+    } catch (error) {
+      await postJson(api, `/api/dms/documents/${documentId}/processing`, { versionId, error: errorMessage(error, "Belge işlenemedi.").slice(0, 300) }).catch(() => undefined);
+      notify("error", "Dosya kaydedildi; metin çıkarımı tamamlanamadı. Belge işleme bölümünden tekrar deneyebilirsiniz.");
+      return null;
+    } finally {
+      setProgress("");
+    }
+  }, [api, notify]);
+  return { progress, processFile };
+}
+
+export function ProcessingBanner({ progress }: { progress: string }) {
+  if (!progress) return null;
+  return <div className="content-progress dms-progress" role="status"><LoaderCircle className="spin" size={16} /><span><strong>{progress}</strong><small>İşlem sırasında bu sekmeyi açık tutun.</small></span></div>;
+}
+
+export function DocumentCenter({ api, spaces, settings, search, notify, onSpacesChanged, spaceId, spaceName }: {
+  api: ApiClient;
+  spaces: SpaceOption[];
+  settings: DmsSettings | null;
+  search: string;
+  notify: Notify;
+  onSpacesChanged: () => Promise<void>;
+  spaceId?: string;
+  spaceName?: string;
+}) {
+  const embedded = Boolean(spaceId);
+  const [tab, setTab] = useState<CenterTab>("all");
+  const [spaceFilter, setSpaceFilter] = useState(spaceId ?? "");
+  const [typeFilter, setTypeFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [page, setPage] = useState(1);
+  const [query, setQuery] = useState("");
+  const [tick, setTick] = useState(0);
+  const [loaded, setLoaded] = useState<LoadedCenter | null>(null);
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [detail, setDetail] = useState<{ id: string; page: number } | null>(null);
+  const { progress, processFile } = useDocumentProcessor(api, notify);
+  const types = settings?.documentTypes ?? fallbackDocumentTypes;
+  const uploadTargets = useMemo(() => uploadableSpaces(spaces).filter((space) => !spaceId || space.id === spaceId), [spaces, spaceId]);
+  const effectiveSpace = spaceId ?? spaceFilter;
+  const loadKey = JSON.stringify({ tab, effectiveSpace, typeFilter, statusFilter, page, query, tick });
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setQuery(search.trim());
+      setPage(1);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  // Liste, istatistik ve iş kuyruğu; filtre anahtarı değişince yeniden alınır, gecikmiş yanıtlar yok sayılır.
+  useEffect(() => {
+    let ignore = false;
+    const params = new URLSearchParams();
+    if (effectiveSpace) params.set("space", effectiveSpace);
+    if (query) params.set("q", query);
+    if (typeFilter) params.set("type", typeFilter);
+    if (tab === "archive") params.set("status", "ARCHIVED");
+    else if (tab === "review") params.set("status", "REVIEW");
+    else if (statusFilter) params.set("status", statusFilter);
+    params.set("page", String(page));
+    Promise.all([
+      api<DocumentList>(`/api/dms/documents?${params}`),
+      api<DocumentStats>("/api/dms/stats"),
+      tab === "jobs" ? api<JobRow[]>("/api/dms/jobs") : Promise.resolve<JobRow[]>([]),
+    ]).then(([list, stats, jobs]) => {
+      if (ignore) return;
+      setLoaded({ key: loadKey, list, stats, jobs: spaceId ? jobs.filter((job) => job.spaceId === spaceId) : jobs });
+    }).catch((error) => {
+      if (!ignore) notify("error", errorMessage(error, "Belgeler alınamadı."));
+    });
+    return () => {
+      ignore = true;
+    };
+  }, [api, notify, loadKey, effectiveSpace, query, typeFilter, statusFilter, tab, page, spaceId]);
+
+  const loading = loaded?.key !== loadKey;
+  const list = loaded?.list ?? emptyList;
+  const stats = loaded?.stats ?? null;
+  const jobs = loaded?.jobs ?? [];
+  const refresh = useCallback(async () => setTick((value) => value + 1), []);
+
+  const changeTab = (next: CenterTab) => {
+    setTab(next);
+    setPage(1);
+    setStatusFilter("");
+  };
+
+  const retryJob = async (job: JobRow) => {
+    try {
+      const file = await fetchVersionFile(job.documentId, job.versionId, job.filename, job.mime);
+      await processFile(job.documentId, job.versionId, file);
+      await refresh();
+    } catch (error) {
+      notify("error", errorMessage(error, "İş yeniden çalıştırılamadı."));
+    }
+  };
+
+  const submitUpload = async (input: { spaceId: string; metadata: DocumentMetadata; file: File; uploadId: string }) => {
+    const form = new FormData();
+    form.set("spaceId", input.spaceId);
+    form.set("uploadId", input.uploadId);
+    form.set("metadata", JSON.stringify(input.metadata));
+    form.set("file", input.file);
+    const result = await api<{ id: string; versionId: string; duplicate: { id: string; title: string } | null; replayed: boolean }>("/api/dms/documents", { method: "POST", body: form });
+    setUploadOpen(false);
+    await refresh();
+    if (!result.replayed) await processFile(result.id, result.versionId, input.file);
+    if (result.duplicate) notify("info", `Aynı içeriğe sahip başka bir kayıt da var (“${result.duplicate.title}”); her iki belge korundu.`);
+    await refresh();
+    await onSpacesChanged();
+    setDetail({ id: result.id, page: 1 });
+  };
+
+  const summaryTiles = stats ? [
+    { label: "Toplam belge", value: stats.total, hint: "Arşiv dışındaki belgeler", icon: <Files size={20} /> },
+    { label: "Onay bekleyen", value: stats.review, hint: "İncelemeye gönderilen", icon: <ClipboardCheck size={20} /> },
+    { label: "İşlenen sayfa", value: stats.pages, hint: `${formatBytes(Number(stats.bytes))} belge içeriği`, icon: <BookOpen size={20} /> },
+    { label: "Geçerliliği yaklaşan", value: stats.expiring, hint: "Önümüzdeki 30 gün", icon: <Clock size={20} /> },
+  ] : [];
+
+  const actions = <div className="heading-actions"><button type="button" className="secondary-button" onClick={() => void refresh()} disabled={loading}><RefreshCw size={16} />Yenile</button><button type="button" className="primary-button" onClick={() => setUploadOpen(true)} disabled={!uploadTargets.length || Boolean(progress)}><Plus size={17} />Belge Yükle</button></div>;
+
+  const body = <>
+    {embedded
+      ? <div className="panel-heading"><div><span className="eyebrow">BELGE MERKEZİ</span><h2>{spaceName} belgeleri</h2><p>Bu ortak alanın sürümlenen ve onay akışına bağlı belgeleri.</p></div>{actions}</div>
+      : <PageTitle eyebrow="BELGE MERKEZİ" title="Belgeleriniz, tek bir yerde." description="Sürümlenen, aranabilir ve onay akışına bağlı kurumsal belgeler. Dosyalar ortak alanların Nextcloud klasöründe korunur." action={actions} />}
+    {!embedded && stats && <div className="summary-grid dms-summary">{summaryTiles.map((tile) => <article key={tile.label}><div className="summary-icon">{tile.icon}</div><span>{tile.label}</span><strong>{tile.value}</strong><small>{tile.hint}</small></article>)}</div>}
+    {!embedded && stats && (stats.review > 0 || stats.pending > 0) && <div className="dms-quick-grid"><button type="button" className="dms-quick-card" onClick={() => changeTab("review")}><ClipboardCheck size={22} /><div><strong>{stats.review} belge onay bekliyor</strong><p>İnceleme kuyruğunu aç</p></div><ChevronRight size={18} /></button><button type="button" className="dms-quick-card" onClick={() => changeTab("jobs")}><ScanText size={22} /><div><strong>{stats.pending} belge işlenecek</strong><p>OCR ve metin çıkarımına devam et</p></div><ChevronRight size={18} /></button></div>}
+    <div className="file-toolbar dms-toolbar"><div><button type="button" className={`toolbar-button ${tab === "all" ? "active" : ""}`} onClick={() => changeTab("all")}>Tüm belgeler</button><button type="button" className={`toolbar-button ${tab === "review" ? "active" : ""}`} onClick={() => changeTab("review")}>Onay kuyruğu{stats?.review ? ` (${stats.review})` : ""}</button><button type="button" className={`toolbar-button ${tab === "jobs" ? "active" : ""}`} onClick={() => changeTab("jobs")}>Belge işleme{stats?.pending ? ` (${stats.pending})` : ""}</button><button type="button" className={`toolbar-button ${tab === "archive" ? "active" : ""}`} onClick={() => changeTab("archive")}>Kayıt arşivi{stats?.archived ? ` (${stats.archived})` : ""}</button></div><span>{tab === "jobs" ? `${jobs.length} iş` : `${list.total} belge`}</span></div>
+    {tab === "jobs" ? <div className="management-card dms-jobs">
+      <div className="dms-panel-note">Metin çıkarımı ve OCR tarayıcınızda çalışır; dosyalar ve sonuçlar kalıcı saklanır. İşlem sırasında sekmeyi açık tutun.</div>
+      {jobs.length ? jobs.map((job) => <div className="dms-job-row" key={job.id}><ScanText size={20} /><div><button type="button" className="dms-link" onClick={() => setDetail({ id: job.documentId, page: 1 })}>{job.title}</button><p className="dms-muted">{job.filename} · Sürüm {job.sequence} · {processingLabels[job.status]}{job.attempts ? ` · ${job.attempts} deneme` : ""}</p>{job.error && <p className="dms-danger">{job.error}</p>}</div><button type="button" className="secondary-button" disabled={Boolean(progress) || !job.canProcess} onClick={() => void retryJob(job)}><RefreshCw size={15} />İşle</button></div>) : <EmptyPanel icon={<CheckCircle2 size={28} />} title={loading ? "İşler alınıyor" : "Tüm işler tamamlandı"} text={loading ? "Bekleyen işler listeleniyor." : "Bekleyen veya hatalı metin çıkarımı işi yok."} />}
+    </div> : <div className="management-card">
+      <div className="management-filters dms-filters">
+        {!embedded && <label>Ortak alan<select value={spaceFilter} onChange={(event) => { setSpaceFilter(event.target.value); setPage(1); }}><option value="">Tüm alanlar</option>{spaces.map((space) => <option key={space.id} value={space.id}>{space.name}</option>)}</select></label>}
+        <label>Belge türü<select value={typeFilter} onChange={(event) => { setTypeFilter(event.target.value); setPage(1); }}><option value="">Tüm türler</option>{types.map((type) => <option key={type} value={type}>{type}</option>)}</select></label>
+        {tab === "all" && <label>Durum<select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setPage(1); }}><option value="">Arşiv dışı tüm durumlar</option>{Object.entries(statusLabels).filter(([key]) => key !== "ARCHIVED").map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>}
+        <span>{loading ? "Belgeler alınıyor…" : query ? `“${query}” için ${list.total} sonuç` : `${list.total} belge`}</span>
+      </div>
+      <div className="management-table-scroll"><table className="management-table dms-table"><thead><tr><th>Belge</th><th>Tür / Proje</th><th>Durum</th><th>Güncelleme</th><th>Sayfa / Boyut</th></tr></thead><tbody>{list.documents.map((row) => <tr key={row.id}><td><button type="button" className="dms-doc-link" onClick={() => setDetail({ id: row.id, page: row.matchPage ?? 1 })}><span className={`file-icon ${row.currentVersion?.mime.startsWith("image/") ? "image" : ""}`}><FileText size={19} /></span><span><strong>{row.title}</strong><small>{row.number}{embedded ? "" : ` · ${row.space.name}`}</small>{row.excerpt && <small className="dms-search-excerpt">Sayfa {row.matchPage}: {row.excerpt}</small>}</span></button></td><td><div>{row.type}</div><small className="dms-muted">{row.project || "—"}</small></td><td><DocumentStatusPill status={row.status} />{row.currentVersion && <small className="dms-muted block">{processingLabels[row.currentVersion.processing]}</small>}</td><td>{formatDate(row.updatedAt)}{row.expiry && <small className="dms-muted block">Geçerlilik: {formatDate(row.expiry)}</small>}</td><td>{row.currentVersion?.pageCount || "—"}<small className="dms-muted block">{row.currentVersion ? formatBytes(Number(row.currentVersion.size)) : ""}</small></td></tr>)}</tbody></table></div>
+      {!list.documents.length && !loading && <EmptyPanel icon={tab === "review" ? <CheckCircle2 size={28} /> : <FileText size={28} />} title={query || typeFilter || statusFilter ? "Aramanıza uygun belge bulunamadı" : tab === "review" ? "Bekleyen onay bulunmuyor" : tab === "archive" ? "Arşivde henüz belge yok" : "İlk belgenizle başlayın"} text={query ? "Farklı bir kelime veya belge numarası deneyin." : uploadTargets.length ? "PDF, Word, metin ve görsel belgelerinizi yükleyin; metin çıkarımı tarayıcınızda çalışır." : "Belge yüklemek için yükleme yetkiniz olan bir ortak alan gerekir."} />}
+      <div className="management-pagination"><span>{list.total ? `${list.total} belge · Sayfa ${list.page} / ${list.pages}` : "0 sonuç"}</span><div><button type="button" className="secondary-button" disabled={list.page <= 1 || loading} onClick={() => setPage((value) => Math.max(1, value - 1))}><ChevronLeft size={15} />Önceki</button><b>{list.page} / {list.pages}</b><button type="button" className="secondary-button" disabled={list.page >= list.pages || loading} onClick={() => setPage((value) => value + 1)}>Sonraki<ChevronRight size={15} /></button></div></div>
+    </div>}
+    <ProcessingBanner progress={progress} />
+    {uploadOpen && <UploadDocumentModal spaces={uploadTargets} defaultSpaceId={spaceId ?? spaceFilter} settings={settings} onClose={() => setUploadOpen(false)} onSubmit={submitUpload} />}
+    {detail && <DocumentDetailModal key={detail.id} api={api} id={detail.id} startPage={detail.page} settings={settings} onClose={() => setDetail(null)} onChanged={refresh} notify={notify} processFile={processFile} />}
+  </>;
+
+  return embedded ? <div className="space-panel-section dms-embedded">{body}</div> : <section className="content dms-content">{body}</section>;
+}
+
+export function UploadDocumentModal({ spaces, defaultSpaceId, settings, onClose, onSubmit }: {
+  spaces: SpaceOption[];
+  defaultSpaceId: string;
+  settings: DmsSettings | null;
+  onClose: () => void;
+  onSubmit: (input: { spaceId: string; metadata: DocumentMetadata; file: File; uploadId: string }) => Promise<void>;
+}) {
+  const dialogRef = useModalFocus<HTMLFormElement>(onClose);
+  const [spaceId, setSpaceId] = useState(spaces.some((space) => space.id === defaultSpaceId) ? defaultSpaceId : spaces[0]?.id ?? "");
+  const [metadata, setMetadata] = useState<DocumentMetadata>({ ...emptyMetadata });
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const uploadId = useRef(crypto.randomUUID());
+  const maxBytes = settings?.maxDocumentBytes ?? 20 * 1024 * 1024;
+
+  const chooseFile = (next: File | null) => {
+    uploadId.current = crypto.randomUUID();
+    setFile(next);
+    setError(next && next.size > maxBytes ? `Dosya ${formatBytes(maxBytes)} sınırını aşıyor.` : "");
+    if (next && !metadata.title) setMetadata((current) => ({ ...current, title: next.name.replace(/\.[^.]+$/, "") }));
+  };
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const formElement = event.currentTarget;
+    if (!file || !spaceId) {
+      setError("Bir ortak alan ve dosya seçin.");
+      return;
+    }
+    if (file.size > maxBytes) return;
+    setBusy(true);
+    setError("");
+    try {
+      await onSubmit({ spaceId, metadata, file, uploadId: uploadId.current });
+    } catch (submitError) {
+      focusFormError(submitError, formElement);
+      setError(errorMessage(submitError, "Belge yüklenemedi."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && !busy && onClose()}>
+    <form ref={dialogRef} className="modal dms-upload-modal" role="dialog" aria-modal="true" aria-label="Belge yükle" onSubmit={submit}>
+      <div className="modal-head"><div><span className="eyebrow">BELGE MERKEZİ</span><h2>Belge Yükle</h2><p>Orijinal dosya korunur ve ortak alanın Nextcloud klasörüne yazılır. Belge bilgilerini daha sonra sürümleyerek düzenleyebilirsiniz.</p></div><button type="button" className="icon-button" onClick={onClose} aria-label="Pencereyi kapat" disabled={busy}><X size={19} /></button></div>
+      <div className="modal-body">
+        <label>Ortak alan<select className="dms-select" name="spaceId" required value={spaceId} onChange={(event) => setSpaceId(event.target.value)}>{spaces.map((space) => <option key={space.id} value={space.id}>{space.name}{space.kind === "INTAKE" ? " · Belge kabul" : space.kind === "PERSONAL" ? " · Kişisel" : ""}</option>)}</select></label>
+        <label className={`dms-dropzone ${file ? "has-file" : ""}`} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); chooseFile(event.dataTransfer.files[0] ?? null); }}>
+          <input type="file" name="file" accept={settings?.accept ?? fallbackAccept} onChange={(event) => chooseFile(event.target.files?.[0] ?? null)} />
+          <Upload size={26} /><strong>{file ? file.name : "Dosyanızı bırakın veya seçin"}</strong><span>{file ? formatBytes(file.size) : `PDF, DOCX, TXT, CSV, PNG, JPG, WEBP · En fazla ${formatBytes(maxBytes)}`}</span>
+        </label>
+        <MetadataFields data={metadata} onChange={setMetadata} types={settings?.documentTypes ?? fallbackDocumentTypes} disabled={busy} />
+        {error && <div className="dms-notice error" role="alert">{error}</div>}
+        <div className="role-warning"><ScanText size={17} /><p>Yükleme sonrası metin çıkarımı ve Türkçe OCR tarayıcınızda çalışır; içerik üçüncü taraf servise gönderilmez. İşlem sırasında sekmeyi açık tutun.</p></div>
+      </div>
+      <div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose} disabled={busy}>Vazgeç</button><button type="submit" className="primary-button" disabled={busy || !file || !spaceId}>{busy ? <LoaderCircle className="spin" size={17} /> : <Upload size={17} />}Yükle ve işle</button></div>
+    </form>
+  </div>;
+}

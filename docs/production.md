@@ -19,7 +19,7 @@
 2. Nextcloud'u resmi tarball/container yaklaşımıyla kurun; data dizinini web root dışına taşıyın.
 3. Group Folders ve gerekli çekirdek uygulamaları etkinleştirin.
 4. Portal release'ini `/opt/filehub/releases/<sha>` altına alın, env dosyasını symlink ile bağlayın.
-5. `npm ci`, Prisma migrate deploy ve build çalıştırın.
+5. `npm ci`, `npm run processors:prepare` (tarayıcı OCR/PDF motorları; dil verileri için tek seferlik dış erişim veya önceden hazırlanmış `public/processors` kopyası), Prisma migrate deploy ve build çalıştırın.
 6. PM2 ecosystem dosyasıyla API'yi `filehub` kullanıcısı altında başlatın.
 7. Nginx konfigürasyonunu test edip reload edin.
 8. `/healthz`, `/readyz`, login, 10 MiB test upload ve download smoke testlerini çalıştırın.

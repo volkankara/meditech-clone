@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./dms.css";
 
 :root {
   --ink-950: #09111f;

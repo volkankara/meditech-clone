@@ -11,7 +11,7 @@
 1. `.env.example` dosyasını `.env` olarak kopyalayın ve yalnız yerel değerleri girin.
 2. `docker compose up -d postgres nextcloud-db nextcloud` çalıştırın.
 3. Nextcloud ilk kurulumu tamamlandıktan sonra Group Folders uygulamasını etkinleştirin ve `fileportal-service` hesabı/app password oluşturun.
-4. `npm install`, `npm run db:migrate`, `npm run dev:api` ve `npm run dev` komutlarını çalıştırın.
+4. `npm install`, `npm run processors:prepare`, `npm run db:migrate`, `npm run dev:api` ve `npm run dev` komutlarını çalıştırın. `processors:prepare` tarayıcı OCR/PDF motorlarını `public/processors` altına hazırlar; dil verileri için bir kez internet erişimi gerekir.
 
 ## Yerel persona ve yetki testleri
 
@@ -23,7 +23,7 @@
 SYSTEM_ADMIN_TEST_PASSWORD='yerel-admin-parolası' npm run test:integration
 ```
 
-Test; 10 hesabın gerçek parola girişini, alan görünürlüğünü, owner-only üye yönetimini, sahiplik devrini, sistem yöneticisi görev ayrılığını, güvenli parola sıfırlamayı ve güvenli kullanıcı silmeyi doğrular. Bu geliştirme akışında deploy yapılmaz.
+Test; 10 hesabın gerçek parola girişini, alan görünümünü, owner-only üye yönetimini, sahiplik devrini, sistem yöneticisi görev ayrılığını, güvenli parola sıfırlamayı ve güvenli kullanıcı silmeyi doğrular. `tests/integration/document-lifecycle.test.ts` ise Belge Merkezi akışını (yükleme, Nextcloud'a yazım, metin işleme, arama, onay, sürümleme, arşiv, sistem klasörü koruması ve envanter) gerçek PostgreSQL + Nextcloud üzerinde doğrular. Bu geliştirme akışında deploy yapılmaz.
 
 `NEXTCLOUD_SERVICE_GROUP` ile tanımlanan servis grubu Nextcloud üzerinde oluşturulmalı ve `fileportal-service` hesabı bu gruba eklenmelidir. Portal yeni Team Folder oluşturduğunda bu grubu tam dosya yetkisiyle otomatik bağlar. Yönetim çağrıları için üretimde servis hesabından ayrı bir `NEXTCLOUD_ADMIN_USER` ve app password kullanın.
 

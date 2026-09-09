@@ -7,7 +7,9 @@ import { prisma } from "../lib/prisma.js";
 import type { NextcloudClient } from "../nextcloud/client.js";
 import { getSpaceAccess, requireSpaceOwner } from "../services/access.js";
 import { writeAudit } from "../services/audit.js";
+import { ensurePersonalSpace } from "../services/intake.js";
 import { getEffectiveSystemSettings } from "../services/settings.js";
+import { mountPointFor, serializeSpaceAccess } from "../services/spaces.js";
 import { requireAuth, requireCsrf } from "../services/auth.js";
 
 const spaceParams = z.object({ id: z.string().uuid() });
@@ -19,7 +21,7 @@ const createSpaceSchema = z.object({
 }).strict();
 const addMemberSchema = z.object({
   userId: z.string().uuid(),
-  role: z.enum(["VIEWER", "CONTRIBUTOR", "EDITOR", "MANAGER", "CUSTOM"]),
+  role: z.enum(["VIEWER", "CONTRIBUTOR", "EDITOR", "REVIEWER", "MANAGER", "CUSTOM"]),
   permissions: z.number().int().min(0).max(RolePermissions.MANAGER).optional(),
 }).strict();
 const updateMemberSchema = addMemberSchema.omit({ userId: true });
@@ -46,15 +48,6 @@ function serializeSpace<T extends { quotaBytes: bigint; usedBytes: bigint }>(spa
   return { ...space, quotaBytes: space.quotaBytes.toString(), usedBytes: space.usedBytes.toString() };
 }
 
-function mountPointFor(name: string, id: string): string {
-  const normalized = Array.from(name.normalize("NFKC"))
-    .map((character) => character === "/" || character === "\\" || character.charCodeAt(0) <= 31 ? " " : character)
-    .join("")
-    .replace(/\s+/g, " ")
-    .trim();
-  return `${normalized.slice(0, 90)} — ${id.slice(0, 8)}`;
-}
-
 function permissionsFor(body: z.infer<typeof updateMemberSchema>): number {
   const permissions = body.role === "CUSTOM" ? (body.permissions ?? 0) : RolePermissions[body.role];
   if (!hasPermission(permissions, Permission.VIEW)) {
@@ -75,10 +68,11 @@ export async function spaceRoutes(app: FastifyInstance, config: AppConfig, nextc
           { provisioningStatus: "ACTIVE", closedAt: null, members: { some: { userId: auth.userId } } },
         ],
       },
-      include: { _count: { select: { members: true } }, owner: { select: { displayName: true } } },
+      include: { _count: { select: { members: true } }, owner: { select: { displayName: true } }, members: { where: { userId: auth.userId }, select: { permissions: true } } },
       orderBy: { updatedAt: "desc" },
     });
-    return spaces.map((space) => serializeSpace(space));
+    // Belge Merkezi ve yükleme ekranları, listede açık izin adlarına ihtiyaç duyar.
+    return spaces.map(({ members, ...space }) => ({ ...serializeSpace(space), ...serializeSpaceAccess(space, members[0]?.permissions ?? null, auth.userId) }));
   });
 
   app.post("/api/spaces", { preHandler: [requireAuth, requireCsrf] }, async (request, reply) => {
@@ -307,6 +301,7 @@ export async function spaceRoutes(app: FastifyInstance, config: AppConfig, nextc
     if (!target) throw new AppError(404, "USER_NOT_FOUND", "Etkin kullanıcı bulunamadı.");
     const space = await prisma.sharedSpace.findUniqueOrThrow({ where: { id } });
     if (space.ownerId === body.userId) throw new AppError(422, "OWNER_ALREADY_HAS_ACCESS", "Alan sahibi ayrıca üye olarak eklenemez.");
+    if (space.kind === "PERSONAL") throw new AppError(403, "PERSONAL_SPACE_MEMBERS_FORBIDDEN", "Kişisel alan yalnızca sahibine açıktır; üye eklenemez veya değiştirilemez.");
     const previous = await prisma.spaceMember.findUnique({ where: { spaceId_userId: { spaceId: id, userId: body.userId } } });
     const permissions = permissionsFor(body);
     const member = await prisma.spaceMember.upsert({
@@ -322,6 +317,12 @@ export async function spaceRoutes(app: FastifyInstance, config: AppConfig, nextc
       objectName: target.displayName,
       metadata: { previous: previous ? { role: previous.role, permissions: previous.permissions } : null, next: { role: body.role, permissions } },
     });
+    // Departman ortak alanına eklenen çalışan için yalnız kendisinin eriştiği kişisel belge alanı açılır (en iyi çaba).
+    if (!previous && space.kind === "SHARED" && space.department) {
+      await ensurePersonalSpace(nextcloud, config, request, space.department, target.id).catch((error) => {
+        request.log.warn({ err: error, spaceId: id, userId: target.id }, "personal space provisioning skipped");
+      });
+    }
     return reply.code(previous ? 200 : 201).send(member);
   });
 

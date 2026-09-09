@@ -254,6 +254,37 @@ export class NextcloudClient {
     await this.request(this.groupFolderUrl(mountPoint, relativePath), { method: "MKCOL" });
   }
 
+  /** Klasör yoksa oluşturur; Nextcloud mevcut klasör için 405 döndürdüğünden bu durum başarı sayılır. */
+  async ensureFolder(mountPoint: string, relativePath: string): Promise<void> {
+    try {
+      await this.request(this.groupFolderUrl(mountPoint, relativePath), { method: "MKCOL" });
+    } catch (error) {
+      if (error instanceof AppError && error.code === "NEXTCLOUD_405") return;
+      throw error;
+    }
+  }
+
+  /** Bellekteki küçük/orta boy içeriği tek PUT ile ortak alan klasörüne yazar (Belge Merkezi sürüm dosyaları). */
+  async putFile(mountPoint: string, relativePath: string, body: Buffer, contentType: string): Promise<void> {
+    await this.request(this.groupFolderUrl(mountPoint, relativePath), {
+      method: "PUT",
+      headers: { "Content-Length": String(body.byteLength), "Content-Type": contentType },
+      // Kopya, ArrayBuffer destekli Uint8Array üretir; fetch BodyInit sözleşmesi bunu gerektirir.
+      body: new Uint8Array(body),
+    });
+  }
+
+  /** Aynı servis hesabının eriştiği iki Team Folder arasında öğe taşır (belge kabul yönlendirmesi). */
+  async moveBetweenMounts(sourceMountPoint: string, sourcePath: string, destinationMountPoint: string, destinationPath: string): Promise<void> {
+    await this.request(this.groupFolderUrl(sourceMountPoint, sourcePath), {
+      method: "MOVE",
+      headers: {
+        Destination: `${this.baseUrl}${this.groupFolderUrl(destinationMountPoint, destinationPath)}`,
+        Overwrite: "F",
+      },
+    });
+  }
+
   async move(mountPoint: string, sourcePath: string, destinationPath: string, overwrite = false): Promise<void> {
     await this.request(this.groupFolderUrl(mountPoint, sourcePath), {
       method: "MOVE",

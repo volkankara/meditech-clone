@@ -8,6 +8,10 @@
 - Dosya/klasör yolu, kullanıcı girdisinin path segmentlerine ayrılmasıyla oluşturulmaz. Her segment `.` / `..`, slash, backslash, NUL ve kontrol karakteri kontrolünden geçer; URL kodlama segment bazında yapılır.
 - Dosya adı gösterim adıdır. Nextcloud file id/ETag ve portal UUID kaynak kimliğidir.
 - Uzantı, gönderilen MIME ve magic-byte sonucu birlikte değerlendirilir. Çalıştırılabilir türler varsayılan olarak engellenir; liste ayardan yönetilir.
+- Belge Merkezi yüklemeleri yalnız PDF, DOCX, TXT, CSV, PNG, JPG ve WEBP kabul eder; dosya imzası, DOCX ZIP yapısı ve makro içeriği sunucuda denetlenir, SHA-256 özeti sürüm kaydına yazılır. Dosya boyutu `DMS_MAX_DOCUMENT_BYTES` ile sınırlıdır.
+- Belge dosyaları ortak alanın `.belge-merkezi` sistem klasöründe tutulur; dosya gezgini bu klasörü listelemez, dosya/klasör/paylaşım rotaları bu yola dokunamaz. Belge erişimi belge kimliği + alan üyeliği ile çözülür; depolama yolları API'ye çıkmaz.
+- Metin çıkarımı ve OCR tarayıcıda, aynı origin'den sunulan motorlarla çalışır; belge içeriği yalnız kullanıcı açıkça başlattığında ve yalnız sözleşme incelemesi için OpenAI'a gönderilir. Sunucuda `OPENAI_API_KEY` tanımlı değilse kullanıcı tek istek için anahtar girebilir; anahtar loglara, denetim izine ve veritabanına yazılmaz (`apiKey` redakte edilir).
+- Gmail belge kabul yalnız `gmail.readonly` kapsamı kullanır; ileti gönderilmez, değiştirilmez veya silinmez. Posta kutusu yapılandırılan adresle eşleşmezse alım reddedilir.
 - Her dosya endpointi önce ortak alana erişimi, sonra açık izni, son olarak dosyanın aynı Nextcloud mount kökü altında olduğunu doğrular.
 - Login ve public-link parola denemeleri IP + hesap anahtarıyla sınırlandırılır. Başarısız login artan gecikme ve geçici kilit uygular.
 - Audit logları uygulama endpoint'leri ve PostgreSQL trigger'ı ile append-only'dir. Parola, cookie, Basic Authorization, token ve dosya içeriği loglanmaz.

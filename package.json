@@ -20,20 +20,26 @@
     "db:deploy": "prisma migrate deploy",
     "db:validate": "prisma validate",
     "admin:create": "tsx server/scripts/create-admin.ts",
-    "seed:local": "tsx server/scripts/seed-local-personas.ts"
+    "seed:local": "tsx server/scripts/seed-local-personas.ts",
+    "processors:prepare": "node scripts/prepare-processors.mjs"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.2",
     "@fastify/helmet": "^13.1.0",
+    "@fastify/multipart": "^10.1.1",
     "@fastify/rate-limit": "^11.2.0",
     "@node-rs/argon2": "^2.0.2",
     "@prisma/client": "^6.19.3",
     "archiver": "^8.0.0",
     "fast-xml-parser": "^5.10.1",
     "fastify": "^5.11.3",
+    "fflate": "^0.8.3",
     "lucide-react": "^0.468.0",
+    "mammoth": "^1.12.2",
+    "pdfjs-dist": "^6.3.289",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
+    "tesseract.js": "^7.0.0",
     "zod": "^4.4.3"
   },
   "devDependencies": {

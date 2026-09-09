@@ -33,8 +33,15 @@ enum SpaceRole {
   VIEWER
   CONTRIBUTOR
   EDITOR
+  REVIEWER
   MANAGER
   CUSTOM
+}
+
+enum SpaceKind {
+  SHARED
+  PERSONAL
+  INTAKE
 }
 
 enum UploadStatus {
@@ -60,6 +67,51 @@ enum ArchiveStatus {
   FAILED
   EXPIRED
   CANCELLED
+}
+
+enum DocumentStatus {
+  DRAFT
+  REVIEW
+  APPROVED
+  REJECTED
+  ARCHIVED
+}
+
+enum DocumentConfidentiality {
+  INTERNAL
+  CONFIDENTIAL
+}
+
+enum ProcessingStatus {
+  QUEUED
+  PROCESSING
+  READY
+  FAILED
+}
+
+enum DocumentDecisionAction {
+  SUBMIT
+  APPROVE
+  REJECT
+  ARCHIVE
+  RESTORE
+}
+
+enum ContractReviewStatus {
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum IntakeStatus {
+  PENDING
+  NEEDS_REVIEW
+  ROUTED
+}
+
+enum IntakeSource {
+  UPLOAD
+  GMAIL
 }
 
 model User {
@@ -88,6 +140,10 @@ model User {
   activity          ActivityLog[]
   passwordResetTokens PasswordResetToken[] @relation("PasswordResetUser")
   createdPasswordResetTokens PasswordResetToken[] @relation("PasswordResetCreator")
+  documents         Document[]        @relation("DocumentCreator")
+  documentVersions  DocumentVersion[] @relation("DocumentVersionCreator")
+  documentDecisions DocumentDecision[] @relation("DocumentDecisionActor")
+  contractReviews   ContractReview[]  @relation("ContractReviewCreator")
 }
 
 model Session {
@@ -129,6 +185,8 @@ model SharedSpace {
   name                  String             @db.VarChar(120)
   description           String?            @db.VarChar(500)
   visibility            SpaceVisibility    @default(PRIVATE)
+  kind                  SpaceKind          @default(SHARED)
+  department            String?            @db.VarChar(120)
   provisioningStatus    ProvisioningStatus @default(PROVISIONING)
   ownerId               String             @db.Uuid
   quotaBytes            BigInt
@@ -147,9 +205,16 @@ model SharedSpace {
   publicShares          PublicShare[]
   archives              ArchiveJob[]
   activity              ActivityLog[]
+  documents             Document[]
+  routingRulesAsIntake  RoutingRule[]      @relation("RoutingRuleIntake")
+  routingRulesAsTarget  RoutingRule[]      @relation("RoutingRuleTarget")
+  intakeRecordsAsSource IntakeRecord[]     @relation("IntakeRecordSource")
+  intakeRecordsAsTarget IntakeRecord[]     @relation("IntakeRecordTarget")
+  gmailCursor           GmailCursor?
 
   @@index([ownerId, closedAt, deletedAt])
   @@index([visibility, provisioningStatus, closedAt, deletedAt])
+  @@index([ownerId, kind, department])
 }
 
 model SpaceMember {
@@ -262,4 +327,175 @@ model SystemSetting {
   value     Json
   updatedAt DateTime @updatedAt
   updatedBy String?  @db.Uuid
+}
+
+// Belge Merkezi (akıllı belge yönetimi): üstveri, sürümler, sayfa metni, iş kuyruğu, onay kararları,
+// sözleşme incelemeleri ve belge kabul yönlendirmesi. Dosya baytları Nextcloud ortak alan klasöründe tutulur.
+model Document {
+  id                String                  @id @default(uuid()) @db.Uuid
+  spaceId           String                  @db.Uuid
+  number            String                  @db.VarChar(80)
+  title             String                  @db.VarChar(250)
+  type              String                  @db.VarChar(80)
+  project           String                  @default("") @db.VarChar(250)
+  company           String                  @default("") @db.VarChar(250)
+  documentDate      String                  @default("") @db.VarChar(10)
+  expiry            String                  @default("") @db.VarChar(10)
+  confidentiality   DocumentConfidentiality @default(INTERNAL)
+  tags              String                  @default("") @db.VarChar(500)
+  notes             String                  @default("") @db.VarChar(4000)
+  status            DocumentStatus          @default(DRAFT)
+  currentVersionId  String?                 @unique @db.Uuid
+  releasedVersionId String?                 @db.Uuid
+  revision          Int                     @default(1)
+  hold              Boolean                 @default(false)
+  createdById       String                  @db.Uuid
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @updatedAt
+  space             SharedSpace             @relation(fields: [spaceId], references: [id], onDelete: Restrict)
+  createdBy         User                    @relation("DocumentCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  currentVersion    DocumentVersion?        @relation("DocumentCurrentVersion", fields: [currentVersionId], references: [id], onDelete: NoAction)
+  releasedVersion   DocumentVersion?        @relation("DocumentReleasedVersion", fields: [releasedVersionId], references: [id], onDelete: NoAction)
+  versions          DocumentVersion[]       @relation("DocumentVersions")
+  decisions         DocumentDecision[]
+  contractReviews   ContractReview[]
+  intakeRecord      IntakeRecord?
+
+  @@unique([spaceId, number])
+  @@index([spaceId, status, updatedAt])
+  @@index([status, expiry])
+}
+
+model DocumentVersion {
+  id              String             @id @default(uuid()) @db.Uuid
+  documentId      String             @db.Uuid
+  sequence        Int
+  storagePath     String             @db.VarChar(2048)
+  filename        String             @db.VarChar(255)
+  mime            String             @db.VarChar(120)
+  size            BigInt
+  sha256          String             @db.Char(64)
+  metadata        Json
+  pageCount       Int                @default(0)
+  processing      ProcessingStatus   @default(QUEUED)
+  processor       String             @default("") @db.VarChar(120)
+  error           String             @default("") @db.VarChar(400)
+  createdById     String             @db.Uuid
+  createdAt       DateTime           @default(now())
+  document        Document           @relation("DocumentVersions", fields: [documentId], references: [id], onDelete: Cascade)
+  createdBy       User               @relation("DocumentVersionCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  currentFor      Document?          @relation("DocumentCurrentVersion")
+  releasedFor     Document[]         @relation("DocumentReleasedVersion")
+  pages           DocumentPage[]
+  job             DocumentJob?
+  decisions       DocumentDecision[]
+  contractReviews ContractReview[]   @relation("ContractReviewSource")
+  contractDrafts  ContractReview[]   @relation("ContractReviewDraft")
+
+  @@unique([documentId, sequence])
+  @@index([processing, createdAt])
+}
+
+model DocumentPage {
+  id         String          @id @default(uuid()) @db.Uuid
+  versionId  String          @db.Uuid
+  number     Int
+  text       String
+  searchText String
+  confidence Int?
+  version    DocumentVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+
+  @@unique([versionId, number])
+}
+
+model DocumentJob {
+  id        String           @id @default(uuid()) @db.Uuid
+  versionId String           @unique @db.Uuid
+  status    ProcessingStatus @default(QUEUED)
+  attempts  Int              @default(0)
+  error     String           @default("") @db.VarChar(400)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+  version   DocumentVersion  @relation(fields: [versionId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+}
+
+model DocumentDecision {
+  id         String                 @id @default(uuid()) @db.Uuid
+  documentId String                 @db.Uuid
+  versionId  String                 @db.Uuid
+  action     DocumentDecisionAction
+  reason     String                 @default("") @db.VarChar(1000)
+  actorId    String                 @db.Uuid
+  createdAt  DateTime               @default(now())
+  document   Document               @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  version    DocumentVersion        @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  actor      User                   @relation("DocumentDecisionActor", fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([documentId, createdAt])
+}
+
+model ContractReview {
+  id             String               @id @default(uuid()) @db.Uuid
+  documentId     String               @db.Uuid
+  versionId      String               @db.Uuid
+  status         ContractReviewStatus @default(RUNNING)
+  profile        Json
+  model          String               @db.VarChar(80)
+  sourceHash     String               @db.Char(64)
+  result         Json?
+  error          String               @default("") @db.VarChar(500)
+  selection      Json?
+  draftVersionId String?              @db.Uuid
+  createdById    String               @db.Uuid
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+  document       Document             @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  version        DocumentVersion      @relation("ContractReviewSource", fields: [versionId], references: [id], onDelete: Cascade)
+  draftVersion   DocumentVersion?     @relation("ContractReviewDraft", fields: [draftVersionId], references: [id], onDelete: SetNull)
+  createdBy      User                 @relation("ContractReviewCreator", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([documentId, createdAt])
+  @@index([createdById, status, updatedAt])
+}
+
+model RoutingRule {
+  id            String      @id @default(uuid()) @db.Uuid
+  intakeSpaceId String      @db.Uuid
+  documentType  String      @db.VarChar(80)
+  targetSpaceId String      @db.Uuid
+  automatic     Boolean     @default(false)
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  intakeSpace   SharedSpace @relation("RoutingRuleIntake", fields: [intakeSpaceId], references: [id], onDelete: Cascade)
+  targetSpace   SharedSpace @relation("RoutingRuleTarget", fields: [targetSpaceId], references: [id], onDelete: Cascade)
+
+  @@unique([intakeSpaceId, documentType])
+}
+
+model IntakeRecord {
+  id            String       @id @default(uuid()) @db.Uuid
+  documentId    String       @unique @db.Uuid
+  sourceSpaceId String       @db.Uuid
+  source        IntakeSource @default(UPLOAD)
+  predictedType String       @default("Diğer") @db.VarChar(80)
+  confidence    Int          @default(0)
+  reason        String       @default("") @db.VarChar(500)
+  status        IntakeStatus @default(PENDING)
+  targetSpaceId String?      @db.Uuid
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  document      Document     @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  sourceSpace   SharedSpace  @relation("IntakeRecordSource", fields: [sourceSpaceId], references: [id], onDelete: Cascade)
+  targetSpace   SharedSpace? @relation("IntakeRecordTarget", fields: [targetSpaceId], references: [id], onDelete: SetNull)
+
+  @@index([sourceSpaceId, status])
+}
+
+model GmailCursor {
+  spaceId   String      @id @db.Uuid
+  cursor    String      @default("") @db.VarChar(500)
+  updatedAt DateTime    @updatedAt
+  space     SharedSpace @relation(fields: [spaceId], references: [id], onDelete: Cascade)
 }

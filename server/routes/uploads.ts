@@ -3,6 +3,7 @@ import { Readable } from "node:stream";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
+import { assertNotReservedPath } from "../dms/storage.js";
 import { AppError, conflict, notFound } from "../lib/errors.js";
 import { Permission } from "../lib/permissions.js";
 import { assertAllowedFilename, normalizeRelativePath } from "../lib/path.js";
@@ -45,6 +46,7 @@ export async function uploadRoutes(app: FastifyInstance, config: AppConfig, next
       throw new AppError(413, "FILE_TOO_LARGE", "Dosya izin verilen en büyük boyutu aşıyor.");
     }
     const directory = normalizeRelativePath(body.directory);
+    assertNotReservedPath(directory);
     const targetPath = [directory, body.filename].filter(Boolean).join("/");
 
     const resumable = await prisma.uploadSession.findFirst({

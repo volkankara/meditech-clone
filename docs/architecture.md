@@ -17,15 +17,20 @@ Nginx
    ├── /healthz ─────────► Fastify health check
    └── /* ───────────────► React portal
                               │
-                              ├── PostgreSQL (yalnız portal metadatası)
-                              └── Nextcloud API sınırı
-                                    ├── WebDAV / groupfolders
-                                    ├── WebDAV chunk upload v2
-                                    ├── OCS Share API
-                                    └── Group Folders REST API
+                              ├── PostgreSQL (portal metadatası + Belge Merkezi üstverisi/sayfa metni)
+                              ├── Nextcloud API sınırı
+                              │     ├── WebDAV / groupfolders (+ `.belge-merkezi` sistem klasörü)
+                              │     ├── WebDAV chunk upload v2
+                              │     ├── OCS Share API
+                              │     └── Group Folders REST API
+                              └── Dış sağlayıcılar (isteğe bağlı)
+                                    ├── OpenAI Responses API (sözleşme incelemesi)
+                                    └── Gmail API, yalnız okuma (belge kabul)
+
+Tarayıcı ── PDF.js / Tesseract.js / Mammoth (aynı origin, /processors) ── çıkarılan metin ──► Fastify API
 ```
 
-PostgreSQL; kullanıcı eşlemesi, ortak alan sahipliği, portal izinleri, opaque oturumlar, upload oturumları, public-share referansları, arşiv işleri, ayarlar ve audit loglarını tutar. Dosya içeriği, sürümler, çöp kutusu ve fiziksel depolama Nextcloud'dadır.
+PostgreSQL; kullanıcı eşlemesi, ortak alan sahipliği, portal izinleri, opaque oturumlar, upload oturumları, public-share referansları, arşiv işleri, ayarlar ve audit loglarını tutar. Dosya içeriği, sürümler, çöp kutusu ve fiziksel depolama Nextcloud'dadır. Belge Merkezi (akıllı belge yönetimi) belge üstverisini, sürüm kayıtlarını, aranabilir sayfa metnini, onay kararlarını, sözleşme incelemelerini ve belge kabul yönlendirmesini PostgreSQL'de tutar; belge dosyaları ilgili ortak alanın Team Folder'ındaki `.belge-merkezi` sistem klasörüne yazılır. Ayrıntılar [Belge Merkezi belgesinde](document-management.md).
 
 ## Ortak alan sahipliği
 
@@ -40,7 +45,7 @@ Portal `SharedSpace.nextcloudFolderId` alanında yalnızca Nextcloud referansın
 - Parola değişikliği, pasifleştirme ve admin reset işlemleri kullanıcının tüm oturumlarını iptal eder.
 - CSRF koruması, same-origin kontrolü ve değiştirici isteklerde CSRF tokenı birlikte uygulanır.
 - Yetkilendirme URL'den gelen kimliğe güvenmez. `spaceId + session.userId` birleşimiyle üyelik/rol çözülür; sonra istenen açık izin denetlenir.
-- `VIEW`, `DOWNLOAD`, `UPLOAD`, `EDIT`, `DELETE`, `MANAGE` ayrı bitlerdir. Arayüz rolleri bu bitlerin adlandırılmış paketleridir.
+- `VIEW`, `DOWNLOAD`, `UPLOAD`, `EDIT`, `DELETE`, `SHARE`, `APPROVE` ayrı bitlerdir. Arayüz rolleri bu bitlerin adlandırılmış paketleridir; `APPROVE` Belge Merkezi onay kararları içindir ve `REVIEWER` ile `MANAGER` rollerinde bulunur.
 - Sistem yöneticisi ayrı `SYSTEM_ADMIN` rolüdür ve ortak alan içerik erişimi sağlamaz. İçerik erişimi sahiplik, şirket görünürlüğü veya üyelikten türetilir.
 
 ## Upload mimarisi
