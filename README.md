@@ -53,6 +53,8 @@ Docker veya gerçek Nextcloud olmadan tam doğrulama için `npm run test:local` 
 
 `npm run seed:local` 10 çalışan personasını ve 8 ortak alanı idempotent biçimde hazırlar. Üretilen parolalar yalnız `.local/test-persona-credentials.json` dosyasında `0600` izniyle tutulur; `.local/` Git tarafından yok sayılır. Bu komut production ortamında çalışmayı reddeder.
 
+`npm run seed:departments` sistem yöneticisine ait departman alanlarının her birine müdür, sorumlu, iki uzman ve asistan ünvanlı beş test kullanıcısı bağlar; parolalar `.local/department-user-credentials.json` dosyasındadır. Ayrıntılar [yerel geliştirme](docs/development.md) belgesindedir.
+
 ## Belgeler
 
 - [Mimari](docs/architecture.md)
