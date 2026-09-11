@@ -3,9 +3,10 @@ import type { MultipartFile, MultipartValue } from "@fastify/multipart";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
-import { documentTypes, parseDocumentMetadata, metadataFromDocument, suggestMetadata, validateExtractedPages } from "../dms/domain.js";
+import { documentTypes, parseDocumentMetadata, metadataFromDocument, validateExtractedPages } from "../dms/domain.js";
 import { documentAccept, previewableMimeTypes, validateDocumentFile, type ValidatedDocumentFile } from "../dms/files.js";
 import { gmailConfigured } from "../dms/gmail.js";
+import { suggestDocumentMetadata } from "../dms/metadata-extraction.js";
 import { DocumentStorage } from "../dms/storage.js";
 import { AppError, forbidden, notFound } from "../lib/errors.js";
 import { Permission, permissionNames } from "../lib/permissions.js";
@@ -48,6 +49,7 @@ const processingSchema = z.object({
   processor: z.string().max(100).optional(),
   error: z.string().max(300).optional(),
 }).strict();
+const suggestionSchema = z.object({ filename: z.string().trim().max(255).default(""), pages: z.array(z.unknown()).min(1).max(10) }).strict();
 const metadataSchema = z.object({ revision: z.number().int().min(1), metadata: z.unknown() }).strict();
 const rollbackSchema = z.object({ revision: z.number().int().min(1), versionId: z.string().uuid() }).strict();
 const transitionSchema = z.object({ revision: z.number().int().min(1) }).strict();
@@ -178,12 +180,21 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     return prisma.documentPage.findMany({ where: { versionId }, orderBy: { number: "asc" }, select: { number: true, text: true, confidence: true } });
   });
 
+  // Yükleme öncesi belge bilgisi önerisi: istemci ilk sayfaların metnini gönderir; içerik kaydedilmez, yalnız
+  // kural tabanlı öneri döner. Aynı kurallar kayıtlı belgeler için aşağıdaki GET ucunda kullanılır.
+  app.post("/api/dms/suggestions", { preHandler: [requireAuth, requireCsrf], bodyLimit: 2 * 1024 * 1024, config: { rateLimit: { max: 300, timeWindow: "1 hour" } } }, async (request) => {
+    const body = suggestionSchema.parse(request.body);
+    const pages = validateExtractedPages(body.pages);
+    return suggestDocumentMetadata({ filename: body.filename, text: pages.map((page) => page.text).join("\n") });
+  });
+
   app.get("/api/dms/documents/:id/suggestions", { preHandler: [requireAuth] }, async (request) => {
     const { id } = documentParams.parse(request.params);
     const access = await getDocumentAccess(id, request.auth!.userId);
-    if (!access.document.currentVersionId) return suggestMetadata("");
-    const pages = await prisma.documentPage.findMany({ where: { versionId: access.document.currentVersionId }, orderBy: { number: "asc" }, take: 10, select: { text: true } });
-    return suggestMetadata(pages.map((page) => page.text).join("\n"));
+    const version = access.document.currentVersion;
+    const pages = version ? await prisma.documentPage.findMany({ where: { versionId: version.id }, orderBy: { number: "asc" }, take: 10, select: { text: true } }) : [];
+    const suggestions = suggestDocumentMetadata({ filename: version?.filename ?? "", text: pages.map((page) => page.text).join("\n") });
+    return { ...suggestions, type: suggestions.fields.type ?? "Diğer", number: suggestions.fields.number ?? "" };
   });
 
   app.get("/api/dms/documents/:id/file", { preHandler: [requireAuth] }, async (request, reply) => {

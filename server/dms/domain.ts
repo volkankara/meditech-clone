@@ -107,21 +107,6 @@ export function defaultDocumentNumber(documentId: string): string {
   return `BRY-${documentId.replaceAll("-", "").slice(0, 8).toUpperCase()}`;
 }
 
-type MetadataSuggestion = { type: DocumentType; number: string; method: string };
-
-/** Çıkarılan metinden açıklanabilir kurallarla belge türü ve numara önerir. */
-export function suggestMetadata(text: string): MetadataSuggestion {
-  const normalized = normalizeSearchText(text);
-  let type: DocumentType = "Diğer";
-  if (/sertifika|certificate/.test(normalized)) type = "Kalite sertifikası";
-  else if (/sozlesme|contract|agreement/.test(normalized)) type = "Sözleşme";
-  else if (/fatura|invoice/.test(normalized)) type = "Fatura";
-  else if (/prosedur|procedure/.test(normalized)) type = "Prosedür";
-  else if (/cizim|drawing/.test(normalized)) type = "Teknik çizim";
-  const number = text.match(/(?:belge|sertifika|fatura|certificate|invoice|document)\s*(?:no|number|numarası|numarasi)?[.:\s-]+([A-Z0-9][A-Z0-9/.-]{3,50})/i)?.[1] ?? "";
-  return { type, number, method: "Metindeki anahtar kelime ve numara desenlerinden önerildi. Kaynak belgeyle doğrulayın." };
-}
-
 export const pageLimits = {
   maxPages: 1000,
   maxPageCharacters: 100_000,

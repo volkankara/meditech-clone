@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "file-hub-local-stack",
+      "runtimeExecutable": "C:/Users/feras/AppData/Local/OpenAI/Codex/runtimes/cua_node/b58ca2eaa616c2da/bin/node.exe",
+      "runtimeArgs": ["scripts/local-stack.mjs", "--echo"],
+      "port": 3002
+    }
+  ]
+}

@@ -47,6 +47,7 @@ function multipart(fields: Record<string, string>, file: { name: string; content
 test("belge yaşam döngüsü: yükleme, işleme, arama, onay, sürümleme, arşiv ve sistem klasörü koruması", async (t) => {
   const adminPassword = process.env.SYSTEM_ADMIN_TEST_PASSWORD;
   assert.ok(adminPassword, "SYSTEM_ADMIN_TEST_PASSWORD gerekli.");
+  const adminUsername = process.env.SYSTEM_ADMIN_TEST_USERNAME || "admin";
   const app = await buildApp(loadConfig({ ...process.env, NODE_ENV: "test" }));
   t.after(async () => {
     await app.close();
@@ -58,7 +59,7 @@ test("belge yaşam döngüsü: yükleme, işleme, arama, onay, sürümleme, arş
     assert.equal(response.statusCode, 200, response.body);
     return { cookie: cookieFrom(response.headers["set-cookie"]), csrfToken: response.json<{ csrfToken: string }>().csrfToken };
   };
-  const admin = await login("admin", adminPassword, "10.70.0.1");
+  const admin = await login(adminUsername, adminPassword, "10.70.0.1");
   const suffix = randomUUID().slice(0, 8);
   const password = "DmsLifecycle!2026Start";
 

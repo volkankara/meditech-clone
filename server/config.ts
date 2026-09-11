@@ -41,6 +41,10 @@ const envSchema = z.object({
   GMAIL_LABEL_ID: optionalSecret,
   GMAIL_MAILBOX: optionalSecret,
   GMAIL_INTAKE_SPACE_ID: z.preprocess((value) => value === "" ? undefined : value, z.string().uuid().optional()),
+  // Yerel geliştirme yığını: giriş ekranında gösterilen ve tek tıkla doldurulan test yöneticisi bilgileri.
+  // Yalnız NODE_ENV production dışındayken dikkate alınır; üretimde tanımlı olsa bile yok sayılır.
+  DEV_LOGIN_HINT_USERNAME: optionalSecret,
+  DEV_LOGIN_HINT_PASSWORD: optionalSecret,
 });
 
 export type AppConfig = z.infer<typeof envSchema>;
@@ -57,5 +61,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error("Storage eşikleri warning < critical < block sırasını izlemelidir.");
   }
 
+  if (parsed.data.NODE_ENV === "production") {
+    // Üretimde giriş ipucu asla servis edilmez; yanlışlıkla tanımlanmış değerler burada düşürülür.
+    parsed.data.DEV_LOGIN_HINT_USERNAME = undefined;
+    parsed.data.DEV_LOGIN_HINT_PASSWORD = undefined;
+  }
+
   return parsed.data;
+}
+
+/** Giriş ekranında gösterilecek yerel test yöneticisi bilgileri; üretimde veya eksik tanımda null. */
+export function devLoginHint(config: AppConfig): { username: string; password: string } | null {
+  if (config.NODE_ENV === "production" || !config.DEV_LOGIN_HINT_USERNAME || !config.DEV_LOGIN_HINT_PASSWORD) return null;
+  return { username: config.DEV_LOGIN_HINT_USERNAME, password: config.DEV_LOGIN_HINT_PASSWORD };
 }

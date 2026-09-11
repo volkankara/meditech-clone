@@ -1,6 +1,9 @@
 // Yerel doğrulama yığını: gömülü PostgreSQL, Nextcloud test çifti, Prisma migration, yönetici + persona seed,
 // Fastify API ve isteğe bağlı olarak vinext geliştirme sunucusu. Docker gerektirmez. Entegrasyon ve E2E
 // testleri bu yığın üzerinde çalışır; üretim ortamı için değildir.
+// Tek bir test yöneticisi vardır: kimliği ortam değişkeni > .local/stack.config.json > varsayılan sırasıyla belirlenir,
+// her açılışta yeni hesap açılmaz, aynı hesap upsert edilir ve bilgileri giriş ekranında gösterilmek üzere API'ye
+// (DEV_LOGIN_HINT_USERNAME / DEV_LOGIN_HINT_PASSWORD) iletilir.
 import EmbeddedPostgres from "embedded-postgres";
 import { spawn } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -22,13 +25,31 @@ export const cli = {
   playwright: binary("@playwright/test/cli.js"),
 };
 
+// Makineye özel, git tarafından izlenmeyen yığın ayarları (.local/ dizini .gitignore içindedir). Şimdilik yalnız
+// adminUsername ve adminPassword okunur; ortam değişkenleri dosyadaki değerleri geçersiz kılar.
+export const localConfigPath = path.join(projectRoot, ".local", "stack.config.json");
+
+function readLocalConfig() {
+  if (!existsSync(localConfigPath)) return {};
+  try {
+    const parsed = JSON.parse(readFileSync(localConfigPath, "utf8"));
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch (error) {
+    throw new Error(`${localConfigPath} okunamadı: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+const localConfig = readLocalConfig();
+const localString = (key) => (typeof localConfig[key] === "string" && localConfig[key].trim() ? localConfig[key].trim() : undefined);
+
 export const defaults = {
   pgPort: Number(process.env.FILEHUB_LOCAL_PG_PORT ?? 5433),
   apiPort: Number(process.env.FILEHUB_LOCAL_API_PORT ?? 4100),
   webPort: Number(process.env.FILEHUB_LOCAL_WEB_PORT ?? 3002),
   nextcloudPort: Number(process.env.FILEHUB_LOCAL_NEXTCLOUD_PORT ?? 8081),
-  adminUsername: "admin",
-  adminPassword: process.env.SYSTEM_ADMIN_TEST_PASSWORD || "LocalAdmin!2026Start",
+  // Tek test yöneticisi: her açılışta bu hesap upsert edilir, ikinci bir yönetici açılmaz.
+  adminUsername: process.env.SYSTEM_ADMIN_TEST_USERNAME || localString("adminUsername") || "admin",
+  adminPassword: process.env.SYSTEM_ADMIN_TEST_PASSWORD || localString("adminPassword") || "LocalAdmin!2026Start",
   databaseName: "filehub",
 };
 
@@ -56,7 +77,11 @@ export function stackEnvironment(options = {}) {
     TRUST_PROXY: "false",
     ARCHIVE_ENABLED: "true",
     SESSION_COOKIE_NAME: "fh_session",
+    SYSTEM_ADMIN_TEST_USERNAME: settings.adminUsername,
     SYSTEM_ADMIN_TEST_PASSWORD: settings.adminPassword,
+    // Giriş ekranındaki "Yerel test yöneticisi" kutusu; API bunu yalnız NODE_ENV production dışındayken servis eder.
+    DEV_LOGIN_HINT_USERNAME: settings.adminUsername,
+    DEV_LOGIN_HINT_PASSWORD: settings.adminPassword,
     // Testler tek IP'den çok sayıda oturum açar; üretim varsayılanları (240/dk, 10 giriş/15 dk) burada gevşetilir.
     RATE_LIMIT_GLOBAL_MAX: "5000",
     RATE_LIMIT_LOGIN_MAX: "1000",
@@ -246,7 +271,7 @@ export async function startStack(options = {}) {
     if (settings.seed) {
       await runStep("admin", [cli.tsx, "server/scripts/create-admin.ts", settings.adminUsername, "Sistem Yöneticisi", settings.adminPassword], env, { echo: settings.echo });
       await runStep("seed", [cli.tsx, "server/scripts/seed-local-personas.ts"], env, { echo: settings.echo });
-      say("Yönetici hesabı ve yerel personalar hazır");
+      say(`Tek test yöneticisi (${settings.adminUsername}) ve yerel personalar hazır`);
     }
 
     processes.api = startProcess("api", [cli.tsx, "server/index.ts"], env);

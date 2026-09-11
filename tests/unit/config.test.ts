@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { loadConfig } from "../../server/config.js";
+import { devLoginHint, loadConfig } from "../../server/config.js";
 
 const baseEnv: NodeJS.ProcessEnv = {
   NODE_ENV: "development",
@@ -20,4 +20,20 @@ test("boş opsiyonel Nextcloud yönetici bilgilerini tanımsız kabul eder", () 
   assert.equal(config.NEXTCLOUD_ADMIN_USER, undefined);
   assert.equal(config.NEXTCLOUD_ADMIN_PASSWORD, undefined);
   assert.equal(config.NEXTCLOUD_SERVICE_GROUP, "filehub-service");
+});
+
+test("geliştirme modunda giriş ipucu yalnız iki değer de tanımlıysa döner", () => {
+  assert.equal(devLoginHint(loadConfig(baseEnv)), null);
+  assert.equal(devLoginHint(loadConfig({ ...baseEnv, DEV_LOGIN_HINT_USERNAME: "admin" })), null);
+  assert.deepEqual(
+    devLoginHint(loadConfig({ ...baseEnv, DEV_LOGIN_HINT_USERNAME: "admin", DEV_LOGIN_HINT_PASSWORD: "LocalAdmin!2026Start" })),
+    { username: "admin", password: "LocalAdmin!2026Start" },
+  );
+});
+
+test("üretimde giriş ipucu tanımlı olsa bile yok sayılır", () => {
+  const config = loadConfig({ ...baseEnv, NODE_ENV: "production", DEV_LOGIN_HINT_USERNAME: "admin", DEV_LOGIN_HINT_PASSWORD: "LocalAdmin!2026Start" });
+  assert.equal(config.DEV_LOGIN_HINT_USERNAME, undefined);
+  assert.equal(config.DEV_LOGIN_HINT_PASSWORD, undefined);
+  assert.equal(devLoginHint(config), null);
 });

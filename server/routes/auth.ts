@@ -1,8 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import type { AppConfig } from "../config.js";
+import { devLoginHint, type AppConfig } from "../config.js";
 import { hashPassword, randomToken, sha256, verifyPassword } from "../lib/crypto.js";
-import { AppError } from "../lib/errors.js";
+import { AppError, notFound } from "../lib/errors.js";
 import { securePasswordSchema } from "../lib/validation.js";
 import { prisma } from "../lib/prisma.js";
 import { authenticateUser, clearSessionCookie, createSession, requireCsrf, requireSession, setSessionCookie } from "../services/auth.js";
@@ -130,6 +130,14 @@ export async function authRoutes(app: FastifyInstance, config: AppConfig) {
       });
     });
     return { changed: true };
+  });
+
+  // Yerel geliştirme kolaylığı: yığının seed ettiği tek test yöneticisinin bilgileri. Yapılandırılmadıysa veya
+  // NODE_ENV production ise 404 döner; üretim ortamında bu uç nokta hiçbir bilgi sızdırmaz.
+  app.get("/api/auth/dev-login-hint", async () => {
+    const hint = devLoginHint(config);
+    if (!hint) throw notFound();
+    return hint;
   });
 
   app.get("/api/me", { preHandler: [requireSession] }, async (request) => {

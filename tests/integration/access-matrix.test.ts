@@ -374,6 +374,7 @@ test("10 gerçek kullanıcı alan görünürlüğü ve owner-only yönetim matri
 test("SYSTEM_ADMIN özel alan içeriğine örtük erişim kazanmaz", async (t) => {
   const password = process.env.SYSTEM_ADMIN_TEST_PASSWORD;
   assert.ok(password, "SYSTEM_ADMIN_TEST_PASSWORD entegrasyon testi için sağlanmalı.");
+  const adminUsername = process.env.SYSTEM_ADMIN_TEST_USERNAME || "admin";
   const config = loadConfig({ ...process.env, NODE_ENV: "test" });
   const app = await buildApp(config);
   t.after(async () => {
@@ -385,7 +386,7 @@ test("SYSTEM_ADMIN özel alan içeriğine örtük erişim kazanmaz", async (t) =
     method: "POST",
     url: "/api/auth/login",
     remoteAddress: "10.50.0.1",
-    payload: { username: "admin", password, remember: false },
+    payload: { username: adminUsername, password, remember: false },
   });
   assert.equal(login.statusCode, 200, login.body);
   assert.equal(login.json<{ user: { role: string } }>().user.role, "SYSTEM_ADMIN");

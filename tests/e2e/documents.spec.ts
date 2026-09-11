@@ -39,6 +39,10 @@ test.describe.serial("Belge Merkezi", () => {
     await uploadDialog.locator("select[name=spaceId]").selectOption({ label: spaceName });
     await uploadDialog.locator("input[name=file]").setInputFiles(textFile("pilot.txt", "Kalite sertifikası. Ray bağlantı elemanları. İSTANBUL ğüşöç.\nBelge no: TEST-500"));
     await expect(uploadDialog.locator("input[name=title]")).toHaveValue("pilot");
+    // Dosya seçilince ilk sayfalar tarayıcıda okunur; boş alanlar belge içeriğinden önerilir, elle girilenler korunur.
+    await expect(uploadDialog.locator(".dms-analysis")).toContainText("Belge içeriğinden önerildi");
+    await expect(uploadDialog.locator("select[name=type]")).toHaveValue("Kalite sertifikası");
+    await expect(uploadDialog.locator("input[name=number]")).toHaveValue("TEST-500");
     await uploadDialog.locator("input[name=title]").fill(title);
     await uploadDialog.locator("select[name=type]").selectOption("Kalite sertifikası");
     await uploadDialog.locator("input[name=project]").fill("Demiryolu pilotu");
@@ -180,6 +184,9 @@ test.describe.serial("Belge Merkezi", () => {
     await dialog.locator("input[name=file]").setInputFiles(path.join(fixtures, "pilot-digital.pdf"));
     await dialog.locator("input[name=title]").fill(`Dijital PDF ${suffix}`);
     await dialog.locator("select[name=type]").selectOption("Prosedür");
+    // İnceleme bitince içerikten önerilen numara (TEST-500) aynı alanda kullanıldığından değiştirilir.
+    await expect(dialog.locator(".dms-analysis")).toContainText(/önerildi|çıkarılamadı|okunamadı/);
+    await dialog.locator("input[name=number]").fill(`PDF-${suffix}`);
     await dialog.getByRole("button", { name: "Yükle ve işle" }).click();
     await expect(page.locator(".toast")).toContainText("Belge kaydedildi ve içerik aramasına eklendi.", { timeout: 90_000 });
     const detail = page.getByRole("dialog", { name: `Dijital PDF ${suffix}` });
@@ -201,8 +208,10 @@ test.describe.serial("Belge Merkezi", () => {
     await dialog.locator("select[name=spaceId]").selectOption({ label: spaceName });
     await dialog.locator("input[name=file]").setInputFiles(path.join(fixtures, "sertifika.png"));
     await dialog.locator("input[name=title]").fill(`Taranmış sertifika ${suffix}`);
+    // Görsel yükleme öncesi tarayıcıda OCR ile incelenir; tamamlanan çıkarım yükleme sonrası yeniden kullanılır.
+    await expect(dialog.locator(".dms-analysis")).toContainText(/önerildi|çıkarılamadı|okunamadı/, { timeout: 120_000 });
+    await dialog.locator("input[name=number]").fill(`PNG-${suffix}`);
     await dialog.getByRole("button", { name: "Yükle ve işle" }).click();
-    await expect(page.locator(".content-progress")).toBeVisible();
     await expect(page.locator(".toast")).toContainText("Belge kaydedildi ve içerik aramasına eklendi.", { timeout: 200_000 });
     const detail = page.getByRole("dialog", { name: `Taranmış sertifika ${suffix}` });
     await expect(detail.locator(".dms-image-preview")).toBeVisible();

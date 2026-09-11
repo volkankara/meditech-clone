@@ -17,7 +17,7 @@ Buray Demiryolu ekipleri için Nextcloud tabanlı, güvenli kurumsal dosya porta
 - Responsive portal, giriş, rol bazlı ortak alan detay merkezi ve yönetim ekranları
 - Sahip kontrollü üyelik/izin yönetimi, alan ayarları, sahiplik devri ve denetim zaman çizelgesi
 - Sistem yöneticisi kullanıcı yaşam döngüsü, güvenli parola sıfırlama ve kalıcı sistem politikaları
-- Belge Merkezi: sürümlenen belgeler, SHA-256 doğrulama, tarayıcıda Türkçe/İngilizce OCR ve metin çıkarımı, içerik araması, onay iş akışı, kayıt arşivi ve JSON envanter
+- Belge Merkezi: sürümlenen belgeler, SHA-256 doğrulama, tarayıcıda Türkçe/İngilizce OCR ve metin çıkarımı, dosya seçiminde içerikten otomatik belge bilgisi önerisi, içerik araması, onay iş akışı, kayıt arşivi ve JSON envanter
 - AI sözleşme incelemesi (OpenAI, doğrulanmış alıntılar, Word taslağı) ve belge kabul: departman alanları, kural tabanlı sınıflandırma/yönlendirme, kişisel alanlar ve Gmail ek alımı
 - Ubuntu/Nginx/PM2 ve Docker Compose belgeleri
 

@@ -7,7 +7,6 @@ import {
   metadataFromDocument,
   normalizeSearchText,
   parseDocumentMetadata,
-  suggestMetadata,
   validateExtractedPages,
 } from "../../server/dms/domain.js";
 import { AppError } from "../../server/lib/errors.js";
@@ -46,11 +45,7 @@ test("iş akışı geçişleri durum kurallarına bağlıdır", () => {
   assert.throws(() => assertTransition("REVIEW", "SUBMIT"), AppError);
 });
 
-test("metinden tür ve numara önerisi açıklanabilir kurallarla üretilir", () => {
-  const suggestion = suggestMetadata("Kalite sertifikası. Ray bağlantı elemanları.\nBelge no: TEST-500");
-  assert.equal(suggestion.type, "Kalite sertifikası");
-  assert.equal(suggestion.number, "TEST-500");
-  assert.equal(suggestMetadata("Merhaba dünya").type, "Diğer");
+test("varsayılan belge numarası kimlikten türetilir", () => {
   assert.equal(defaultDocumentNumber("bb88b525-2378-4cb4-a542-100fefe5ec07"), "BRY-BB88B525");
 });
 

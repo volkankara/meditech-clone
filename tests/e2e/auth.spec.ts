@@ -7,6 +7,16 @@ test.describe("kimlik doğrulama ve gezinme", () => {
     await expect(page.getByRole("button", { name: "Giriş Yap" })).toBeVisible();
   });
 
+  test("yerel test yöneticisi kutusu bilgileri gösterir ve tek tıkla oturum açar", async ({ page }) => {
+    await page.goto("/");
+    const hint = page.getByRole("note", { name: "Yerel test yöneticisi" });
+    await expect(hint).toBeVisible();
+    await expect(hint).toContainText(adminCredentials.username);
+    await expect(hint).toContainText(adminCredentials.password);
+    await hint.getByRole("button", { name: "Test yöneticisiyle oturum aç" }).click();
+    await expectLoggedIn(page);
+  });
+
   test("yönetici giriş yapar, Belge Merkezi ve Ayarlar ekranlarını görür, çıkış yapar", async ({ page }) => {
     await loginViaUi(page, adminCredentials.username, adminCredentials.password);
     await expectLoggedIn(page);

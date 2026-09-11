@@ -1,26 +1,31 @@
 "use client";
 
-import { ArrowDownToLine, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, Clock, FileText, Files, LoaderCircle, Plus, RefreshCw, ScanText, Upload, X } from "lucide-react";
+import { ArrowDownToLine, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, Clock, FileText, Files, LoaderCircle, Plus, RefreshCw, ScanText, Sparkles, Upload, X } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EmptyPanel, errorMessage, focusFormError, formatBytes, formatDate, PageTitle, useModalFocus, type ApiClient, type NoticeKind } from "../portal-ui";
 import { DocumentDetailModal } from "./document-detail";
-import { extractDocumentText } from "./processing";
+import { extractDocumentText, isAbortError, type ExtractionResult } from "./processing";
 import {
+  applySuggestions,
   DocumentStatusPill,
   emptyMetadata,
   fallbackAccept,
   fallbackDocumentTypes,
   fetchVersionFile,
   MetadataFields,
+  metadataFieldLabels,
   postJson,
   processingLabels,
   statusLabels,
+  titleFromFilename,
   uploadableSpaces,
   type DmsSettings,
   type DocumentList,
   type DocumentMetadata,
   type DocumentStats,
   type JobRow,
+  type MetadataField,
+  type MetadataSuggestions,
   type ProcessingResponse,
   type RoutingResult,
   type SpaceOption,
@@ -35,10 +40,11 @@ const emptyList: DocumentList = { documents: [], total: 0, page: 1, pages: 1 };
 /** Tarayıcıda metin çıkarımı yapar ve sonucu sunucuya kalıcılaştırır; hata durumunda iş kuyruğunda kalır. */
 export function useDocumentProcessor(api: ApiClient, notify: Notify) {
   const [progress, setProgress] = useState("");
-  const processFile = useCallback(async (documentId: string, versionId: string, file: File): Promise<RoutingResult | null> => {
-    setProgress("Belge metni hazırlanıyor…");
+  const processFile = useCallback(async (documentId: string, versionId: string, file: File, prepared?: ExtractionResult | null): Promise<RoutingResult | null> => {
+    setProgress(prepared?.complete ? "Belge metni kaydediliyor…" : "Belge metni hazırlanıyor…");
     try {
-      const extracted = await extractDocumentText(file, setProgress);
+      // Yükleme öncesi inceleme belgenin tüm sayfalarını okuduysa metin yeniden çıkarılmaz.
+      const extracted = prepared?.complete ? prepared : await extractDocumentText(file, setProgress);
       const processed = await postJson<ProcessingResponse>(api, `/api/dms/documents/${documentId}/processing`, { versionId, pages: extracted.pages, processor: extracted.processor });
       const routing = processed.routing;
       notify("success", routing?.status === "routed"
@@ -146,7 +152,7 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
     }
   };
 
-  const submitUpload = async (input: { spaceId: string; metadata: DocumentMetadata; file: File; uploadId: string }) => {
+  const submitUpload = async (input: { spaceId: string; metadata: DocumentMetadata; file: File; uploadId: string; prepared: ExtractionResult | null }) => {
     const form = new FormData();
     form.set("spaceId", input.spaceId);
     form.set("uploadId", input.uploadId);
@@ -155,7 +161,7 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
     const result = await api<{ id: string; versionId: string; duplicate: { id: string; title: string } | null; replayed: boolean }>("/api/dms/documents", { method: "POST", body: form });
     setUploadOpen(false);
     await refresh();
-    if (!result.replayed) await processFile(result.id, result.versionId, input.file);
+    if (!result.replayed) await processFile(result.id, result.versionId, input.file, input.prepared);
     if (result.duplicate) notify("info", `Aynı içeriğe sahip başka bir kayıt da var (“${result.duplicate.title}”); her iki belge korundu.`);
     await refresh();
     await onSpacesChanged();
@@ -193,19 +199,29 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
       <div className="management-pagination"><span>{list.total ? `${list.total} belge · Sayfa ${list.page} / ${list.pages}` : "0 sonuç"}</span><div><button type="button" className="secondary-button" disabled={list.page <= 1 || loading} onClick={() => setPage((value) => Math.max(1, value - 1))}><ChevronLeft size={15} />Önceki</button><b>{list.page} / {list.pages}</b><button type="button" className="secondary-button" disabled={list.page >= list.pages || loading} onClick={() => setPage((value) => value + 1)}>Sonraki<ChevronRight size={15} /></button></div></div>
     </div>}
     <ProcessingBanner progress={progress} />
-    {uploadOpen && <UploadDocumentModal spaces={uploadTargets} defaultSpaceId={spaceId ?? spaceFilter} settings={settings} onClose={() => setUploadOpen(false)} onSubmit={submitUpload} />}
+    {uploadOpen && <UploadDocumentModal api={api} spaces={uploadTargets} defaultSpaceId={spaceId ?? spaceFilter} settings={settings} onClose={() => setUploadOpen(false)} onSubmit={submitUpload} />}
     {detail && <DocumentDetailModal key={detail.id} api={api} id={detail.id} startPage={detail.page} settings={settings} onClose={() => setDetail(null)} onChanged={refresh} notify={notify} processFile={processFile} />}
   </>;
 
   return embedded ? <div className="space-panel-section dms-embedded">{body}</div> : <section className="content dms-content">{body}</section>;
 }
 
-function UploadDocumentModal({ spaces, defaultSpaceId, settings, onClose, onSubmit }: {
+type Analysis = { status: "idle" | "running" | "done" | "failed"; message: string; applied: MetadataField[] };
+const idleAnalysis: Analysis = { status: "idle", message: "", applied: [] };
+// Yükleme öncesi öneri için ilk sayfalar yeterlidir; tam metin çıkarımı yükleme sonrası yapılır.
+const analysisLimits = { pages: 3, charactersPerPage: 20_000 } as const;
+
+/**
+ * Dosya seçildiğinde ilk sayfalar tarayıcıda okunur, metin sunucudaki kural tabanlı öneriye gönderilir ve kullanıcının
+ * elle doldurmadığı alanlar önerilerle dolar. Yeni dosya seçimi, kapatma veya gönderme süren incelemeyi iptal eder.
+ */
+function UploadDocumentModal({ api, spaces, defaultSpaceId, settings, onClose, onSubmit }: {
+  api: ApiClient;
   spaces: SpaceOption[];
   defaultSpaceId: string;
   settings: DmsSettings | null;
   onClose: () => void;
-  onSubmit: (input: { spaceId: string; metadata: DocumentMetadata; file: File; uploadId: string }) => Promise<void>;
+  onSubmit: (input: { spaceId: string; metadata: DocumentMetadata; file: File; uploadId: string; prepared: ExtractionResult | null }) => Promise<void>;
 }) {
   const dialogRef = useModalFocus<HTMLFormElement>(onClose);
   const [spaceId, setSpaceId] = useState(spaces.some((space) => space.id === defaultSpaceId) ? defaultSpaceId : spaces[0]?.id ?? "");
@@ -213,14 +229,88 @@ function UploadDocumentModal({ spaces, defaultSpaceId, settings, onClose, onSubm
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [analysis, setAnalysis] = useState<Analysis>(idleAnalysis);
   const uploadId = useRef(crypto.randomUUID());
+  const touched = useRef(new Set<MetadataField>());
+  const prepared = useRef<ExtractionResult | null>(null);
+  const metadataRef = useRef(metadata);
+  const analysisRun = useRef<{ token: number; controller: AbortController | null }>({ token: 0, controller: null });
   const maxBytes = settings?.maxDocumentBytes ?? 20 * 1024 * 1024;
+  const types = settings?.documentTypes ?? fallbackDocumentTypes;
+
+  useEffect(() => {
+    metadataRef.current = metadata;
+  }, [metadata]);
+
+  const cancelAnalysis = useCallback(() => {
+    analysisRun.current.controller?.abort();
+    analysisRun.current = { token: analysisRun.current.token + 1, controller: null };
+  }, []);
+  useEffect(() => cancelAnalysis, [cancelAnalysis]);
+
+  const analyze = async (next: File) => {
+    const controller = new AbortController();
+    const token = analysisRun.current.token;
+    analysisRun.current.controller = controller;
+    const live = () => analysisRun.current.token === token;
+    setAnalysis({ status: "running", message: "Belge inceleniyor…", applied: [] });
+    try {
+      const extracted = await extractDocumentText(next, (message) => {
+        if (live()) setAnalysis({ status: "running", message, applied: [] });
+      }, { maxPages: analysisLimits.pages, signal: controller.signal });
+      if (!live()) return;
+      const suggestions = await postJson<MetadataSuggestions>(api, "/api/dms/suggestions", {
+        filename: next.name,
+        pages: extracted.pages.map((page) => ({ text: page.text.slice(0, analysisLimits.charactersPerPage) })),
+      });
+      if (!live()) return;
+      prepared.current = extracted.complete ? extracted : null;
+      const result = applySuggestions(metadataRef.current, suggestions, touched.current, types);
+      metadataRef.current = result.next;
+      setMetadata(result.next);
+      setAnalysis({
+        status: "done",
+        applied: result.applied,
+        message: result.applied.length
+          ? `Belge içeriğinden önerildi: ${result.applied.map((key) => metadataFieldLabels[key]).join(", ")}. Kaynak belgeyle doğrulayın.`
+          : "Belge içeriğinden yeni bir bilgi çıkarılamadı; alanları kontrol edin.",
+      });
+    } catch (analysisError) {
+      if (!live() || isAbortError(analysisError)) return;
+      setAnalysis({ status: "failed", applied: [], message: "Belge içeriği okunamadı; bilgileri elle girin. Yükleme sonrası metin çıkarımı yeniden denenir." });
+    } finally {
+      if (live()) analysisRun.current.controller = null;
+    }
+  };
 
   const chooseFile = (next: File | null) => {
     uploadId.current = crypto.randomUUID();
+    cancelAnalysis();
+    prepared.current = null;
     setFile(next);
     setError(next && next.size > maxBytes ? `Dosya ${formatBytes(maxBytes)} sınırını aşıyor.` : "");
-    if (next && !metadata.title) setMetadata((current) => ({ ...current, title: next.name.replace(/\.[^.]+$/, "") }));
+    if (!next) {
+      setAnalysis(idleAnalysis);
+      return;
+    }
+    // Yeni dosyada elle girilmemiş alanlar sıfırlanır ve dosya adından geçici başlık üretilir; öneriler ardından gelir.
+    const reset: Record<string, string> = { ...metadataRef.current };
+    for (const key of Object.keys(emptyMetadata) as MetadataField[]) {
+      if (!touched.current.has(key)) reset[key] = key === "title" ? titleFromFilename(next.name) : emptyMetadata[key];
+    }
+    metadataRef.current = reset as DocumentMetadata;
+    setMetadata(reset as DocumentMetadata);
+    if (next.size > maxBytes) {
+      setAnalysis(idleAnalysis);
+      return;
+    }
+    void analyze(next);
+  };
+
+  const changeMetadata = (next: DocumentMetadata, field: MetadataField) => {
+    touched.current.add(field);
+    metadataRef.current = next;
+    setMetadata(next);
   };
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -231,10 +321,13 @@ function UploadDocumentModal({ spaces, defaultSpaceId, settings, onClose, onSubm
       return;
     }
     if (file.size > maxBytes) return;
+    // Geç gelen öneriler formu değiştirmesin; süren inceleme iptal edilir ve tam çıkarım yükleme sonrası yapılır.
+    cancelAnalysis();
+    setAnalysis((current) => (current.status === "running" ? idleAnalysis : current));
     setBusy(true);
     setError("");
     try {
-      await onSubmit({ spaceId, metadata, file, uploadId: uploadId.current });
+      await onSubmit({ spaceId, metadata, file, uploadId: uploadId.current, prepared: prepared.current });
     } catch (submitError) {
       focusFormError(submitError, formElement);
       setError(errorMessage(submitError, "Belge yüklenemedi."));
@@ -245,16 +338,17 @@ function UploadDocumentModal({ spaces, defaultSpaceId, settings, onClose, onSubm
 
   return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && !busy && onClose()}>
     <form ref={dialogRef} className="modal dms-upload-modal" role="dialog" aria-modal="true" aria-label="Belge yükle" onSubmit={submit}>
-      <div className="modal-head"><div><span className="eyebrow">BELGE MERKEZİ</span><h2>Belge Yükle</h2><p>Orijinal dosya korunur ve ortak alanın Nextcloud klasörüne yazılır. Belge bilgilerini daha sonra sürümleyerek düzenleyebilirsiniz.</p></div><button type="button" className="icon-button" onClick={onClose} aria-label="Pencereyi kapat" disabled={busy}><X size={19} /></button></div>
+      <div className="modal-head"><div><span className="eyebrow">BELGE MERKEZİ</span><h2>Belge Yükle</h2><p>Orijinal dosya korunur ve ortak alanın Nextcloud klasörüne yazılır. Dosya seçildiğinde belge bilgileri içerikten önerilir; kaydetmeden önce kontrol edin.</p></div><button type="button" className="icon-button" onClick={onClose} aria-label="Pencereyi kapat" disabled={busy}><X size={19} /></button></div>
       <div className="modal-body">
         <label>Ortak alan<select className="dms-select" name="spaceId" required value={spaceId} onChange={(event) => setSpaceId(event.target.value)}>{spaces.map((space) => <option key={space.id} value={space.id}>{space.name}{space.kind === "INTAKE" ? " · Belge kabul" : space.kind === "PERSONAL" ? " · Kişisel" : ""}</option>)}</select></label>
         <label className={`dms-dropzone ${file ? "has-file" : ""}`} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); chooseFile(event.dataTransfer.files[0] ?? null); }}>
           <input type="file" name="file" accept={settings?.accept ?? fallbackAccept} onChange={(event) => chooseFile(event.target.files?.[0] ?? null)} />
           <Upload size={26} /><strong>{file ? file.name : "Dosyanızı bırakın veya seçin"}</strong><span>{file ? formatBytes(file.size) : `PDF, DOCX, TXT, CSV, PNG, JPG, WEBP · En fazla ${formatBytes(maxBytes)}`}</span>
         </label>
-        <MetadataFields data={metadata} onChange={setMetadata} types={settings?.documentTypes ?? fallbackDocumentTypes} disabled={busy} />
+        {analysis.status !== "idle" && <div className={`dms-notice dms-analysis ${analysis.status === "done" && analysis.applied.length ? "success" : ""}`} role="status">{analysis.status === "running" ? <LoaderCircle className="spin" size={15} /> : <Sparkles size={15} />}<span>{analysis.message}</span></div>}
+        <MetadataFields data={metadata} onChange={changeMetadata} types={types} disabled={busy} />
         {error && <div className="dms-notice error" role="alert">{error}</div>}
-        <div className="role-warning"><ScanText size={17} /><p>Yükleme sonrası metin çıkarımı ve Türkçe OCR tarayıcınızda çalışır; içerik üçüncü taraf servise gönderilmez. İşlem sırasında sekmeyi açık tutun.</p></div>
+        <div className="role-warning"><ScanText size={17} /><p>Dosya seçildiğinde ilk sayfalar tarayıcınızda okunur ve belge bilgileri önerilir; yükleme sonrası tam metin çıkarımı ve Türkçe OCR yine tarayıcınızda çalışır. İçerik üçüncü taraf servise gönderilmez; işlem sırasında sekmeyi açık tutun.</p></div>
       </div>
       <div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose} disabled={busy}>Vazgeç</button><button type="submit" className="primary-button" disabled={busy || !file || !spaceId}>{busy ? <LoaderCircle className="spin" size={17} /> : <Upload size={17} />}Yükle ve işle</button></div>
     </form>

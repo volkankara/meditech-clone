@@ -15,7 +15,7 @@
 
 ## Docker'sız yerel doğrulama yığını
 
-`npm run stack:local`, gömülü bir PostgreSQL kümesi (`embedded-postgres`, veri dizini `%LOCALAPPDATA%\buray-file-hub\postgres` veya `~/.cache/buray-file-hub/postgres`), Nextcloud'un portal tarafından kullanılan WebDAV/OCS yüzeyini taklit eden test çiftini (`tests/support/fake-nextcloud.ts`, durumu `.local/fake-nextcloud-state.json` içinde saklar), migration'ları, `admin` yöneticisini, yerel personaları, Fastify API'yi ve vinext geliştirme sunucusunu tek komutla ayağa kaldırır. Yönetici parolası `SYSTEM_ADMIN_TEST_PASSWORD` ile verilmezse `LocalAdmin!2026Start` kullanılır. `--no-web` yalnız API'yi, `--reset` sıfır veritabanını başlatır. Bu yığın yalnız geliştirme ve test içindir; Nextcloud test çifti üretim Nextcloud'un yerine geçmez.
+`npm run stack:local`, gömülü bir PostgreSQL kümesi (`embedded-postgres`, veri dizini `%LOCALAPPDATA%\buray-file-hub\postgres` veya `~/.cache/buray-file-hub/postgres`), Nextcloud'un portal tarafından kullanılan WebDAV/OCS yüzeyini taklit eden test çiftini (`tests/support/fake-nextcloud.ts`, durumu `.local/fake-nextcloud-state.json` içinde saklar), migration'ları, `admin` yöneticisini, yerel personaları, Fastify API'yi ve vinext geliştirme sunucusunu tek komutla ayağa kaldırır. Yığının tek bir test yöneticisi vardır; her açılışta yeni hesap açılmaz, aynı hesap upsert edilir. Kullanıcı adı ve parola sırasıyla `SYSTEM_ADMIN_TEST_USERNAME` / `SYSTEM_ADMIN_TEST_PASSWORD` ortam değişkenlerinden, yoksa git tarafından izlenmeyen `.local/stack.config.json` dosyasındaki `adminUsername` / `adminPassword` alanlarından, o da yoksa `admin` / `LocalAdmin!2026Start` varsayılanından gelir. Aynı bilgiler API'ye `DEV_LOGIN_HINT_USERNAME` / `DEV_LOGIN_HINT_PASSWORD` olarak iletilir: giriş ekranı bunları "Yerel test yöneticisi" kutusunda gösterir ve "Test yöneticisiyle oturum aç" düğmesi alanları doldurup girişi yapar. İlgili uç nokta (`GET /api/auth/dev-login-hint`) yalnız `NODE_ENV` production dışındayken yanıt verir; üretimde bu değişkenler tanımlı olsa bile yok sayılır. `--no-web` yalnız API'yi, `--reset` sıfır veritabanını başlatır. Bu yığın yalnız geliştirme ve test içindir; Nextcloud test çifti üretim Nextcloud'un yerine geçmez.
 
 `npm run test:local`, aynı yığını sıfırdan kurup önce entegrasyon testlerini (`tests/integration`), ardından Playwright uçtan uca testlerini (`tests/e2e`) koşturur ve yığını kapatır. `--skip-e2e` / `--skip-integration` ile aşamalar atlanabilir, `--keep` mevcut yerel veriyi korur. Playwright tarayıcısı için bir kez `npx playwright install chromium` gerekir. `npm run test:e2e` yığın çalışıyorsa doğrudan ona bağlanır, çalışmıyorsa `scripts/local-stack.mjs` ile kendisi başlatır. Uçtan uca testler her sayfada konsol hatası ve işlenmemiş istisna olmadığını da doğrular.
 
@@ -28,6 +28,8 @@
 ```bash
 SYSTEM_ADMIN_TEST_PASSWORD='yerel-admin-parolası' npm run test:integration
 ```
+
+Yönetici kullanıcı adı `admin` değilse `SYSTEM_ADMIN_TEST_USERNAME` de verilmelidir; `npm run test:local` bu iki değeri yığın ayarlarından kendisi geçirir.
 
 Test; 10 hesabın gerçek parola girişini, alan görünümünü, owner-only üye yönetimini, sahiplik devrini, sistem yöneticisi görev ayrılığını, güvenli parola sıfırlamayı ve güvenli kullanıcı silmeyi doğrular. `tests/integration/document-lifecycle.test.ts` ise Belge Merkezi akışını (yükleme, Nextcloud'a yazım, metin işleme, arama, onay, sürümleme, arşiv, sistem klasörü koruması ve envanter) gerçek PostgreSQL + Nextcloud üzerinde doğrular. Bu geliştirme akışında deploy yapılmaz.
 

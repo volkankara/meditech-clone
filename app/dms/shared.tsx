@@ -134,6 +134,37 @@ export const fallbackAccept = ".pdf,.docx,.txt,.csv,.png,.jpg,.jpeg,.webp";
 
 export const emptyMetadata: DocumentMetadata = { title: "", number: "", type: "Diğer", project: "", company: "", documentDate: "", expiry: "", confidentiality: "INTERNAL", tags: "", notes: "" };
 
+export type MetadataField = keyof DocumentMetadata;
+/** Sunucudaki kural tabanlı belge bilgisi önerisi (`POST /api/dms/suggestions`, `GET /api/dms/documents/:id/suggestions`). */
+export type MetadataSuggestions = { fields: Partial<DocumentMetadata>; reasons: Partial<Record<MetadataField, string>>; typeConfidence: number; method: string };
+
+export const metadataFieldLabels: Record<MetadataField, string> = {
+  title: "Belge başlığı", type: "Belge türü", number: "Belge numarası", project: "Proje", company: "Firma / ilgili taraf",
+  documentDate: "Belge tarihi", expiry: "Son geçerlilik tarihi", confidentiality: "Sınıflandırma", tags: "Etiketler", notes: "Açıklama",
+};
+
+/** Dosya adını okunabilir başlığa çevirir (sunucudaki titleFromFilename ile aynı kural). */
+export function titleFromFilename(filename: string): string {
+  return filename.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim().replace(/^[\s.]+|[\s.]+$/g, "").slice(0, 250) || "Belge";
+}
+
+/**
+ * Önerileri yalnız kullanıcının elle değiştirmediği ve hâlâ boş/varsayılan olan alanlara uygular; başlık için
+ * (dosya adından üretilen geçici değer olduğundan) mevcut değer de değiştirilebilir. Uygulanan alanları döndürür.
+ */
+export function applySuggestions(current: DocumentMetadata, suggestions: MetadataSuggestions, touched: Set<string>, types: string[]): { next: DocumentMetadata; applied: MetadataField[] } {
+  const next: Record<string, string> = { ...current };
+  const applied: MetadataField[] = [];
+  for (const [key, value] of Object.entries(suggestions.fields) as Array<[MetadataField, string | undefined]>) {
+    if (!value || touched.has(key) || current[key] === value) continue;
+    const replaceable = key === "title" ? true : key === "type" ? current.type === "Diğer" : key === "confidentiality" ? current.confidentiality === "INTERNAL" : !current[key];
+    if (!replaceable || (key === "type" && !types.includes(value))) continue;
+    next[key] = value;
+    applied.push(key);
+  }
+  return { next: next as DocumentMetadata, applied };
+}
+
 export function metadataOf(document: DocumentMetadata): DocumentMetadata {
   return {
     title: document.title,
@@ -172,8 +203,8 @@ export function DocumentStatusPill({ status }: { status: DocumentStatus }) {
   return <span className={`dms-pill ${status.toLowerCase()}`}><i />{statusLabels[status] ?? status}</span>;
 }
 
-export function MetadataFields({ data, onChange, types, disabled }: { data: DocumentMetadata; onChange: (next: DocumentMetadata) => void; types: string[]; disabled?: boolean }) {
-  const change = (key: keyof DocumentMetadata, value: string) => onChange({ ...data, [key]: value });
+export function MetadataFields({ data, onChange, types, disabled }: { data: DocumentMetadata; onChange: (next: DocumentMetadata, field: MetadataField) => void; types: string[]; disabled?: boolean }) {
+  const change = (key: MetadataField, value: string) => onChange({ ...data, [key]: value }, key);
   return <div className="dms-form-grid">
     <label className="span-two">Belge başlığı *<input className="dms-input" name="title" required maxLength={250} disabled={disabled} value={data.title} onChange={(event) => change("title", event.target.value)} placeholder="Örn. Ray bağlantı elemanları kalite sertifikası" /></label>
     <label>Belge türü *<select className="dms-select" name="type" disabled={disabled} value={data.type} onChange={(event) => change("type", event.target.value)}>{types.map((type) => <option key={type} value={type}>{type}</option>)}</select></label>

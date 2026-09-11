@@ -22,6 +22,7 @@ import {
   FileArchive,
   FileSpreadsheet,
   FileText,
+  FlaskConical,
   Folder,
   FolderPlus,
   FolderKanban,
@@ -1494,6 +1495,28 @@ function LoginScreen({ onSubmit, onReset, error, success, connectionError }: { o
   const [showPassword, setShowPassword] = useState(false);
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [resetMode, setResetMode] = useState(false);
+  // Yerel geliştirme yığını giriş ipucu: API yalnız geliştirme modunda döndürür; üretimde 404 alınır ve kutu çizilmez.
+  const [devHint, setDevHint] = useState<{ username: string; password: string } | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const usernameRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/auth/dev-login-hint", { credentials: "include" })
+      .then((response) => response.ok ? response.json() as Promise<{ username: string; password: string }> : null)
+      .then((hint) => { if (active && hint?.username && hint.password) setDevHint(hint); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+
+  const loginAsDevAdmin = () => {
+    if (!devHint || !formRef.current || !usernameRef.current || !passwordRef.current) return;
+    usernameRef.current.value = devHint.username;
+    passwordRef.current.value = devHint.password;
+    // Alanlar doldurulduktan sonra normal giriş akışı tetiklenir; hata ve bekleme durumları aynı yoldan işlenir.
+    formRef.current.requestSubmit();
+  };
 
   return (
     <main className="login-page erp-login" data-theme={theme}>
@@ -1525,7 +1548,7 @@ function LoginScreen({ onSubmit, onReset, error, success, connectionError }: { o
           {theme === "dark" ? <Sun size={17}/> : <Moon size={17}/>}<span>{theme === "dark" ? "Açık tema" : "Koyu tema"}</span>
         </button>
 
-        <form className="login-card" onSubmit={resetMode ? onReset : onSubmit}>
+        <form ref={formRef} className="login-card" onSubmit={resetMode ? onReset : onSubmit}>
           <div className="mobile-login-brand"><img className="mobile-buray-logo" src="/buray-logo.svg" alt="Buray Demiryolu" width="499" height="82" /></div>
           <header className="login-card-head">
             <span className="login-title-icon"><LockKeyhole size={22}/></span>
@@ -1552,12 +1575,21 @@ function LoginScreen({ onSubmit, onReset, error, success, connectionError }: { o
             </label>
           </> : <>
             <label className="login-field">E-POSTA VEYA KULLANICI ADI
-              <span className="input-shell"><Mail size={17}/><input name="username" autoComplete="username" required minLength={2} placeholder="ornek@buray.com"/></span>
+              <span className="input-shell"><Mail size={17}/><input ref={usernameRef} name="username" autoComplete="username" required minLength={2} placeholder="ornek@buray.com"/></span>
             </label>
             <label className="login-field">ŞİFRE
-              <span className="input-shell"><LockKeyhole size={17}/><input name="password" type={showPassword ? "text" : "password"} autoComplete="current-password" required minLength={8} placeholder="••••••••••••"/><button className="password-toggle" type="button" onClick={() => setShowPassword((value) => !value)} aria-label={showPassword ? "Şifreyi gizle" : "Şifreyi göster"}>{showPassword ? <EyeOff size={17}/> : <Eye size={17}/>}</button></span>
+              <span className="input-shell"><LockKeyhole size={17}/><input ref={passwordRef} name="password" type={showPassword ? "text" : "password"} autoComplete="current-password" required minLength={8} placeholder="••••••••••••"/><button className="password-toggle" type="button" onClick={() => setShowPassword((value) => !value)} aria-label={showPassword ? "Şifreyi gizle" : "Şifreyi göster"}>{showPassword ? <EyeOff size={17}/> : <Eye size={17}/>}</button></span>
             </label>
             <label className="remember-row"><input name="remember" type="checkbox"/><span>Beni hatırla</span></label>
+            {devHint && <div className="dev-login-hint" role="note" aria-label="Yerel test yöneticisi">
+              <span className="dev-login-hint-icon"><FlaskConical size={17}/></span>
+              <div className="dev-login-hint-body">
+                <strong>Yerel test yöneticisi</strong>
+                <small>Kullanıcı adı <code>{devHint.username}</code> · Parola <code>{devHint.password}</code></small>
+                <small>Yalnız yerel geliştirme yığınında görünür.</small>
+              </div>
+              <button type="button" className="dev-login-hint-button" onClick={loginAsDevAdmin}>Test yöneticisiyle oturum aç <ChevronRight size={16}/></button>
+            </div>}
           </>}
           {error && <div className="form-error" role="alert">{error}</div>}
           {success && <div className="form-success" role="status">{success}</div>}

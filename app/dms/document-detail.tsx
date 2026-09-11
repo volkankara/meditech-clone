@@ -6,6 +6,7 @@ import { EmptyPanel, errorMessage, formatBytes, formatDate, formatDateTime, useM
 import { ContractReviewPanel } from "./contract-review";
 import { DocumentPreview } from "./document-preview";
 import {
+  applySuggestions,
   confidentialityLabels,
   decisionLabels,
   documentFileUrl,
@@ -16,6 +17,7 @@ import {
   InlineNotice,
   intakeStatusLabels,
   MetadataFields,
+  metadataFieldLabels,
   metadataOf,
   postJson,
   processingLabels,
@@ -23,6 +25,7 @@ import {
   type DmsSettings,
   type DocumentDetail,
   type DocumentMetadata,
+  type MetadataSuggestions,
   type PageRow,
   type RoutingResult,
 } from "./shared";
@@ -68,6 +71,7 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
   const [tab, setTab] = useState<DetailTab>("preview");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [hint, setHint] = useState("");
   const [edit, setEdit] = useState<DocumentMetadata>(emptyMetadata);
   const [rejectOpen, setRejectOpen] = useState(false);
   const [reason, setReason] = useState("");
@@ -152,9 +156,14 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
   };
 
   const suggest = () => run(async () => {
-    const suggestion = await api<{ type: string; number: string; method: string }>(`/api/dms/documents/${id}/suggestions`);
-    setEdit((current) => ({ ...current, type: suggestion.type !== "Diğer" ? suggestion.type : current.type, number: suggestion.number || current.number }));
-    setMessage(suggestion.method);
+    setHint("");
+    const suggestion = await api<MetadataSuggestions>(`/api/dms/documents/${id}/suggestions`);
+    // Kayıtlı başlık korunur; yalnız boş veya varsayılan alanlar kayıtlı sayfa metninden doldurulur.
+    const result = applySuggestions(edit, suggestion, new Set(["title"]), types);
+    setEdit(result.next);
+    setHint(result.applied.length
+      ? `Metinden önerildi: ${result.applied.map((key) => metadataFieldLabels[key]).join(", ")}. ${suggestion.method}`
+      : `Boş alanlar için yeni öneri bulunamadı. ${suggestion.method}`);
   });
 
   const uploadVersion = (event: FormEvent<HTMLFormElement>) => {
@@ -209,6 +218,7 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
           <button type="button" className="icon-button" onClick={onClose} aria-label="Pencereyi kapat" disabled={busy}><X size={19} /></button>
         </div>
         {message && <InlineNotice kind="error">{message}</InlineNotice>}
+        {hint && <InlineNotice kind="info">{hint}</InlineNotice>}
         <div className="dms-detail-actions">
           {canDownload && <a className="secondary-button" href={documentFileUrl(id, versionId || undefined)}><ArrowDownToLine size={15} />İndir</a>}
           {canEdit && <button type="button" className="secondary-button" disabled={busy} onClick={() => { setVersionFile(null); setVersionOpen((value) => !value); }}><Plus size={15} />Yeni sürüm</button>}
