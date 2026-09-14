@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { confidentialityLevels, type ConfidentialityValue, type DocumentStatusValue } from "../access/catalog.js";
 import { AppError } from "../lib/errors.js";
 
 // Belge Merkezi alan kuralları: belge türleri, üstveri doğrulama, durum geçişleri ve metin normalizasyonu.
@@ -17,9 +18,8 @@ export const documentTypes = [
 ] as const;
 export type DocumentType = (typeof documentTypes)[number];
 
-export type DocumentStatusValue = "DRAFT" | "REVIEW" | "APPROVED" | "REJECTED" | "ARCHIVED";
-type DocumentDecisionValue = "SUBMIT" | "APPROVE" | "REJECT" | "ARCHIVE" | "RESTORE";
-type ConfidentialityValue = "INTERNAL" | "CONFIDENTIAL";
+export type { ConfidentialityValue, DocumentStatusValue };
+type DocumentDecisionValue = "SUBMIT" | "APPROVE" | "REJECT" | "RETURN" | "CANCEL" | "REVISE" | "ARCHIVE" | "RESTORE";
 
 /** Türkçe duyarlı, aksan ve büyük/küçük harften bağımsız arama anahtarı üretir. */
 export function normalizeSearchText(value: string): string {
@@ -47,7 +47,7 @@ const documentMetadataSchema = z.object({
   company: z.string().trim().max(250).default(""),
   documentDate: dateField,
   expiry: dateField,
-  confidentiality: z.enum(["INTERNAL", "CONFIDENTIAL"]).default("INTERNAL"),
+  confidentiality: z.enum(confidentialityLevels).default("INTERNAL"),
   tags: z.string().trim().max(500).default(""),
   notes: z.string().trim().max(4000).default(""),
 });
@@ -79,18 +79,26 @@ export function metadataFromDocument(document: {
   });
 }
 
+// Tek adımlı (birimsiz alan) onay akışı: taslak → onay bekliyor → onaylandı/reddedildi/iade. Birimli alanlardaki
+// belgelerin çok adımlı akışı server/access/workflow.ts içinde tanımlı adımlara göre ilerler.
 const allowedTransitions: Record<DocumentDecisionValue, DocumentStatusValue[]> = {
-  SUBMIT: ["DRAFT", "REJECTED"],
-  APPROVE: ["REVIEW"],
-  REJECT: ["REVIEW"],
-  ARCHIVE: ["APPROVED", "DRAFT", "REJECTED"],
+  SUBMIT: ["DRAFT", "REJECTED", "RETURNED", "IN_REVISION"],
+  APPROVE: ["APPROVAL_PENDING"],
+  REJECT: ["APPROVAL_PENDING"],
+  RETURN: ["APPROVAL_PENDING"],
+  CANCEL: ["DRAFT", "APPROVAL_PENDING", "REJECTED", "RETURNED", "IN_REVISION"],
+  REVISE: ["APPROVED"],
+  ARCHIVE: ["APPROVED", "DRAFT", "REJECTED", "CANCELLED"],
   RESTORE: ["ARCHIVED"],
 };
 
 const transitionTarget: Record<DocumentDecisionValue, DocumentStatusValue> = {
-  SUBMIT: "REVIEW",
+  SUBMIT: "APPROVAL_PENDING",
   APPROVE: "APPROVED",
   REJECT: "REJECTED",
+  RETURN: "RETURNED",
+  CANCEL: "CANCELLED",
+  REVISE: "IN_REVISION",
   ARCHIVE: "ARCHIVED",
   RESTORE: "DRAFT",
 };

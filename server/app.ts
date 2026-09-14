@@ -9,6 +9,7 @@ import { AppError } from "./lib/errors.js";
 import { UnsafePathError } from "./lib/path.js";
 import { prisma } from "./lib/prisma.js";
 import { NextcloudClient } from "./nextcloud/client.js";
+import { accessRoutes } from "./routes/access.js";
 import { authRoutes } from "./routes/auth.js";
 import { contractReviewRoutes } from "./routes/contract-reviews.js";
 import { documentRoutes } from "./routes/documents.js";
@@ -74,6 +75,7 @@ export async function buildApp(config: AppConfig) {
   });
   app.addContentTypeParser("application/octet-stream", (request, payload, done) => done(null, payload));
   app.decorateRequest("auth", null);
+  app.decorateRequest("accessDenial", null);
   app.addHook("onRequest", async (request) => {
     request.auth = await resolveSession(request, config);
   });
@@ -107,6 +109,7 @@ export async function buildApp(config: AppConfig) {
   await documentRoutes(app, config, nextcloud);
   await contractReviewRoutes(app, config, nextcloud);
   await intakeRoutes(app, config, nextcloud);
+  await accessRoutes(app, config);
 
   app.setNotFoundHandler((request, reply) => reply.code(404).send({ error: { code: "NOT_FOUND", message: "Endpoint bulunamadı.", requestId: request.id } }));
   app.setErrorHandler((error, request, reply) => {
@@ -157,7 +160,7 @@ export async function buildApp(config: AppConfig) {
           outcome: reply.statusCode === 401 || reply.statusCode === 403 ? "DENIED" : "FAILED",
           ipAddress: request.ip,
           requestId: request.id,
-          metadata: { statusCode: reply.statusCode },
+          metadata: { statusCode: reply.statusCode, ...(request.accessDenial ? { denial: request.accessDenial } : {}) },
         },
       });
     } catch (error) {

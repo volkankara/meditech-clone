@@ -1,11 +1,12 @@
 "use client";
 
-import { Activity, Archive, ArrowDownToLine, ArrowUpRight, CheckCircle2, History, LoaderCircle, LockKeyhole, Plus, Sparkles, X } from "lucide-react";
+import { Activity, Archive, ArrowDownToLine, ArrowUpRight, Ban, CheckCircle2, ClipboardCheck, CornerUpLeft, FilePen, History, KeyRound, LoaderCircle, LockKeyhole, MessageSquare, Plus, Send, ShieldCheck, Sparkles, Trash2, UserCheck, X } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { EmptyPanel, errorMessage, formatBytes, formatDate, formatDateTime, useModalFocus, type ApiClient, type NoticeKind } from "../portal-ui";
 import { ContractReviewPanel } from "./contract-review";
 import { DocumentPreview } from "./document-preview";
 import {
+  actionLabels,
   applySuggestions,
   confidentialityLabels,
   decisionLabels,
@@ -21,8 +22,11 @@ import {
   metadataOf,
   postJson,
   processingLabels,
+  statusLabels,
   type ActivityRow,
+  type AssigneeCandidate,
   type DmsSettings,
+  type DocumentActionKey,
   type DocumentDetail,
   type DocumentMetadata,
   type MetadataSuggestions,
@@ -30,29 +34,59 @@ import {
   type RoutingResult,
 } from "./shared";
 
-type DetailTab = "preview" | "metadata" | "versions" | "history" | "contract" | "activity";
+type DetailTab = "preview" | "metadata" | "versions" | "history" | "comments" | "contract" | "activity" | "access";
+type ReasonMode = "reject" | "return" | "cancel" | "revise" | null;
+type PickerMode = "assign" | "forward" | null;
 
-const activityLabels: Record<string, string> = {
+export const activityLabels: Record<string, string> = {
   DOCUMENT_CREATED: "Belge yüklendi",
   DOCUMENT_VERSION_ADDED: "Yeni sürüm yüklendi",
   DOCUMENT_METADATA_UPDATED: "Belge bilgileri güncellendi",
   DOCUMENT_ROLLED_BACK: "Önceki sürümden taslak oluşturuldu",
+  DOCUMENT_REVISION_STARTED: "Revizyon başlatıldı",
   DOCUMENT_PROCESSED: "Belge işlendi",
   DOCUMENT_PROCESSING_FAILED: "Metin çıkarımı başarısız",
-  DOCUMENT_SUBMITTED: "Onaya gönderildi",
-  DOCUMENT_APPROVED: "Onaylandı",
-  DOCUMENT_REJECTED: "Düzeltme istendi",
+  DOCUMENT_SUBMITTED: "İş akışına gönderildi",
+  DOCUMENT_FORWARDED: "Havale edildi",
+  DOCUMENT_ASSIGNED: "Görev atandı",
+  DOCUMENT_CONTROLLED: "Kontrol edildi",
+  DOCUMENT_APPROVED: "Kurumsal olarak onaylandı",
+  DOCUMENT_REJECTED: "Reddedildi",
+  DOCUMENT_RETURNED: "İade edildi",
+  DOCUMENT_CANCELLED: "İptal edildi",
+  DOCUMENT_DELETED: "Taslak silindi",
   DOCUMENT_ARCHIVED: "Arşivlendi",
   DOCUMENT_RESTORED: "Arşivden çıkarıldı",
   DOCUMENT_HOLD_UPDATED: "Saklama kilidi güncellendi",
   DOCUMENT_FILE_DOWNLOADED: "Dosya indirildi",
   DOCUMENT_FILE_PREVIEWED: "Dosya önizlendi",
+  DOCUMENT_COMMENT_ADDED: "Not eklendi",
+  DOCUMENT_OPINION_ADDED: "Görüş bildirildi",
+  DOCUMENT_ACCESS_GRANTED: "Belge erişimi verildi",
+  DOCUMENT_ACCESS_REVOKED: "Belge erişimi kaldırıldı",
   DOCUMENT_ROUTED_AUTOMATICALLY: "Otomatik yönlendirildi",
   DOCUMENT_ROUTED_MANUALLY: "Elle yönlendirildi",
   CONTRACT_REVIEW_COMPLETED: "Sözleşme AI incelemesi tamamlandı",
   CONTRACT_REVIEW_FAILED: "Sözleşme AI incelemesi başarısız",
   CONTRACT_DRAFT_CREATED: "AI önerilerinden taslak oluşturuldu",
+  REQUEST_DENIED: "Yetkisiz istek reddedildi",
 };
+
+const reasonTitles: Record<Exclude<ReasonMode, null>, { title: string; hint: string; submit: string; required: boolean }> = {
+  reject: { title: "Ret gerekçesi", hint: "Belge reddedilir ve hazırlayana döner; gerekçe denetim izine yazılır.", submit: "Reddet", required: true },
+  return: { title: "İade gerekçesi", hint: "Belge hazırlayan kişiye iade edilir; düzeltip yeniden gönderebilir.", submit: "İade et", required: true },
+  cancel: { title: "İptal gerekçesi", hint: "Belge iptal edilir; fiziksel olarak silinmez, kayıt arşivde korunur.", submit: "İptal et", required: true },
+  revise: { title: "Revizyon notu", hint: "Onaylı sürüm değiştirilmez; mevcut dosyadan yeni bir sürüm açılır ve iş akışı yeniden başlar.", submit: "Revizyon oluştur", required: false },
+};
+
+const grantablePermissions: Array<{ key: string; label: string }> = [
+  { key: "document.view", label: "Görüntüleme" },
+  { key: "document.download", label: "İndirme" },
+  { key: "document.comment", label: "Görüş/not" },
+  { key: "document.edit", label: "Düzenleme" },
+  { key: "document.review", label: "İnceleme" },
+  { key: "document.approve", label: "Onay" },
+];
 
 export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose, onChanged, notify, processFile }: {
   api: ApiClient;
@@ -73,12 +107,20 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
   const [message, setMessage] = useState("");
   const [hint, setHint] = useState("");
   const [edit, setEdit] = useState<DocumentMetadata>(emptyMetadata);
-  const [rejectOpen, setRejectOpen] = useState(false);
+  const [reasonMode, setReasonMode] = useState<ReasonMode>(null);
   const [reason, setReason] = useState("");
+  const [picker, setPicker] = useState<PickerMode>(null);
+  const [candidates, setCandidates] = useState<AssigneeCandidate[] | null>(null);
+  const [pickedUser, setPickedUser] = useState("");
+  const [pickNote, setPickNote] = useState("");
   const [versionOpen, setVersionOpen] = useState(false);
   const [versionFile, setVersionFile] = useState<File | null>(null);
   const [previewPage, setPreviewPage] = useState(startPage);
   const [activity, setActivity] = useState<ActivityRow[] | null>(null);
+  const [commentText, setCommentText] = useState("");
+  const [commentKind, setCommentKind] = useState<"NOTE" | "OPINION">("NOTE");
+  const [grantForm, setGrantForm] = useState({ userId: "", permissions: new Set(["document.view", "document.download"]), clearance: "3", expiresAt: "", reason: "" });
+  const [users, setUsers] = useState<AssigneeCandidate[] | null>(null);
 
   const load = useCallback(async () => {
     const data = await api<DocumentDetail>(`/api/dms/documents/${id}`);
@@ -122,27 +164,73 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
   };
 
   const document = detail?.document ?? null;
+  const access = detail?.access ?? null;
   const version = detail?.versions.find((item) => item.id === versionId) ?? null;
-  const permissions = new Set(detail?.permissions ?? []);
-  const closed = Boolean(detail?.space.closedAt);
-  const canManage = permissions.has("EDIT") && !closed;
-  const canEdit = canManage && Boolean(document) && !["REVIEW", "ARCHIVED"].includes(document?.status ?? "");
-  const canApprove = permissions.has("APPROVE") && !closed;
-  const canDownload = permissions.has("DOWNLOAD");
+  const actions = new Set<DocumentActionKey>(access?.actions ?? []);
+  const can = (action: DocumentActionKey) => actions.has(action);
+  const governed = Boolean(access?.governed);
+  const canEdit = can("edit");
+  const canDownload = can("download");
   const types = settings?.documentTypes ?? fallbackDocumentTypes;
+  const workflow = access?.workflow ?? null;
 
   const refreshAll = async () => {
     await load();
     await onChanged();
   };
 
-  const transition = (action: string, extra: Record<string, unknown> = {}) => run(async () => {
+  const closeForms = () => {
+    setReasonMode(null);
+    setReason("");
+    setPicker(null);
+    setPickedUser("");
+    setPickNote("");
+  };
+
+  // Bildirim metni sabit önekle başlar (uçtan uca testler ve kullanıcı alışkanlığı); ayrıntı işlemle değişir.
+  const transition = (action: string, extra: Record<string, unknown> = {}, detail = "") => run(async () => {
     if (!document) return;
     await postJson(api, `/api/dms/documents/${id}/${action}`, { revision: document.revision, ...extra });
-    setRejectOpen(false);
-    setReason("");
+    closeForms();
     await refreshAll();
-    notify("success", "Belge durumu güncellendi.");
+    notify("success", detail ? `Belge durumu güncellendi. ${detail}` : "Belge durumu güncellendi.");
+  });
+
+  const submitReason = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!reasonMode || !document) return;
+    if (reasonMode === "reject") void transition("decision", { action: "reject", reason }, "Belge reddedildi.");
+    else if (reasonMode === "return") void transition("return", { reason }, "Belge iade edildi.");
+    else if (reasonMode === "cancel") void transition("cancel", { reason }, "Belge iptal edildi.");
+    else void transition("revise", { reason }, "Revizyon başlatıldı; onaylı sürüm korunuyor.");
+  };
+
+  const openPicker = (mode: PickerMode) => {
+    setPicker(mode);
+    setPickedUser("");
+    setPickNote("");
+    if (candidates === null) {
+      api<AssigneeCandidate[]>(`/api/dms/documents/${id}/assignees`).then(setCandidates).catch((error) => setMessage(errorMessage(error)));
+    }
+  };
+
+  const submitPicker = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!document) return;
+    if (picker === "assign") {
+      if (!pickedUser) return;
+      void transition("assign", { userId: pickedUser, note: pickNote }, "Görev atandı.");
+    } else if (picker === "forward") {
+      void transition("forward", { targetUserId: pickedUser || undefined, reason: pickNote }, "Belge bir sonraki aşamaya havale edildi.");
+    }
+  };
+
+  const deleteDraft = () => run(async () => {
+    if (!document || !window.confirm("Taslak silinsin mi? Dosya ve sürüm kayıtları korunur, belge listelerden kaldırılır.")) return;
+    await api(`/api/dms/documents/${id}`, { method: "DELETE", body: JSON.stringify({ revision: document.revision }) });
+    notify("success", "Taslak silindi.");
+    await onChanged();
+    onClose();
   });
 
   const saveMetadata = (event: FormEvent<HTMLFormElement>) => {
@@ -151,7 +239,7 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
       if (!document) return;
       await postJson(api, `/api/dms/documents/${id}/metadata`, { revision: document.revision, metadata: edit });
       await refreshAll();
-      notify("success", "Belge bilgileri yeni bir taslak sürümüne kaydedildi.");
+      notify("success", document.status === "IN_REVISION" ? "Belge bilgileri revizyon sürümüne kaydedildi." : "Belge bilgileri yeni bir taslak sürümüne kaydedildi.");
     });
   };
 
@@ -203,17 +291,60 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
     }
   };
 
+  const openAccess = () => {
+    setTab("access");
+    if (users === null) {
+      api<AssigneeCandidate[]>("/api/dms/users").then((list) => setUsers(list.map((user) => ({ ...user, roles: [] })))).catch((error) => setMessage(errorMessage(error)));
+    }
+  };
+
+  const submitComment = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!commentText.trim()) return;
+    void run(async () => {
+      await postJson(api, `/api/dms/documents/${id}/comments`, { body: commentText, kind: commentKind });
+      setCommentText("");
+      await load();
+      setActivity(null);
+      notify("success", commentKind === "OPINION" ? "Görüş kaydedildi." : "Not eklendi.");
+    });
+  };
+
+  const submitGrant = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!grantForm.userId || !grantForm.permissions.size) return;
+    void run(async () => {
+      await postJson(api, `/api/dms/documents/${id}/grants`, {
+        userId: grantForm.userId,
+        permissions: [...grantForm.permissions],
+        clearance: Number(grantForm.clearance),
+        expiresAt: grantForm.expiresAt ? new Date(`${grantForm.expiresAt}T23:59:59`).toISOString() : undefined,
+        reason: grantForm.reason,
+      });
+      setGrantForm({ userId: "", permissions: new Set(["document.view", "document.download"]), clearance: "3", expiresAt: "", reason: "" });
+      await load();
+      notify("success", "Belge erişimi verildi.");
+    });
+  };
+
+  const revokeGrant = (grantId: string) => run(async () => {
+    await api(`/api/dms/documents/${id}/grants/${grantId}`, { method: "DELETE" });
+    await load();
+    notify("success", "Belge erişimi kaldırıldı.");
+  });
+
   const previewUrl = documentFileUrl(id, versionId || undefined, true);
+  const stepStatusClass = (order: number) => !workflow ? "" : order < workflow.currentStep || document?.status === "APPROVED" ? "done" : order === workflow.currentStep ? "current" : "";
 
   return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && !busy && onClose()}>
     <section ref={dialogRef} tabIndex={-1} className="modal dms-document-modal" role="dialog" aria-modal="true" aria-labelledby="document-detail-title">
-      {!detail || !document ? <div className="modal-head"><div><span className="eyebrow">BELGE DETAYI</span><h2 id="document-detail-title">Belge açılıyor</h2><p>{message || "Bilgiler alınıyor…"}</p></div><button type="button" className="icon-button" onClick={onClose} aria-label="Pencereyi kapat"><X size={19} /></button></div> : <>
+      {!detail || !document || !access ? <div className="modal-head"><div><span className="eyebrow">BELGE DETAYI</span><h2 id="document-detail-title">Belge açılıyor</h2><p>{message || "Bilgiler alınıyor…"}</p></div><button type="button" className="icon-button" onClick={onClose} aria-label="Pencereyi kapat"><X size={19} /></button></div> : <>
         <div className="modal-head dms-detail-head">
           <div>
             <span className="eyebrow">{document.number} · BELGE DETAYI · {detail.space.name}</span>
             <h2 id="document-detail-title">{document.title}</h2>
             <p>{document.type} · {document.project || "Proje belirtilmedi"}{document.company ? ` · ${document.company}` : ""}</p>
-            <div className="dms-detail-badges"><DocumentStatusPill status={document.status} />{detail.currentVersion && <span className={`status-badge ${detail.currentVersion.processing.toLowerCase()}`}>{processingLabels[detail.currentVersion.processing]}</span>}{document.hold && <span className="status-badge"><LockKeyhole size={11} /> Saklama kilidi</span>}<span className="status-badge">{confidentialityLabels[document.confidentiality]}</span>{detail.intake && <span className="status-badge">{intakeStatusLabels[detail.intake.status]}</span>}</div>
+            <div className="dms-detail-badges"><DocumentStatusPill status={document.status} />{detail.currentVersion && <span className={`status-badge ${detail.currentVersion.processing.toLowerCase()}`}>{processingLabels[detail.currentVersion.processing]}</span>}{document.hold && <span className="status-badge"><LockKeyhole size={11} /> Saklama kilidi</span>}<span className="status-badge">{confidentialityLabels[document.confidentiality]}</span>{detail.assignee && <span className="status-badge"><UserCheck size={11} /> {detail.assignee.displayName}</span>}{detail.intake && <span className="status-badge">{intakeStatusLabels[detail.intake.status]}</span>}</div>
           </div>
           <button type="button" className="icon-button" onClick={onClose} aria-label="Pencereyi kapat" disabled={busy}><X size={19} /></button>
         </div>
@@ -222,24 +353,48 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
         <div className="dms-detail-actions">
           {canDownload && <a className="secondary-button" href={documentFileUrl(id, versionId || undefined)}><ArrowDownToLine size={15} />İndir</a>}
           {canEdit && <button type="button" className="secondary-button" disabled={busy} onClick={() => { setVersionFile(null); setVersionOpen((value) => !value); }}><Plus size={15} />Yeni sürüm</button>}
-          {canEdit && ["DRAFT", "REJECTED"].includes(document.status) && <button type="button" className="primary-button" disabled={busy} onClick={() => void transition("submit")}>Onaya gönder<ArrowUpRight size={15} /></button>}
-          {document.status === "REVIEW" && canApprove && <><button type="button" className="primary-button" disabled={busy} onClick={() => void transition("decision", { action: "approve" })}><CheckCircle2 size={15} />Onayla</button><button type="button" className="secondary-button" disabled={busy} onClick={() => setRejectOpen((value) => !value)}>Düzeltme iste</button></>}
-          {canManage && !["REVIEW", "ARCHIVED"].includes(document.status) && <button type="button" className="secondary-button" disabled={busy} onClick={() => void transition("archive")}><Archive size={15} />Arşivle</button>}
-          {canManage && document.status === "ARCHIVED" && <button type="button" className="secondary-button" disabled={busy} onClick={() => void transition("restore")}>Arşivden çıkar</button>}
+          {can("submit") && <button type="button" className="primary-button" disabled={busy} onClick={() => void transition("submit", {}, governed ? "Belge incelemeye gönderildi." : "Belge onaya gönderildi.")}>{governed ? "İncelemeye gönder" : "Onaya gönder"}<ArrowUpRight size={15} /></button>}
+          {can("forward") && <button type="button" className="primary-button" disabled={busy} onClick={() => openPicker("forward")}><Send size={15} />Havale et</button>}
+          {can("control") && <button type="button" className="primary-button" disabled={busy} onClick={() => void transition("control", {}, "Kontrol edildi; belge onaya iletildi.")}><ClipboardCheck size={15} />Kontrol edildi</button>}
+          {can("approve") && <button type="button" className="primary-button" disabled={busy} onClick={() => void transition("decision", { action: "approve" }, "Belge kurumsal olarak onaylandı.")}><CheckCircle2 size={15} />Onayla</button>}
+          {can("reject") && <button type="button" className="secondary-button" disabled={busy} onClick={() => { setReasonMode(reasonMode === "reject" ? null : "reject"); setReason(""); }}>Reddet</button>}
+          {can("return") && <button type="button" className="secondary-button" disabled={busy} onClick={() => { setReasonMode(reasonMode === "return" ? null : "return"); setReason(""); }}><CornerUpLeft size={15} />İade et</button>}
+          {can("assign") && <button type="button" className="secondary-button" disabled={busy} onClick={() => openPicker("assign")}><UserCheck size={15} />Görev ata</button>}
+          {can("revise") && <button type="button" className="secondary-button" disabled={busy} onClick={() => { setReasonMode(reasonMode === "revise" ? null : "revise"); setReason(""); }}><FilePen size={15} />Revizyon oluştur</button>}
+          {can("cancel") && <button type="button" className="secondary-button" disabled={busy} onClick={() => { setReasonMode(reasonMode === "cancel" ? null : "cancel"); setReason(""); }}><Ban size={15} />İptal et</button>}
+          {can("archive") && <button type="button" className="secondary-button" disabled={busy} onClick={() => void transition("archive", {}, "Belge arşivlendi.")}><Archive size={15} />Arşivle</button>}
+          {can("restore") && <button type="button" className="secondary-button" disabled={busy} onClick={() => void transition("restore", {}, "Belge arşivden çıkarıldı.")}>Arşivden çıkar</button>}
+          {can("delete") && <button type="button" className="secondary-button danger-outline" disabled={busy} onClick={() => void deleteDraft()}><Trash2 size={15} />Taslağı sil</button>}
           {busy && <LoaderCircle className="spin" size={16} />}
         </div>
-        {rejectOpen && <form className="dms-inline-form" onSubmit={(event) => { event.preventDefault(); void transition("decision", { action: "reject", reason }); }}><label>Düzeltme gerekçesi<textarea className="dms-textarea" required maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Belge sorumlusuna hangi bilgilerin düzeltilmesi gerektiğini belirtin." /></label><div className="dms-inline-actions"><button type="button" className="secondary-button" onClick={() => setRejectOpen(false)}>Vazgeç</button><button type="submit" className="danger-button" disabled={busy}>Düzeltme talebini kaydet</button></div></form>}
-        {versionOpen && <form className="dms-inline-form" onSubmit={uploadVersion}><label>Yeni dosya sürümü<input className="dms-input" type="file" required accept={settings?.accept ?? fallbackAccept} onChange={(event) => setVersionFile(event.target.files?.[0] ?? null)} /><small>Önceki dosya korunur. Yeni sürüm taslak olarak eklenir ve metin çıkarımı tarayıcıda çalışır. En fazla {formatBytes(settings?.maxDocumentBytes ?? 20 * 1024 * 1024)}.</small></label><div className="dms-inline-actions"><button type="button" className="secondary-button" onClick={() => setVersionOpen(false)}>Vazgeç</button><button type="submit" className="primary-button" disabled={busy || !versionFile}>Sürümü yükle ve işle</button></div></form>}
-        {document.releasedVersionId && document.releasedVersionId !== document.currentVersionId && <InlineNotice kind="info">Yeni taslak üzerinde çalışılıyor. Önceki onaylı sürüm, Sürümler bölümünde korunuyor.</InlineNotice>}
+        {reasonMode && <form className="dms-inline-form" onSubmit={submitReason}><label>{reasonTitles[reasonMode].title}<textarea className="dms-textarea" required={reasonTitles[reasonMode].required} maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} placeholder={reasonTitles[reasonMode].hint} /><small>{reasonTitles[reasonMode].hint}</small></label><div className="dms-inline-actions"><button type="button" className="secondary-button" onClick={closeForms}>Vazgeç</button><button type="submit" className={reasonMode === "revise" ? "primary-button" : "danger-button"} disabled={busy}>{reasonTitles[reasonMode].submit}</button></div></form>}
+        {picker && <form className="dms-inline-form" onSubmit={submitPicker}>
+          <label>{picker === "assign" ? "Görevi üstlenecek kişi" : "Bir sonraki aşamada görevli kişi (isteğe bağlı)"}<select className="dms-select" value={pickedUser} required={picker === "assign"} onChange={(event) => setPickedUser(event.target.value)}><option value="">{candidates === null ? "Adaylar alınıyor…" : picker === "assign" ? "Kişi seçin" : "Belirli bir kişi atama"}</option>{(candidates ?? []).map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.displayName} · {candidate.roles.join(", ") || candidate.username}</option>)}</select><small>{picker === "assign" ? "Seçilen kişi belgeyi görebilmelidir; atama denetim izine yazılır." : "Havale belgeyi bir sonraki iş akışı adımına taşır; kişi seçilmezse adımdaki tüm yetkililer görebilir."}</small></label>
+          <label>Not<textarea className="dms-textarea" maxLength={1000} value={pickNote} onChange={(event) => setPickNote(event.target.value)} placeholder="Görev veya havale notu" /></label>
+          <div className="dms-inline-actions"><button type="button" className="secondary-button" onClick={closeForms}>Vazgeç</button><button type="submit" className="primary-button" disabled={busy}>{picker === "assign" ? "Görevi ata" : "Havale et"}</button></div>
+        </form>}
+        {versionOpen && <form className="dms-inline-form" onSubmit={uploadVersion}><label>Yeni dosya sürümü<input className="dms-input" type="file" required accept={settings?.accept ?? fallbackAccept} onChange={(event) => setVersionFile(event.target.files?.[0] ?? null)} /><small>Önceki dosya korunur. Yeni sürüm {document.status === "IN_REVISION" ? "revizyon sürümü" : "taslak"} olarak eklenir ve metin çıkarımı tarayıcıda çalışır. En fazla {formatBytes(settings?.maxDocumentBytes ?? 20 * 1024 * 1024)}.</small></label><div className="dms-inline-actions"><button type="button" className="secondary-button" onClick={() => setVersionOpen(false)}>Vazgeç</button><button type="submit" className="primary-button" disabled={busy || !versionFile}>Sürümü yükle ve işle</button></div></form>}
+        {document.releasedVersionId && document.releasedVersionId !== document.currentVersionId && <InlineNotice kind="info">Yeni {document.status === "IN_REVISION" ? "revizyon" : "taslak"} üzerinde çalışılıyor. Önceki onaylı sürüm, Sürümler bölümünde korunuyor. Onaylı sürüm değiştirilemez.</InlineNotice>}
+        {document.status === "CANCELLED" && <InlineNotice kind="error">Belge iptal edildi{document.cancelReason ? `: ${document.cancelReason}` : "."} Kayıt korunur, arşivlenebilir.</InlineNotice>}
         {detail.intake && detail.intake.status !== "ROUTED" && <InlineNotice kind="info">Belge kabul: {detail.intake.reason || intakeStatusLabels[detail.intake.status]}{detail.intake.predictedType ? ` · Tahmin: ${detail.intake.predictedType} (kural puanı ${detail.intake.confidence})` : ""}</InlineNotice>}
+        {workflow && workflow.governed && workflow.steps.length > 0 && <div className="dms-workflow" aria-label="İş akışı">
+          <div className="dms-workflow-head"><ShieldCheck size={15} /><span>{workflow.workflow?.name ?? "İş akışı"}</span>{access.separationOfDuties && <small>Görev ayrılığı: hazırlayan nihai onay veremez</small>}{access.roles.length > 0 && <small>Rolünüz: {access.roles.map((role) => `${role.roleName}${role.viaDelegation ? ` (vekaleten: ${role.viaDelegation.fromDisplayName})` : ""}`).join(", ")}</small>}</div>
+          <ol className="dms-steps">
+            <li className={document.status === "DRAFT" || document.status === "RETURNED" || document.status === "REJECTED" || document.status === "IN_REVISION" ? "current" : "done"}><b>0</b><span>Hazırlık<small>{statusLabels[document.status]}</small></span></li>
+            {workflow.steps.map((step) => <li key={step.order} className={stepStatusClass(step.order)}><b>{step.order}</b><span>{step.name}<small>{step.roleName ?? step.permission}</small></span></li>)}
+            <li className={document.status === "APPROVED" ? "done current" : ""}><b>✓</b><span>Onaylandı<small>Kurumsal onay</small></span></li>
+          </ol>
+        </div>}
 
         <div className="space-tabs dms-detail-tabs" role="tablist" aria-label="Belge detayları">
           <button type="button" role="tab" aria-selected={tab === "preview"} className={tab === "preview" ? "active" : ""} onClick={() => setTab("preview")}>Önizleme</button>
           <button type="button" role="tab" aria-selected={tab === "metadata"} className={tab === "metadata" ? "active" : ""} onClick={() => setTab("metadata")}>Belge bilgileri</button>
           <button type="button" role="tab" aria-selected={tab === "versions"} className={tab === "versions" ? "active" : ""} onClick={() => setTab("versions")}>Sürümler ({detail.versions.length})</button>
           <button type="button" role="tab" aria-selected={tab === "history"} className={tab === "history" ? "active" : ""} onClick={() => setTab("history")}>Onay geçmişi</button>
+          <button type="button" role="tab" aria-selected={tab === "comments"} className={tab === "comments" ? "active" : ""} onClick={() => setTab("comments")}><MessageSquare size={14} />Görüşler{detail.comments.length ? ` (${detail.comments.length})` : ""}</button>
           <button type="button" role="tab" aria-selected={tab === "contract"} className={tab === "contract" ? "active" : ""} onClick={() => setTab("contract")}><Sparkles size={14} />AI sözleşme incelemesi{detail.reviewCount ? ` (${detail.reviewCount})` : ""}</button>
-          <button type="button" role="tab" aria-selected={tab === "activity"} className={tab === "activity" ? "active" : ""} onClick={openActivity}><Activity size={14} />Etkinlik</button>
+          {can("view_history") && <button type="button" role="tab" aria-selected={tab === "activity"} className={tab === "activity" ? "active" : ""} onClick={openActivity}><Activity size={14} />Etkinlik</button>}
+          {can("manage_access") && <button type="button" role="tab" aria-selected={tab === "access"} className={tab === "access" ? "active" : ""} onClick={openAccess}><KeyRound size={14} />Erişim{detail.grants.length ? ` (${detail.grants.length})` : ""}</button>}
         </div>
 
         <div className="dms-tab-panel" role="tabpanel">
@@ -253,17 +408,35 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
               <MetadataFields data={edit} onChange={setEdit} types={types} disabled={!canEdit || busy} />
               <div className="dms-inline-actions start"><button type="submit" className="primary-button" disabled={!canEdit || busy}>Bilgileri kaydet</button><button type="button" className="secondary-button" disabled={!canEdit || busy} onClick={() => void suggest()}><Sparkles size={15} />Metinden öner</button></div>
             </fieldset>
-            <p className="dms-muted">Bilgi değişiklikleri sürümlenir. Sınıflandırma etiketi erişim yetkisini değiştirmez; erişim ortak alan üyeliğiyle belirlenir.</p>
-            {detail.isOwner && <button type="button" className="secondary-button" disabled={busy} onClick={() => void transition("hold", { hold: !document.hold })}><LockKeyhole size={15} />{document.hold ? "Saklama kilidini kaldır" : "Saklama kilidi koy"}</button>}
+            <p className="dms-muted">{canEdit ? "Bilgi değişiklikleri sürümlenir." : document.status === "APPROVED" && governed ? "Onaylı belge değiştirilemez; değişiklik için revizyon oluşturun." : "Bu belgeyi düzenleme yetkiniz yok veya belge kilitli."} Gizlilik seviyesi kimlerin görebileceğini belirler: rol yetkisi seviyeyi karşılamayan kullanıcılar belgeyi listede göremez.</p>
+            {detail.isOwner && <button type="button" className="secondary-button" disabled={busy} onClick={() => void transition("hold", { hold: !document.hold }, "Saklama kilidi güncellendi.")}><LockKeyhole size={15} />{document.hold ? "Saklama kilidini kaldır" : "Saklama kilidi koy"}</button>}
           </form>}
           {tab === "versions" && <div className="dms-version-list">{detail.versions.map((item) => <article className="dms-version-card" key={item.id}>
             <div className="dms-version-head"><div><h3>Sürüm {item.sequence}{item.id === document.releasedVersionId && <span className="status-badge approved">Onaylı sürüm</span>}{item.id === document.currentVersionId && <span className="status-badge">Güncel</span>}</h3><p className="dms-muted">{item.filename} · {formatBytes(Number(item.size))} · {formatDateTime(item.createdAt)} · {item.createdBy?.displayName ?? "—"}</p><p className="dms-muted">{processingLabels[item.processing]}{item.pageCount ? ` · ${item.pageCount} sayfa` : ""}{item.processor ? ` · ${item.processor}` : ""}{item.error ? ` · ${item.error}` : ""}</p></div><History size={20} /></div>
             <details className="dms-version-details"><summary>Sürüm bilgileri ve dosya doğrulama</summary><p className="dms-muted">SHA-256: {item.sha256}</p><pre className="dms-json">{JSON.stringify(item.metadata, null, 2)}</pre></details>
             <div className="dms-inline-actions start"><button type="button" className="secondary-button" disabled={busy} onClick={() => void showVersion(item.id)}>Görüntüle</button>{canDownload && <a className="secondary-button" href={documentFileUrl(id, item.id)}><ArrowDownToLine size={14} />İndir</a>}{canEdit && item.id !== document.currentVersionId && <button type="button" className="text-button" disabled={busy} onClick={() => void rollback(item.id)}>Bu sürümden taslak oluştur</button>}</div>
           </article>)}</div>}
-          {tab === "history" && (detail.decisions.length ? <div className="dms-decision-list">{detail.decisions.map((decision) => <div className="dms-decision-row" key={decision.id}><CheckCircle2 size={19} /><div><strong>{decisionLabels[decision.action] ?? decision.action}</strong><p className="dms-muted">{decision.actor.displayName} · {formatDateTime(decision.createdAt)} · Sürüm {detail.versions.find((item) => item.id === decision.versionId)?.sequence ?? "—"}</p>{decision.reason && <p>{decision.reason}</p>}</div></div>)}</div> : <EmptyPanel icon={<CheckCircle2 size={28} />} title="Karar kaydı yok" text="Belge henüz onay sürecine gönderilmedi." />)}
-          {tab === "contract" && <ContractReviewPanel key={document.currentVersionId ?? id} api={api} document={document} canWrite={canManage} ready={detail.currentVersion?.processing === "READY"} onRefresh={refreshAll} onOpenSource={(page) => { void run(async () => { setVersionId(document.currentVersionId ?? ""); setPages(await api<PageRow[]>(`/api/dms/documents/${id}/pages`)); setPreviewPage(page); setTab("preview"); }); }} />}
-          {tab === "activity" && (activity === null ? <p className="dms-muted">Etkinlik kayıtları alınıyor…</p> : activity.length ? <div className="panel-list activity-timeline">{activity.map((item) => <article className="activity-row" key={item.id}><span className={`activity-icon ${item.outcome?.toLowerCase() ?? "success"}`}><Activity size={18} /></span><div><strong>{item.user?.displayName ?? "Sistem"} · {activityLabels[item.action] ?? item.action}</strong><p>{item.objectName || document.title}</p></div><time>{formatDateTime(item.createdAt)}</time></article>)}</div> : <EmptyPanel icon={<Activity size={28} />} title="Etkinlik yok" text="Bu belge için henüz denetim kaydı bulunmuyor." />)}
+          {tab === "history" && (detail.decisions.length ? <div className="dms-decision-list">{detail.decisions.map((decision) => <div className="dms-decision-row" key={decision.id}><CheckCircle2 size={19} /><div><strong>{decisionLabels[decision.action] ?? decision.action}{decision.fromStatus && decision.toStatus && decision.fromStatus !== decision.toStatus ? <span className="dms-muted"> · {statusLabels[decision.fromStatus]} → {statusLabels[decision.toStatus]}</span> : null}</strong><p className="dms-muted">{decision.actor.displayName}{decision.onBehalfOfUserId ? " (vekaleten)" : ""}{decision.targetUser ? ` → ${decision.targetUser.displayName}` : ""} · {formatDateTime(decision.createdAt)} · Sürüm {detail.versions.find((item) => item.id === decision.versionId)?.sequence ?? "—"}</p>{decision.reason && <p>{decision.reason}</p>}</div></div>)}</div> : <EmptyPanel icon={<CheckCircle2 size={28} />} title="Karar kaydı yok" text="Belge henüz iş akışına gönderilmedi." />)}
+          {tab === "comments" && <div className="dms-comments">
+            {can("comment") && document.status !== "ARCHIVED" && document.status !== "CANCELLED" && <form className="dms-comment-form" onSubmit={submitComment}>
+              <label>{commentKind === "OPINION" ? "Görüş" : "Not"}<textarea className="dms-textarea" required maxLength={4000} value={commentText} onChange={(event) => setCommentText(event.target.value)} placeholder={commentKind === "OPINION" ? "İnceleme görüşünüzü yazın; denetim izine yazılır." : "Belge hakkında not veya açıklama"} /></label>
+              <div className="dms-inline-actions">{can("review") && <label className="dms-checkbox-row"><input type="checkbox" checked={commentKind === "OPINION"} onChange={(event) => setCommentKind(event.target.checked ? "OPINION" : "NOTE")} /><span>Resmi görüş olarak kaydet (inceleme)</span></label>}<button type="submit" className="primary-button" disabled={busy || !commentText.trim()}><MessageSquare size={15} />{commentKind === "OPINION" ? "Görüş bildir" : "Not ekle"}</button></div>
+            </form>}
+            {detail.comments.length ? <div className="dms-decision-list">{detail.comments.map((comment) => <div className="dms-decision-row" key={comment.id}><MessageSquare size={18} /><div><strong>{comment.author.displayName}<span className="dms-muted"> · {comment.kind === "OPINION" ? "Görüş" : comment.kind === "RETURN" ? "İade notu" : "Not"}{comment.version ? ` · Sürüm ${comment.version.sequence}` : ""} · {formatDateTime(comment.createdAt)}</span></strong><p>{comment.body}</p></div></div>)}</div> : <EmptyPanel icon={<MessageSquare size={28} />} title="Görüş yok" text="Belge hakkında henüz not veya görüş eklenmedi." />}
+          </div>}
+          {tab === "contract" && <ContractReviewPanel key={document.currentVersionId ?? id} api={api} document={document} canWrite={canEdit} ready={detail.currentVersion?.processing === "READY"} onRefresh={refreshAll} onOpenSource={(page) => { void run(async () => { setVersionId(document.currentVersionId ?? ""); setPages(await api<PageRow[]>(`/api/dms/documents/${id}/pages`)); setPreviewPage(page); setTab("preview"); }); }} />}
+          {tab === "activity" && (activity === null ? <p className="dms-muted">Etkinlik kayıtları alınıyor…</p> : activity.length ? <div className="panel-list activity-timeline">{activity.map((item) => <article className="activity-row" key={item.id}><span className={`activity-icon ${item.outcome?.toLowerCase() ?? "success"}`}><Activity size={18} /></span><div><strong>{item.user?.displayName ?? "Sistem"}{item.actorRole ? ` · ${item.actorRole}` : ""} · {activityLabels[item.action] ?? item.action}</strong><p>{item.objectName || document.title}{item.documentVersion ? ` · Sürüm ${item.documentVersion}` : ""}{item.previousStatus && item.nextStatus && item.previousStatus !== item.nextStatus ? ` · ${statusLabels[item.previousStatus as keyof typeof statusLabels] ?? item.previousStatus} → ${statusLabels[item.nextStatus as keyof typeof statusLabels] ?? item.nextStatus}` : ""}{item.reason ? ` · ${item.reason}` : ""}</p></div><time>{formatDateTime(item.createdAt)}</time></article>)}</div> : <EmptyPanel icon={<Activity size={28} />} title="Etkinlik yok" text="Bu belge için henüz denetim kaydı bulunmuyor." />)}
+          {tab === "access" && <div className="dms-access">
+            <form className="dms-inline-form dms-grant-form" onSubmit={submitGrant}>
+              <label>Kullanıcı<select className="dms-select" required value={grantForm.userId} onChange={(event) => setGrantForm({ ...grantForm, userId: event.target.value })}><option value="">{users === null ? "Kullanıcılar alınıyor…" : "Kullanıcı seçin"}</option>{(users ?? []).map((user) => <option key={user.id} value={user.id}>{user.displayName} · {user.username}</option>)}</select></label>
+              <fieldset className="dms-grant-permissions"><legend>İzinler</legend>{grantablePermissions.map((permission) => <label key={permission.key} className="dms-checkbox-row"><input type="checkbox" checked={grantForm.permissions.has(permission.key)} onChange={(event) => { const next = new Set(grantForm.permissions); if (event.target.checked) next.add(permission.key); else next.delete(permission.key); setGrantForm({ ...grantForm, permissions: next }); }} /><span>{permission.label}</span></label>)}</fieldset>
+              <label>Gizlilik yetkisi<select className="dms-select" value={grantForm.clearance} onChange={(event) => setGrantForm({ ...grantForm, clearance: event.target.value })}><option value="2">Birim içi</option><option value="3">Kısıtlı</option><option value="4">Gizli</option><option value="5">Çok gizli</option></select><small>Belgenin kendi seviyesinden yüksek yetki verilemez.</small></label>
+              <label>Bitiş tarihi (isteğe bağlı)<input className="dms-input" type="date" value={grantForm.expiresAt} onChange={(event) => setGrantForm({ ...grantForm, expiresAt: event.target.value })} /></label>
+              <label className="span-two">Gerekçe<input className="dms-input" maxLength={500} value={grantForm.reason} onChange={(event) => setGrantForm({ ...grantForm, reason: event.target.value })} placeholder="Neden erişim veriliyor?" /></label>
+              <div className="dms-inline-actions"><button type="submit" className="primary-button" disabled={busy || !grantForm.userId || !grantForm.permissions.size}><KeyRound size={15} />Erişim ver</button></div>
+            </form>
+            {detail.grants.length ? <div className="management-table-scroll"><table className="management-table"><thead><tr><th>Kullanıcı</th><th>İzinler</th><th>Gizlilik yetkisi</th><th>Bitiş</th><th>Veren</th><th>İşlem</th></tr></thead><tbody>{detail.grants.map((grant) => <tr key={grant.id}><td><strong>{grant.user.displayName}</strong><small className="dms-muted block">{grant.user.username}{grant.reason ? ` · ${grant.reason}` : ""}</small></td><td>{grant.permissions.map((key) => actionLabels[(key.replace("document.", "") as DocumentActionKey)] ?? key).join(", ")}</td><td>{["", "Genel", "Birim içi", "Kısıtlı", "Gizli", "Çok gizli"][grant.clearance] ?? grant.clearance}</td><td>{grant.expiresAt ? formatDate(grant.expiresAt) : "Süresiz"}</td><td>{grant.grantedBy?.displayName ?? "—"}</td><td><button type="button" className="table-action danger-text" disabled={busy} onClick={() => void revokeGrant(grant.id)}>Kaldır</button></td></tr>)}</tbody></table></div> : <EmptyPanel icon={<KeyRound size={28} />} title="Belge bazlı erişim yok" text="Rol ve birim dışında bu belgeye özel erişim verilmedi." />}
+          </div>}
         </div>
         <div className="modal-actions"><span className="dms-muted">Oluşturulma {formatDate(document.createdAt)} · Son güncelleme {formatDateTime(document.updatedAt)}{document.expiry ? ` · Geçerlilik ${formatDate(document.expiry)}` : ""}</span><button type="button" className="secondary-button" onClick={onClose} disabled={busy}>Kapat</button></div>
       </>}

@@ -4,6 +4,7 @@ import { AppError } from "../lib/errors.js";
 import { permissionNames } from "../lib/permissions.js";
 import { prisma } from "../lib/prisma.js";
 import type { NextcloudClient } from "../nextcloud/client.js";
+import { ensureUnit } from "../access/units.js";
 import { effectivePermissions } from "./access.js";
 import { getEffectiveSystemSettings } from "./settings.js";
 
@@ -99,6 +100,8 @@ export async function provisionSpace(nextcloud: NextcloudClient, input: Provisio
       visibility: input.visibility,
       kind: input.kind ?? "SHARED",
       department: input.department ?? undefined,
+      // Departman alanı organizasyon birimine bağlanır; rol atamaları ve iş akışları bu birim üzerinden çalışır.
+      unitId: input.department ? (await ensureUnit(input.department)).id : undefined,
       quotaBytes: input.quotaBytes,
     },
   });

@@ -33,16 +33,25 @@ test("belge kaydından üstveri anlık görüntüsü üretilir", () => {
   const snapshot = metadataFromDocument({ title: "Sözleşme", number: "S-1", type: "Sözleşme", project: "", company: "Tedarikçi", documentDate: "", expiry: "", confidentiality: "CONFIDENTIAL", tags: "", notes: "" });
   assert.equal(snapshot.company, "Tedarikçi");
   assert.equal(snapshot.confidentiality, "CONFIDENTIAL");
+  const top = parseDocumentMetadata({ title: "Maaş listesi", type: "Personel belgesi", confidentiality: "TOP_SECRET" });
+  assert.equal(top.confidentiality, "TOP_SECRET");
+  assert.throws(() => parseDocumentMetadata({ title: "x", type: "Diğer", confidentiality: "SECRET" }), ZodError);
 });
 
-test("iş akışı geçişleri durum kurallarına bağlıdır", () => {
-  assert.equal(assertTransition("DRAFT", "SUBMIT"), "REVIEW");
-  assert.equal(assertTransition("REJECTED", "SUBMIT"), "REVIEW");
-  assert.equal(assertTransition("REVIEW", "APPROVE"), "APPROVED");
+test("tek adımlı iş akışı geçişleri durum kurallarına bağlıdır", () => {
+  assert.equal(assertTransition("DRAFT", "SUBMIT"), "APPROVAL_PENDING");
+  assert.equal(assertTransition("REJECTED", "SUBMIT"), "APPROVAL_PENDING");
+  assert.equal(assertTransition("RETURNED", "SUBMIT"), "APPROVAL_PENDING");
+  assert.equal(assertTransition("APPROVAL_PENDING", "APPROVE"), "APPROVED");
+  assert.equal(assertTransition("APPROVAL_PENDING", "RETURN"), "RETURNED");
+  assert.equal(assertTransition("APPROVED", "REVISE"), "IN_REVISION");
+  assert.equal(assertTransition("IN_REVISION", "CANCEL"), "CANCELLED");
+  assert.equal(assertTransition("CANCELLED", "ARCHIVE"), "ARCHIVED");
   assert.equal(assertTransition("APPROVED", "ARCHIVE"), "ARCHIVED");
   assert.equal(assertTransition("ARCHIVED", "RESTORE"), "DRAFT");
   assert.throws(() => assertTransition("DRAFT", "APPROVE"), (error: unknown) => error instanceof AppError && error.statusCode === 409);
-  assert.throws(() => assertTransition("REVIEW", "SUBMIT"), AppError);
+  assert.throws(() => assertTransition("APPROVAL_PENDING", "SUBMIT"), AppError);
+  assert.throws(() => assertTransition("APPROVED", "CANCEL"), AppError, "Onaylı belge iptal edilemez; arşivlenir veya revize edilir.");
 });
 
 test("varsayılan belge numarası kimlikten türetilir", () => {

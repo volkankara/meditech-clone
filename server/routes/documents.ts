@@ -2,6 +2,11 @@ import { Readable } from "node:stream";
 import type { MultipartFile, MultipartValue } from "@fastify/multipart";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { assignablePermissionKeys, confidentialityLabels, confidentialityLevels, confidentialityRank, documentStatuses, isPermissionKey, type PermissionKey } from "../access/catalog.js";
+import { documentContext, loadDocumentAccess, type DocumentAccess } from "../access/guard.js";
+import { canSee, findGrant } from "../access/policy.js";
+import { describeGrant, legacyGrants, loadSubject, subjectForSpace } from "../access/subject.js";
+import { applyWorkflowTransition, assignDocument, workflowView, type WorkflowTransitionAction } from "../access/workflow.js";
 import type { AppConfig } from "../config.js";
 import { documentTypes, parseDocumentMetadata, metadataFromDocument, validateExtractedPages } from "../dms/domain.js";
 import { documentAccept, previewableMimeTypes, validateDocumentFile, type ValidatedDocumentFile } from "../dms/files.js";
@@ -9,32 +14,41 @@ import { gmailConfigured } from "../dms/gmail.js";
 import { suggestDocumentMetadata } from "../dms/metadata-extraction.js";
 import { DocumentStorage } from "../dms/storage.js";
 import { AppError, forbidden, notFound } from "../lib/errors.js";
-import { Permission, permissionNames } from "../lib/permissions.js";
+import { permissionNames } from "../lib/permissions.js";
 import { prisma } from "../lib/prisma.js";
 import type { NextcloudClient } from "../nextcloud/client.js";
-import { requireSpacePermission } from "../services/access.js";
 import { writeAudit } from "../services/audit.js";
 import { requireAuth, requireCsrf } from "../services/auth.js";
 import {
+  addComment,
+  addGrant,
   appendVersion,
-  applyTransition,
   auditEntry,
   createDocument,
+  deleteDraft,
   documentStats,
   exportManifest,
-  getDocumentAccess,
+  listComments,
   listDocuments,
+  listGrants,
   pendingJobs,
   recordProcessing,
   requireMountPoint,
+  reviseDocument,
+  revokeGrant,
   serializeVersion,
+  spaceCreateContext,
 } from "../services/documents.js";
 import { classifyAndRoute, gmailConfigFrom, type RoutingResult } from "../services/intake.js";
+import { getEffectiveSystemSettings } from "../services/settings.js";
 
 const documentParams = z.object({ id: z.string().uuid() });
+const grantParams = z.object({ id: z.string().uuid(), grantId: z.string().uuid() });
+const statusList = z.string().max(200).optional().refine((value) => !value || value.split(",").every((entry) => (documentStatuses as readonly string[]).includes(entry.trim())), "Geçersiz belge durumu.");
 const listQuery = z.object({
   space: z.string().uuid().optional(),
-  status: z.enum(["DRAFT", "REVIEW", "APPROVED", "REJECTED", "ARCHIVED"]).optional(),
+  status: statusList,
+  queue: z.enum(["pending", "mine"]).optional(),
   type: z.enum(documentTypes).optional(),
   q: z.string().max(200).optional(),
   page: z.coerce.number().int().min(1).max(10_000).default(1),
@@ -52,8 +66,18 @@ const processingSchema = z.object({
 const suggestionSchema = z.object({ filename: z.string().trim().max(255).default(""), pages: z.array(z.unknown()).min(1).max(10) }).strict();
 const metadataSchema = z.object({ revision: z.number().int().min(1), metadata: z.unknown() }).strict();
 const rollbackSchema = z.object({ revision: z.number().int().min(1), versionId: z.string().uuid() }).strict();
-const transitionSchema = z.object({ revision: z.number().int().min(1) }).strict();
+const transitionSchema = z.object({ revision: z.number().int().min(1), reason: z.string().trim().max(1000).default(""), targetUserId: z.string().uuid().optional() }).strict();
 const decisionSchema = z.object({ revision: z.number().int().min(1), action: z.enum(["approve", "reject"]), reason: z.string().trim().max(1000).default("") }).strict();
+const assignSchema = z.object({ revision: z.number().int().min(1), userId: z.string().uuid(), note: z.string().trim().max(1000).default("") }).strict();
+const deleteSchema = z.object({ revision: z.coerce.number().int().min(1) });
+const commentSchema = z.object({ body: z.string().trim().min(1).max(4000), kind: z.enum(["NOTE", "OPINION"]).default("NOTE") }).strict();
+const grantSchema = z.object({
+  userId: z.string().uuid(),
+  permissions: z.array(z.string()).min(1).max(30),
+  clearance: z.number().int().min(1).max(5).default(3),
+  expiresAt: z.coerce.date().optional(),
+  reason: z.string().trim().max(500).default(""),
+}).strict();
 const holdSchema = z.object({ revision: z.number().int().min(1), hold: z.boolean() }).strict();
 
 type MultipartBody = Record<string, MultipartFile | MultipartValue | Array<MultipartFile | MultipartValue>>;
@@ -94,8 +118,28 @@ function parseJsonField(value: string): unknown {
   }
 }
 
+/** Belge detayı ve işlem yanıtlarındaki yetki özeti: arayüz düğmeleri yalnız buradaki `actions` listesine bağlanır. */
+async function accessSummary(access: DocumentAccess, separationOfDuties: boolean) {
+  const workflow = await workflowView(access);
+  const unitPath = access.context.unitPath;
+  return {
+    actions: access.actions,
+    permissions: access.permissions,
+    isOwner: access.isOwner,
+    governed: access.context.governed,
+    unitId: access.context.unitId,
+    separationOfDuties: separationOfDuties && access.context.governed,
+    isCreator: access.document.createdById === access.subject.userId,
+    roles: access.subject.roles
+      .filter((role) => role.unitId === null || unitPath.includes(role.unitId))
+      .map((role) => ({ roleKey: role.roleKey, roleName: role.roleName, unitName: role.unitName, clearance: role.clearance, viaDelegation: role.viaDelegation ? { fromDisplayName: role.viaDelegation.fromDisplayName, endsAt: role.viaDelegation.endsAt } : null })),
+    workflow,
+  };
+}
+
 export async function documentRoutes(app: FastifyInstance, config: AppConfig, nextcloud: NextcloudClient) {
   const storage = new DocumentStorage(nextcloud);
+  const separationOfDuties = async () => (await getEffectiveSystemSettings(config)).separationOfDuties;
 
   app.get("/api/dms/settings", { preHandler: [requireAuth] }, async () => ({
     maxDocumentBytes: config.DMS_MAX_DOCUMENT_BYTES,
@@ -104,6 +148,8 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     contractReviewConfigured: Boolean(config.OPENAI_API_KEY),
     contractModel: config.OPENAI_CONTRACT_MODEL,
     gmailIntakeSpaceId: gmailConfigured(gmailConfigFrom(config)) ? config.GMAIL_INTAKE_SPACE_ID ?? null : null,
+    confidentialityLevels: confidentialityLevels.map((value) => ({ value, label: confidentialityLabels[value], rank: confidentialityRank[value] })),
+    separationOfDuties: await separationOfDuties(),
   }));
 
   app.get("/api/dms/documents", { preHandler: [requireAuth] }, async (request) => {
@@ -123,44 +169,101 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     return JSON.stringify(manifest, null, 2);
   });
 
+  /** Belge oluşturulabilecek alanlar: eski yükleme biti ya da birim rolü (document.create) olan aktif alanlar. */
+  app.get("/api/dms/upload-targets", { preHandler: [requireAuth] }, async (request) => {
+    const userId = request.auth!.userId;
+    const subject = await loadSubject(userId);
+    const unitIds = subject.unitIds.filter((id): id is string => id !== null);
+    const spaces = await prisma.sharedSpace.findMany({
+      where: {
+        deletedAt: null,
+        provisioningStatus: "ACTIVE",
+        closedAt: null,
+        OR: [
+          { ownerId: userId },
+          { members: { some: { userId } } },
+          ...(subject.organizationWide ? [{ unitId: { not: null } }] : unitIds.length ? [{ unitId: { in: unitIds } }] : []),
+        ],
+      },
+      include: { members: { where: { userId }, select: { permissions: true } } },
+      orderBy: { name: "asc" },
+    });
+    const targets = [];
+    for (const space of spaces) {
+      const spaceSubject = { ...subject, grants: [...subject.grants, ...legacyGrants(userId, [{ id: space.id, ownerId: space.ownerId, visibility: space.visibility, memberPermissions: space.members[0]?.permissions ?? null }])] };
+      if (findGrant(spaceSubject, spaceCreateContext(space, subject, userId), "document.create")) {
+        targets.push({ id: space.id, name: space.name, kind: space.kind, department: space.department });
+      }
+    }
+    return targets;
+  });
+
+  /** Aktif kullanıcı dizini: havale, görev atama ve belge erişimi seçicileri için (ad, kullanıcı adı). */
+  app.get("/api/dms/users", { preHandler: [requireAuth] }, async () => {
+    return prisma.user.findMany({ where: { status: "ACTIVE" }, orderBy: { displayName: "asc" }, select: { id: true, username: true, displayName: true } });
+  });
+
   app.post("/api/dms/documents", { preHandler: [requireAuth, requireCsrf], config: { rateLimit: { max: 120, timeWindow: "1 hour" } } }, async (request, reply) => {
     const auth = request.auth!;
     const { fields, file } = await readMultipart(request);
     const body = createFields.parse({ spaceId: fields.spaceId, metadata: fields.metadata, uploadId: fields.uploadId || undefined });
-    const access = await requireSpacePermission(body.spaceId, auth.userId, Permission.UPLOAD);
-    requireMountPoint(access.space);
+    const space = await prisma.sharedSpace.findFirst({ where: { id: body.spaceId, deletedAt: null, provisioningStatus: "ACTIVE" } });
+    if (!space) throw notFound("Ortak alan bulunamadı.");
+    const subject = await subjectForSpace(auth.userId, space);
+    const grant = findGrant(subject, spaceCreateContext(space, subject, auth.userId), "document.create");
+    if (!grant) throw space.ownerId === auth.userId || subject.memberPermissions !== null || subject.roles.length ? forbidden("Bu alanda belge oluşturma yetkiniz yok.") : notFound("Ortak alan bulunamadı.");
+    if (space.closedAt) throw new AppError(409, "SPACE_CLOSED", "Bu ortak alan kapalıdır. Belge işlemleri yeniden açılana kadar kullanılamaz.");
+    requireMountPoint(space);
     const metadata = parseDocumentMetadata(parseJsonField(body.metadata));
     const validated = requireFile(file, config);
-    const result = await createDocument(storage, { request, userId: auth.userId, space: access.space, file: validated, metadata, documentId: body.uploadId, source: "UPLOAD" });
+    const result = await createDocument(storage, { request, userId: auth.userId, space, file: validated, metadata, documentId: body.uploadId, source: "UPLOAD", actorRole: describeGrant(grant) });
     return reply.code(result.replayed ? 200 : 201).send(result);
   });
 
   app.get("/api/dms/documents/:id", { preHandler: [requireAuth] }, async (request) => {
     const { id } = documentParams.parse(request.params);
-    const access = await getDocumentAccess(id, request.auth!.userId);
-    const [versions, decisions, intake, reviewCount] = await Promise.all([
+    const access = await loadDocumentAccess(id, request.auth!.userId, undefined, request);
+    const canHistory = access.permissions.includes("document.view_history");
+    const [versions, decisions, intake, reviewCount, comments, grants, assignee, sod] = await Promise.all([
       prisma.documentVersion.findMany({ where: { documentId: id }, orderBy: { sequence: "desc" }, include: { createdBy: { select: { id: true, displayName: true } } } }),
-      prisma.documentDecision.findMany({ where: { documentId: id }, orderBy: { createdAt: "desc" }, include: { actor: { select: { id: true, displayName: true } } } }),
+      canHistory ? prisma.documentDecision.findMany({ where: { documentId: id }, orderBy: { createdAt: "desc" }, include: { actor: { select: { id: true, displayName: true } } } }) : Promise.resolve([]),
       prisma.intakeRecord.findUnique({ where: { documentId: id }, include: { targetSpace: { select: { id: true, name: true } } } }),
       prisma.contractReview.count({ where: { documentId: id } }),
+      listComments(id),
+      access.permissions.includes("document.manage_access") ? listGrants(id) : Promise.resolve([]),
+      access.document.assigneeId ? prisma.user.findUnique({ where: { id: access.document.assigneeId }, select: { id: true, displayName: true } }) : Promise.resolve(null),
+      separationOfDuties(),
     ]);
+    const targetIds = [...new Set(decisions.map((decision) => decision.targetUserId).filter((value): value is string => Boolean(value)))];
+    const targets = targetIds.length ? await prisma.user.findMany({ where: { id: { in: targetIds } }, select: { id: true, displayName: true } }) : [];
+    const targetNames = new Map(targets.map((user) => [user.id, user.displayName]));
     const { currentVersion, ...document } = access.document;
     return {
       document,
       currentVersion: currentVersion ? serializeVersion(currentVersion) : null,
       versions: versions.map((version) => serializeVersion(version)),
-      decisions,
+      decisions: decisions.map((decision) => ({ ...decision, targetUser: decision.targetUserId ? { id: decision.targetUserId, displayName: targetNames.get(decision.targetUserId) ?? "—" } : null })),
+      comments,
+      grants: grants.map((grant) => ({ ...grant, permissions: Array.isArray(grant.permissions) ? grant.permissions : [] })),
+      assignee,
       intake,
       reviewCount,
-      permissions: permissionNames(access.permissions),
+      permissions: permissionNames(access.legacyPermissions),
       isOwner: access.isOwner,
-      space: { id: access.space.id, name: access.space.name, kind: access.space.kind, closedAt: access.space.closedAt },
+      space: { id: access.space.id, name: access.space.name, kind: access.space.kind, closedAt: access.space.closedAt, department: access.space.department },
+      access: await accessSummary(access, sod),
     };
+  });
+
+  app.get("/api/dms/documents/:id/access", { preHandler: [requireAuth] }, async (request) => {
+    const { id } = documentParams.parse(request.params);
+    const access = await loadDocumentAccess(id, request.auth!.userId, undefined, request);
+    return accessSummary(access, await separationOfDuties());
   });
 
   app.get("/api/dms/documents/:id/activity", { preHandler: [requireAuth] }, async (request) => {
     const { id } = documentParams.parse(request.params);
-    await getDocumentAccess(id, request.auth!.userId);
+    await loadDocumentAccess(id, request.auth!.userId, "view_history", request);
     return prisma.activityLog.findMany({
       where: { objectType: "document", objectId: id },
       orderBy: { createdAt: "desc" },
@@ -172,7 +275,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
   app.get("/api/dms/documents/:id/pages", { preHandler: [requireAuth] }, async (request) => {
     const { id } = documentParams.parse(request.params);
     const { version } = versionQuery.parse(request.query);
-    const access = await getDocumentAccess(id, request.auth!.userId);
+    const access = await loadDocumentAccess(id, request.auth!.userId, undefined, request);
     const versionId = version ?? access.document.currentVersionId;
     if (!versionId) return [];
     const record = await prisma.documentVersion.findFirst({ where: { id: versionId, documentId: id }, select: { id: true } });
@@ -190,7 +293,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
 
   app.get("/api/dms/documents/:id/suggestions", { preHandler: [requireAuth] }, async (request) => {
     const { id } = documentParams.parse(request.params);
-    const access = await getDocumentAccess(id, request.auth!.userId);
+    const access = await loadDocumentAccess(id, request.auth!.userId, undefined, request);
     const version = access.document.currentVersion;
     const pages = version ? await prisma.documentPage.findMany({ where: { versionId: version.id }, orderBy: { number: "asc" }, take: 10, select: { text: true } }) : [];
     const suggestions = suggestDocumentMetadata({ filename: version?.filename ?? "", text: pages.map((page) => page.text).join("\n") });
@@ -200,8 +303,8 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
   app.get("/api/dms/documents/:id/file", { preHandler: [requireAuth] }, async (request, reply) => {
     const { id } = documentParams.parse(request.params);
     const query = fileQuery.parse(request.query);
-    const access = await getDocumentAccess(id, request.auth!.userId);
-    if (!(access.permissions & Permission.DOWNLOAD)) throw forbidden("Bu belgeyi indirme yetkiniz yok.");
+    const access = await loadDocumentAccess(id, request.auth!.userId, undefined, request);
+    if (!access.permissions.includes("document.download")) throw forbidden("Bu belgeyi indirme yetkiniz yok.");
     const versionId = query.version ?? access.document.currentVersionId;
     const version = versionId ? await prisma.documentVersion.findFirst({ where: { id: versionId, documentId: id } }) : null;
     if (!version) throw notFound("Sürüm bulunamadı.");
@@ -212,7 +315,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     reply.header("Content-Length", version.size.toString());
     reply.header("X-Content-Type-Options", "nosniff");
     reply.header("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'");
-    await writeAudit(request, { spaceId: access.document.spaceId, action: disposition === "inline" ? "DOCUMENT_FILE_PREVIEWED" : "DOCUMENT_FILE_DOWNLOADED", objectType: "document", objectId: id, objectName: access.document.title, metadata: { versionId: version.id, sequence: version.sequence, filename: version.filename } });
+    await writeAudit(request, { spaceId: access.document.spaceId, action: disposition === "inline" ? "DOCUMENT_FILE_PREVIEWED" : "DOCUMENT_FILE_DOWNLOADED", objectType: "document", objectId: id, objectName: access.document.title, metadata: { versionId: version.id, sequence: version.sequence, filename: version.filename }, actorRole: describeGrant(access.grant), documentVersion: version.sequence });
     if (!response.body) return reply.code(204).send();
     return reply.send(Readable.fromWeb(response.body as import("node:stream/web").ReadableStream));
   });
@@ -221,7 +324,10 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     const { id } = documentParams.parse(request.params);
     const body = processingSchema.parse(request.body);
     const auth = request.auth!;
-    const access = await getDocumentAccess(id, auth.userId, Permission.EDIT);
+    const access = await loadDocumentAccess(id, auth.userId, undefined, request);
+    // Metin çıkarımı içerik değiştirmez; düzenleme izni yeterlidir, belge durumu kilidi uygulanmaz.
+    if (!access.permissions.includes("document.edit")) throw forbidden();
+    if (access.context.closedSpace) throw new AppError(409, "SPACE_CLOSED", "Bu ortak alan kapalıdır. Belge işlemleri yeniden açılana kadar kullanılamaz.");
     const version = await prisma.documentVersion.findFirst({ where: { id: body.versionId, documentId: id } });
     if (!version) throw notFound("Sürüm bulunamadı.");
     if (body.error) {
@@ -247,7 +353,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     const auth = request.auth!;
     const { fields, file } = await readMultipart(request);
     const body = versionFields.parse({ revision: fields.revision });
-    const access = await getDocumentAccess(id, auth.userId, Permission.EDIT);
+    const access = await loadDocumentAccess(id, auth.userId, "edit", request);
     const validated = requireFile(file, config);
     const result = await appendVersion(storage, {
       request,
@@ -257,7 +363,8 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
       expectedRevision: body.revision,
       content: { kind: "file", file: validated },
       metadata: metadataFromDocument(access.document),
-      audit: { action: "DOCUMENT_VERSION_ADDED", metadata: { filename: validated.filename, size: validated.size, sha256: validated.sha256 } },
+      governed: access.context.governed,
+      audit: { action: "DOCUMENT_VERSION_ADDED", metadata: { filename: validated.filename, size: validated.size, sha256: validated.sha256 }, actorRole: describeGrant(access.grant), onBehalfOfUserId: access.grant?.onBehalfOf?.userId ?? null },
     });
     return reply.code(201).send({ id, ...result });
   });
@@ -266,7 +373,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     const { id } = documentParams.parse(request.params);
     const body = metadataSchema.parse(request.body);
     const auth = request.auth!;
-    const access = await getDocumentAccess(id, auth.userId, Permission.EDIT);
+    const access = await loadDocumentAccess(id, auth.userId, "edit", request);
     if (!access.document.currentVersion) throw new AppError(409, "DOCUMENT_VERSION_MISSING", "Belgenin güncel sürümü bulunamadı.");
     const metadata = parseDocumentMetadata(body.metadata);
     const result = await appendVersion(storage, {
@@ -277,7 +384,8 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
       expectedRevision: body.revision,
       content: { kind: "copy", source: access.document.currentVersion },
       metadata,
-      audit: { action: "DOCUMENT_METADATA_UPDATED", metadata: { previousTitle: access.document.title, previousType: access.document.type } },
+      governed: access.context.governed,
+      audit: { action: "DOCUMENT_METADATA_UPDATED", metadata: { previousTitle: access.document.title, previousType: access.document.type, previousConfidentiality: access.document.confidentiality }, actorRole: describeGrant(access.grant), onBehalfOfUserId: access.grant?.onBehalfOf?.userId ?? null },
     });
     return reply.code(201).send({ id, ...result });
   });
@@ -286,7 +394,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     const { id } = documentParams.parse(request.params);
     const body = rollbackSchema.parse(request.body);
     const auth = request.auth!;
-    const access = await getDocumentAccess(id, auth.userId, Permission.EDIT);
+    const access = await loadDocumentAccess(id, auth.userId, "edit", request);
     const source = await prisma.documentVersion.findFirst({ where: { id: body.versionId, documentId: id } });
     if (!source) throw notFound("Sürüm bulunamadı.");
     const metadata = parseDocumentMetadata(source.metadata);
@@ -298,43 +406,143 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
       expectedRevision: body.revision,
       content: { kind: "copy", source },
       metadata,
-      audit: { action: "DOCUMENT_ROLLED_BACK", metadata: { sourceVersionId: source.id, sourceSequence: source.sequence } },
+      governed: access.context.governed,
+      audit: { action: "DOCUMENT_ROLLED_BACK", metadata: { sourceVersionId: source.id, sourceSequence: source.sequence }, actorRole: describeGrant(access.grant), onBehalfOfUserId: access.grant?.onBehalfOf?.userId ?? null },
     });
     return reply.code(201).send({ id, ...result });
   });
 
-  for (const [route, action] of [["submit", "SUBMIT"], ["archive", "ARCHIVE"], ["restore", "RESTORE"]] as const) {
+  /** Revizyon: onaylı belgeden yeni sürüm açar; onaylı sürüm değiştirilmez, akış yeniden başlar. */
+  app.post("/api/dms/documents/:id/revise", { preHandler: [requireAuth, requireCsrf] }, async (request, reply) => {
+    const { id } = documentParams.parse(request.params);
+    const body = transitionSchema.parse(request.body);
+    const access = await loadDocumentAccess(id, request.auth!.userId, "revise", request);
+    const result = await reviseDocument(storage, request, access, body.revision, body.reason);
+    return reply.code(201).send({ id, ...result });
+  });
+
+  // İş akışı geçişleri: her rota tek bir işleme bağlıdır; izin, durum ve alan kilidi guard katmanında denetlenir.
+  const transitionRoutes: Array<[string, WorkflowTransitionAction]> = [
+    ["submit", "submit"], ["forward", "forward"], ["control", "control"], ["return", "return"], ["cancel", "cancel"], ["archive", "archive"], ["restore", "restore"],
+  ];
+  for (const [route, action] of transitionRoutes) {
     app.post(`/api/dms/documents/:id/${route}`, { preHandler: [requireAuth, requireCsrf] }, async (request) => {
       const { id } = documentParams.parse(request.params);
       const body = transitionSchema.parse(request.body);
-      const auth = request.auth!;
-      const access = await getDocumentAccess(id, auth.userId, Permission.EDIT);
-      const status = await applyTransition({ request, userId: auth.userId, access, action, expectedRevision: body.revision, reason: "" });
-      return { ok: true, status };
+      const access = await loadDocumentAccess(id, request.auth!.userId, action, request);
+      const result = await applyWorkflowTransition({ request, access, action, expectedRevision: body.revision, reason: body.reason, targetUserId: body.targetUserId ?? null, separationOfDuties: await separationOfDuties() });
+      return { ok: true, ...result };
     });
   }
 
   app.post("/api/dms/documents/:id/decision", { preHandler: [requireAuth, requireCsrf] }, async (request) => {
     const { id } = documentParams.parse(request.params);
     const body = decisionSchema.parse(request.body);
-    const auth = request.auth!;
-    const access = await getDocumentAccess(id, auth.userId, Permission.APPROVE);
-    const status = await applyTransition({ request, userId: auth.userId, access, action: body.action === "approve" ? "APPROVE" : "REJECT", expectedRevision: body.revision, reason: body.reason });
-    return { ok: true, status };
+    const access = await loadDocumentAccess(id, request.auth!.userId, body.action === "approve" ? "approve" : "reject", request);
+    const result = await applyWorkflowTransition({ request, access, action: body.action === "approve" ? "approve" : "reject", expectedRevision: body.revision, reason: body.reason, separationOfDuties: await separationOfDuties() });
+    return { ok: true, ...result };
+  });
+
+  /** Görev atama / havale: belge belirli bir kişiye bağlanır; hedef kullanıcı belgeyi görebilmelidir. */
+  app.post("/api/dms/documents/:id/assign", { preHandler: [requireAuth, requireCsrf] }, async (request) => {
+    const { id } = documentParams.parse(request.params);
+    const body = assignSchema.parse(request.body);
+    const access = await loadDocumentAccess(id, request.auth!.userId, "assign", request);
+    const targetSubject = await subjectForSpace(body.userId, access.space, id);
+    const targetCanSee = canSee(targetSubject, documentContext({ ...access.document, assigneeId: body.userId }, access.space, targetSubject.units)).allowed;
+    const result = await assignDocument(request, access, body.revision, body.userId, body.note, targetCanSee);
+    return { ok: true, ...result };
+  });
+
+  /** Atama adayları: birimde rol ataması olan veya alana üye etkin kullanıcılar. */
+  app.get("/api/dms/documents/:id/assignees", { preHandler: [requireAuth] }, async (request) => {
+    const { id } = documentParams.parse(request.params);
+    const access = await loadDocumentAccess(id, request.auth!.userId, undefined, request);
+    const now = new Date();
+    const [assignments, members] = await Promise.all([
+      access.context.unitId
+        ? prisma.userRoleAssignment.findMany({
+          where: { revokedAt: null, validFrom: { lte: now }, OR: [{ validUntil: null }, { validUntil: { gt: now } }], AND: [{ OR: [{ unitId: { in: access.context.unitPath as string[] } }, { unitId: null }] }], user: { status: "ACTIVE" } },
+          include: { user: { select: { id: true, displayName: true, username: true } }, role: { select: { key: true, name: true } } },
+        })
+        : Promise.resolve([]),
+      prisma.spaceMember.findMany({ where: { spaceId: access.space.id, user: { status: "ACTIVE" } }, include: { user: { select: { id: true, displayName: true, username: true } } } }),
+    ]);
+    const candidates = new Map<string, { id: string; displayName: string; username: string; roles: string[] }>();
+    for (const assignment of assignments) {
+      const entry = candidates.get(assignment.user.id) ?? { ...assignment.user, roles: [] };
+      if (!entry.roles.includes(assignment.role.name)) entry.roles.push(assignment.role.name);
+      candidates.set(assignment.user.id, entry);
+    }
+    for (const member of members) {
+      if (!candidates.has(member.user.id)) candidates.set(member.user.id, { ...member.user, roles: ["Alan üyesi"] });
+    }
+    const owner = await prisma.user.findUnique({ where: { id: access.space.ownerId }, select: { id: true, displayName: true, username: true } });
+    if (owner && !candidates.has(owner.id)) candidates.set(owner.id, { ...owner, roles: ["Alan sahibi"] });
+    return [...candidates.values()].filter((candidate) => candidate.id !== request.auth!.userId).sort((a, b) => a.displayName.localeCompare(b.displayName, "tr"));
+  });
+
+  app.delete("/api/dms/documents/:id", { preHandler: [requireAuth, requireCsrf] }, async (request, reply) => {
+    const { id } = documentParams.parse(request.params);
+    const body = deleteSchema.parse(request.body ?? request.query);
+    const access = await loadDocumentAccess(id, request.auth!.userId, "delete", request);
+    await deleteDraft(request, access, body.revision);
+    return reply.code(204).send();
+  });
+
+  app.get("/api/dms/documents/:id/comments", { preHandler: [requireAuth] }, async (request) => {
+    const { id } = documentParams.parse(request.params);
+    await loadDocumentAccess(id, request.auth!.userId, undefined, request);
+    return listComments(id);
+  });
+
+  app.post("/api/dms/documents/:id/comments", { preHandler: [requireAuth, requireCsrf], config: { rateLimit: { max: 300, timeWindow: "1 hour" } } }, async (request, reply) => {
+    const { id } = documentParams.parse(request.params);
+    const body = commentSchema.parse(request.body);
+    const action = body.kind === "OPINION" ? "review" : "comment";
+    const access = await loadDocumentAccess(id, request.auth!.userId, action, request);
+    const result = await addComment(request, access, body.body, body.kind);
+    return reply.code(201).send(result);
+  });
+
+  app.get("/api/dms/documents/:id/grants", { preHandler: [requireAuth] }, async (request) => {
+    const { id } = documentParams.parse(request.params);
+    await loadDocumentAccess(id, request.auth!.userId, "manage_access", request);
+    return listGrants(id);
+  });
+
+  app.post("/api/dms/documents/:id/grants", { preHandler: [requireAuth, requireCsrf] }, async (request, reply) => {
+    const { id } = documentParams.parse(request.params);
+    const body = grantSchema.parse(request.body);
+    const access = await loadDocumentAccess(id, request.auth!.userId, "manage_access", request);
+    const permissions = body.permissions.filter((key): key is PermissionKey => isPermissionKey(key) && (assignablePermissionKeys as string[]).includes(key));
+    if (!permissions.length) throw new AppError(400, "PERMISSIONS_INVALID", "Geçerli en az bir belge izni seçin.");
+    // Erişim veren kişi belgenin gizlilik seviyesinden yüksek yetki devredemez.
+    const clearance = Math.min(body.clearance, Math.max(confidentialityRank[access.document.confidentiality], 1));
+    const grant = await addGrant(request, access, { userId: body.userId, permissions, clearance, expiresAt: body.expiresAt ?? null, reason: body.reason });
+    return reply.code(201).send(grant);
+  });
+
+  app.delete("/api/dms/documents/:id/grants/:grantId", { preHandler: [requireAuth, requireCsrf] }, async (request, reply) => {
+    const { id, grantId } = grantParams.parse(request.params);
+    const access = await loadDocumentAccess(id, request.auth!.userId, "manage_access", request);
+    await revokeGrant(request, access, grantId);
+    return reply.code(204).send();
   });
 
   app.post("/api/dms/documents/:id/hold", { preHandler: [requireAuth, requireCsrf] }, async (request) => {
     const { id } = documentParams.parse(request.params);
     const body = holdSchema.parse(request.body);
     const auth = request.auth!;
-    const access = await getDocumentAccess(id, auth.userId, Permission.EDIT);
+    const access = await loadDocumentAccess(id, auth.userId, undefined, request);
     if (!access.isOwner) throw forbidden("Saklama kilidini yalnızca alan sahibi değiştirebilir.");
+    if (access.context.closedSpace) throw new AppError(409, "SPACE_CLOSED", "Bu ortak alan kapalıdır.");
     if (body.revision !== access.document.revision) throw new AppError(409, "DOCUMENT_CHANGED", "Belge değişti. Yenileyin.");
     await prisma.$transaction(async (tx) => {
       const updated = await tx.document.updateMany({ where: { id, revision: body.revision }, data: { hold: body.hold, revision: { increment: 1 } } });
       if (!updated.count) throw new AppError(409, "DOCUMENT_CHANGED", "Belge başka bir işlemle değişti.");
       await tx.activityLog.create({
-        data: auditEntry(request, { action: "DOCUMENT_HOLD_UPDATED", objectId: id, objectName: access.document.title, spaceId: access.document.spaceId, metadata: { hold: body.hold } }),
+        data: auditEntry(request, { action: "DOCUMENT_HOLD_UPDATED", objectId: id, objectName: access.document.title, spaceId: access.document.spaceId, metadata: { hold: body.hold }, actorRole: "Alan sahibi", documentVersion: access.document.currentVersion?.sequence ?? null }),
       });
     });
     return { ok: true, hold: body.hold };

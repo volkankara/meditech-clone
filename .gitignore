@@ -40,6 +40,8 @@ yarn-error.log*
 /outputs/
 /work/
 /.local/
+# Yerel doğrulama yığınının gömülü PostgreSQL kümesi (npm run stack:local); /.local/ zaten kapsar, açıkça da belirtilir
+/.local/postgres/
 *.tsbuildinfo
 
 # Belge Merkezi tarayıcı OCR/PDF motorları (npm run processors:prepare ile üretilir)

@@ -9,7 +9,7 @@ Belge Merkezi, "Buray Belge Merkezi" pilotunun (buray-dms) File Hub mimarisine t
 - Metin çıkarımı: dijital PDF metni PDF.js, taranmış sayfalar ve görseller Tesseract.js (Türkçe + İngilizce), DOCX metni Mammoth ile **tarayıcıda** çıkarılır ve `POST /api/dms/documents/:id/processing` ile kalıcılaştırılır. Sunucu OCR işçisi yoktur; sekme kapanırsa iş "Belge işleme" listesinden yeniden çalıştırılır.
 - Otomatik belge bilgisi önerisi: yükleme penceresinde dosya seçildiğinde ilk 3 sayfa tarayıcıda okunur ve metin `POST /api/dms/suggestions` ile sunucudaki kural tabanlı çıkarıma (`server/dms/metadata-extraction.ts`) gönderilir. Başlık, tür, numara, proje, firma, belge/geçerlilik tarihi, gizlilik, etiketler ve kısa özet için yalnız boş veya varsayılan alanlar doldurulur; kullanıcının elle girdiği alanlar korunur ve her alanın gerekçesi yanıtta döner. Öneriler kaydedilmez, denetim izine yazılmaz ve doğruluk garantisi taşımaz. İnceleme belgenin tüm sayfalarını okuduysa yükleme sonrası metin çıkarımı tekrarlanmaz. Belge detayındaki "Metinden öner" aynı kuralları kayıtlı sayfa metnine uygular (başlık değiştirilmez).
 - Arama: belge üstverisi ve güncel sürüm sayfa metni üzerinde Türkçe duyarlı normalize edilmiş alt dize araması; sonuçlar yalnız erişilebilir alanlarla sınırlıdır ve eşleşen sayfa/özet döner.
-- Onay iş akışı: `DRAFT → REVIEW → APPROVED | REJECTED`, `ARCHIVED ↔ DRAFT`. Kararlar sürüme bağlanır ve `DocumentDecision` ile denetim izine yazılır. Saklama kilidi (`hold`) yalnız alan sahibince değiştirilir; bu sürüm kalıcı silme veya süreye bağlı imha yapmaz.
+- İş akışı ve yetkilendirme: birimli (departman) alanlarda belge türüne göre tanımlı adımlar (`DRAFT → REVIEW → CONTROL_PENDING → APPROVAL_PENDING → APPROVED`, iade `RETURNED`, ret `REJECTED`, revizyon `IN_REVISION`, iptal `CANCELLED`, arşiv `ARCHIVED`); birimsiz alanlarda tek adımlı `DRAFT → APPROVAL_PENDING → APPROVED | REJECTED | RETURNED`. Kararlar sürüme bağlanır (`DocumentDecision`) ve rol, sürüm, durum geçişi, gerekçe ve vekalet bilgisiyle denetim izine yazılır. Onaylı sürüm değiştirilemez; değişiklik revizyonla yeni sürüm açar. Erişim rol + birim + gizlilik seviyesi + durum + iş akışı görevi + sahiplik ile verilir; ayrıntılar [authorization.md](authorization.md). Saklama kilidi (`hold`) yalnız alan sahibince değiştirilir; kalıcı silme yoktur (taslaklar yumuşak silinir, diğerleri iptal edilir).
 - Kayıt arşivi, iş kuyruğu, belge etkinliği ve JSON envanter dışa aktarma (`GET /api/dms/export`, depolama yolları hariç).
 - AI sözleşme incelemesi: OpenAI Responses API, katı JSON şeması, `store:false`; alıntılar kaynak sayfa metniyle birebir/tekil doğrulanır; seçilen değişikliklerden düz Word taslağı üretilir.
 - Belge kabul: departman ortak alanları + belge kabul alanı, kural tabanlı sınıflandırma, otomatik/elle yönlendirme, kişisel alanlar ve Gmail ek alımı.
@@ -29,19 +29,22 @@ Belge Merkezi, "Buray Belge Merkezi" pilotunun (buray-dms) File Hub mimarisine t
 
 ## Yetki kuralları
 
-Belge erişimi her istekte `belge → ortak alan → üyelik` zinciriyle çözülür. Erişimi olmayan kullanıcıya belgenin varlığı `404` ile gizlenir. Kapalı ortak alanlarda yalnız görüntüleme yapılır (alan sahibi için); değiştirici işlemler `409 SPACE_CLOSED` döner.
+Belge erişimi her istekte `server/access/guard.ts` ile çözülür: kullanıcının etkin yetkileri (birim bazlı rol atamaları, kullanıcıya özel istisnalar, vekalet, belge bazlı erişim ve ortak alan üyeliği bitleri) belgenin gizlilik seviyesi, durumu, iş akışı adımı ve sahipliğiyle birlikte değerlendirilir. Erişimi olmayan kullanıcıya belgenin varlığı `404` ile gizlenir; yetkisiz işlem `403 PERMISSION_DENIED`, duruma uymayan işlem `409 DOCUMENT_STATE_CHANGED` döner. Kapalı ortak alanlarda yalnız okuma ve görüş işlemleri yapılır (`409 SPACE_CLOSED`). İzin kataloğu, roller, kapsamlar ve gizlilik seviyeleri [authorization.md](authorization.md) belgesindedir.
 
-| İşlem | Gerekli izin |
+Ortak alan üyeliği bitleri belge izinlerine şöyle eşlenir (birimsiz alanlarda tek kaynak, birimli alanlarda rol atamalarıyla birleşir):
+
+| Eski izin biti | Belge izinleri |
 |---|---|
-| Belge listesi, detay, sayfa metni, öneri, etkinlik | `VIEW` |
-| Dosya indirme / önizleme | `DOWNLOAD` |
-| Yeni belge yükleme, belge kabul dosyası, Gmail eki | `UPLOAD` |
-| Yeni sürüm, üstveri, geri alma, metin işleme, onaya gönderme, arşiv/geri yükleme, sözleşme incelemesi ve taslak | `EDIT` |
-| Onay / düzeltme kararı | `APPROVE` (`REVIEWER`, `MANAGER`, alan sahibi) |
-| Saklama kilidi, yönlendirme kuralları, Gmail alımı | Alan sahibi |
-| Departman kurulumu | Oturum açmış kullanıcı (alanların sahibi olur; alan limiti ve kota uygulanır) |
+| `VIEW` | `document.view`, `document.view_history`, `document.comment` (gizlilik yetkisi 2) |
+| `DOWNLOAD` | `document.download`, `document.print` |
+| `UPLOAD` | `document.create` |
+| `EDIT` | `document.edit`, `document.submit`, `document.assign`, `document.revise`, `document.archive`, `document.delete_draft` (gizlilik yetkisi 3) |
+| `DELETE` | `document.delete_draft`, `document.cancel` |
+| `SHARE` | `document.share` |
+| `APPROVE` | `document.approve`, `document.reject`, `document.return`, `document.review`, `document.control`, `document.forward`, `document.view_confidential` (gizlilik yetkisi 4) |
+| Alan sahibi | tüm belge izinleri + `document.manage_access` (gizlilik yetkisi 5) |
 
-Kişisel alanlara (`PERSONAL`) üye eklenemez. Şirket içi (`COMPANY_PUBLIC`) alanlardaki belgeler tüm aktif kullanıcılara görüntülenir/indirilir.
+Saklama kilidi, yönlendirme kuralları ve Gmail alımı alan sahibine; departman kurulumu oturum açmış kullanıcıya (alanların sahibi olur) aittir. Kişisel alanlara (`PERSONAL`) üye eklenemez. Şirket içi (`COMPANY_PUBLIC`) alanlardaki belgeler görüntüleme kapsamındaki tüm aktif kullanıcılara açıktır; gizlilik seviyesi yine uygulanır.
 
 ## Depolama ve dosya koruması
 
@@ -76,7 +79,12 @@ Tüm uçlar `/api/dms` altındadır, oturum ve (değiştirici isteklerde) CSRF t
 | `POST /suggestions` | `{ filename, pages[] }` (en fazla 10 sayfa) → alan önerileri ve gerekçeleri; içerik saklanmaz |
 | `POST /documents/:id/processing` | `{ versionId, pages[], processor }` veya `{ versionId, error }` |
 | `POST /documents/:id/versions` (multipart `file`, `revision`) · `/metadata` · `/rollback` | Yeni sürüm türleri |
-| `POST /documents/:id/submit` · `/decision` · `/archive` · `/restore` · `/hold` | İş akışı (`revision` zorunlu) |
+| `POST /documents/:id/submit` · `/forward` · `/control` · `/decision` · `/return` · `/cancel` · `/revise` · `/archive` · `/restore` · `/hold` | İş akışı (`revision` zorunlu; ret/iade/iptal için `reason`) |
+| `POST /documents/:id/assign` · `GET /documents/:id/assignees` | Görev atama ve aday listesi |
+| `GET/POST /documents/:id/comments` | Görüş ve notlar |
+| `GET/POST/DELETE /documents/:id/grants` | Belge bazlı özel erişim (`document.manage_access`) |
+| `DELETE /documents/:id` | Taslağı yumuşak silme (yalnız hazırlayan, iş akışına girmemiş) |
+| `GET /documents/:id/access` · `GET /upload-targets` · `GET /users` | Yetki özeti, belge oluşturulabilecek alanlar, kullanıcı dizini |
 | `GET/POST /documents/:id/contract-reviews` · `POST /documents/:id/contract-draft` | AI sözleşme incelemesi ve Word taslağı |
 | `POST /departments` · `GET /intake/:id` · `POST /intake/:id/rules` · `/route` · `/gmail` | Belge kabul |
 
@@ -108,14 +116,14 @@ Belge detayı → "AI sözleşme incelemesi". Şirketin sözleşmedeki tam adı,
 ## Kurulum
 
 1. `npm install` ve `npm run processors:prepare`.
-2. `npm run db:deploy` — `20260909120000_document_management` migration'ı yeni tabloları, `SharedSpace.kind/department` alanlarını, `REVIEWER` rolünü ekler ve mevcut `MANAGER` üyelerine `APPROVE` bitini verir.
+2. `npm run db:deploy` — `20260909120000_document_management` migration'ı yeni tabloları, `SharedSpace.kind/department` alanlarını, `REVIEWER` rolünü ekler ve mevcut `MANAGER` üyelerine `APPROVE` bitini verir. `20260911180000_document_authorization` ve `20260911180100_document_authorization_defaults` yetkilendirme tablolarını, yeni belge durumlarını ve gizlilik seviyelerini ekler, sistem rollerini ve varsayılan iş akışlarını yükler, departman alanlarını birimlere ve üyelikleri rol atamalarına eşler (mevcut veri korunur).
 3. `.env` içinde isteğe bağlı OpenAI/Gmail değerlerini tanımlayın.
 4. Nginx `client_max_body_size` değerini 32m yapın (bkz. [Nginx](nginx.md)).
 
 ## Doğrulama
 
-- Birim testleri (`npm test`): üstveri doğrulama, durum geçişleri, Türkçe normalizasyon, sınıflandırma kuralları, belge bilgisi önerisi kuralları (başlık, tür, numara, tarihler, firma, proje, gizlilik, etiket, özet), dosya imzası/DOCX denetimi, sistem klasörü koruması, depolama adaptörü, sözleşme alıntı doğrulama/uygulama, OpenAI istek sözleşmesi ve hata modları, Word taslağı, Gmail adaptörü.
-- Entegrasyon (`npm run test:integration`, gerçek PostgreSQL + Nextcloud): `tests/integration/document-lifecycle.test.ts` yükleme, idempotent yükleme, imza reddi, numara çakışması, Nextcloud'dan bayt doğrulama, sistem klasörü gizleme/koruma, erişim gizleme, 120 sayfa işleme ve idempotent tekrar, içerik/Türkçe arama, onay iş akışı ve rol ayrımı, üstveri sürümü, yeni dosya sürümü, hata/kurtarma, arşiv/geri yükleme, envanter ve denetim izi.
+- Birim testleri (`npm test`): yetki motoru (`tests/unit/access-policy.test.ts`: kapsam, gizlilik, durum, istisna, eski bit eşlemesi, rol matrisi), üstveri doğrulama, durum geçişleri, Türkçe normalizasyon, sınıflandırma kuralları, belge bilgisi önerisi kuralları (başlık, tür, numara, tarihler, firma, proje, gizlilik, etiket, özet), dosya imzası/DOCX denetimi, sistem klasörü koruması, depolama adaptörü, sözleşme alıntı doğrulama/uygulama, OpenAI istek sözleşmesi ve hata modları, Word taslağı, Gmail adaptörü.
+- Entegrasyon (`npm run test:integration`, gerçek PostgreSQL + Nextcloud): `tests/integration/document-authorization.test.ts` hiyerarşik iş akışını (asistan → sorumlu → uzman → müdür), görev ayrılığını, gizlilik seviyelerini, değiştirilemez onaylı sürümü, revizyonu, iptali, DENY istisnasını, vekaleti, belge bazlı erişimi ve denetim izi alanlarını; `tests/integration/document-lifecycle.test.ts` yükleme, idempotent yükleme, imza reddi, numara çakışması, Nextcloud'dan bayt doğrulama, sistem klasörü gizleme/koruma, erişim gizleme, 120 sayfa işleme ve idempotent tekrar, içerik/Türkçe arama, onay iş akışı ve rol ayrımı, üstveri sürümü, yeni dosya sürümü, hata/kurtarma, arşiv/geri yükleme, envanter ve denetim izi.
 - Uçtan uca (`npm run test:local` veya `npm run test:e2e`, Playwright + Chromium, gerçek tarayıcıda): giriş/yetki, zorunlu parola değişimi, ortak alan ve dosya işlemleri (klasör, chunk yükleme, indirme, yeniden adlandırma, silme, yetkisiz erişim), belge yükleme, dosya seçiminde içerikten otomatik belge bilgisi önerisi ve tarayıcıda metin çıkarımı, içerik araması, doğrulama hataları (imza uyuşmazlığı, numara çakışması), üstveri sürümü, onaya gönderme, onaylayan rolünün onay verip düzenleyememesi, yeni dosya sürümü, arşiv/geri yükleme, envanter, dijital PDF önizleme ve Türkçe OCR, departman kurulumu, otomatik ve elle yönlendirme, yönetim ekranları. Her E2E testi sayfada konsol hatası veya işlenmemiş istisna olmadığını da doğrular.
 - Yerel doğrulama yığını (gömülü PostgreSQL + Nextcloud test çifti) [geliştirme belgesinde](development.md) anlatılır.
 - Gerçek OpenAI ve Gmail hesaplarıyla test yapılmadı; adaptörler sentetik yanıtlarla doğrulandı.

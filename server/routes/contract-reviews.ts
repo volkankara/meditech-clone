@@ -14,6 +14,7 @@ import { prisma } from "../lib/prisma.js";
 import type { NextcloudClient } from "../nextcloud/client.js";
 import { writeAudit } from "../services/audit.js";
 import { requireAuth, requireCsrf } from "../services/auth.js";
+import { isGoverned } from "../access/guard.js";
 import { appendVersion, getDocumentAccess } from "../services/documents.js";
 
 const documentParams = z.object({ id: z.string().uuid() });
@@ -155,7 +156,7 @@ export async function contractReviewRoutes(app: FastifyInstance, config: AppConf
     const review = await prisma.contractReview.findFirst({ where: { id: body.reviewId, documentId: id, status: "COMPLETED" } });
     if (!review || !review.result) throw notFound("Tamamlanmış inceleme bulunamadı.");
     if (review.draftVersionId) return reply.code(200).send({ versionId: review.draftVersionId, replayed: true });
-    if (["REVIEW", "ARCHIVED"].includes(document.status)) throw new AppError(409, "DOCUMENT_LOCKED", "Onaydaki veya arşivdeki belgeye yeni taslak eklenemez.");
+    if (["REVIEW", "CONTROL_PENDING", "APPROVAL_PENDING", "ARCHIVED", "CANCELLED"].includes(document.status)) throw new AppError(409, "DOCUMENT_LOCKED", "İş akışında bekleyen, iptal edilmiş veya arşivdeki belgeye yeni taslak eklenemez.");
     if (body.revision !== document.revision || review.versionId !== document.currentVersionId) {
       throw new AppError(409, "DOCUMENT_CHANGED", "Belge değişti. Güncel sürüm için yeniden inceleme yapın.");
     }
@@ -175,6 +176,7 @@ export async function contractReviewRoutes(app: FastifyInstance, config: AppConf
       document,
       space: access.space,
       expectedRevision: body.revision,
+      governed: isGoverned(access.space),
       content: {
         kind: "generated",
         bytes,

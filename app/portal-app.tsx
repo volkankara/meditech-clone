@@ -55,10 +55,11 @@ import {
   X,
 } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AccessAdmin, MyDelegationsCard } from "./access/access-admin";
 import { DocumentCenter } from "./dms/documents-view";
 import { IntakeCenter } from "./dms/intake-view";
 import type { DmsSettings } from "./dms/shared";
-import { EmptyPanel, PageTitle, StatusBadge, errorMessage, focusFormError, formatBytes, formatDate, formatDateTime, formatter, initials, parseResponse, setFormPending, useModalFocus } from "./portal-ui";
+import { EmptyPanel, PageTitle, StatusBadge, errorMessage, focusFormError, formatBytes, formatDate, formatDateTime, formatter, initials, parseResponse, setFormPending, useModalFocus, type ApiClient } from "./portal-ui";
 
 type User = { id: string; username: string; displayName: string; email?: string; role: "USER" | "SYSTEM_ADMIN"; quotaBytes: string; mustChangePassword?: boolean };
 type Space = {
@@ -108,7 +109,7 @@ type UploadItem = {
   status: "waiting" | "uploading" | "paused" | "retrying" | "done" | "error";
   error?: string;
 };
-type PortalView = "overview" | "spaces" | "documents" | "intake" | "activity" | "archives" | "users" | "system" | "settings";
+type PortalView = "overview" | "spaces" | "documents" | "intake" | "activity" | "archives" | "users" | "access" | "system" | "settings";
 type FileFilter = "all" | "files" | "folders";
 type Notice = { kind: "success" | "error" | "info"; message: string };
 type ActivityItem = { id: string; action: string; objectType: string; objectName?: string; outcome?: "SUCCESS" | "DENIED" | "FAILED"; createdAt: string; user?: { id: string; username?: string; displayName: string }; space?: { id: string; name: string } };
@@ -125,7 +126,7 @@ type ManagedUserDetail = ManagedUser & {
   activity: ActivityItem[];
 };
 type SystemStatus = { status: "operational" | "degraded"; services: { api: string; database: string; fileService: string }; counts: { users: number; spaces: number; activeUploads: number; sessions: number }; uptimeSeconds: number; environment: string; checkedAt: string };
-type PortalSettings = { sessionTtlHours: number; maxUploadSizeBytes: string; maxConcurrentUploads: number; maxSharedSpacesPerUser: number; defaultUserQuotaBytes: string; archiveEnabled: boolean; publicSharingEnabled: boolean; storageWarningPercent: number; storageCriticalPercent: number };
+type PortalSettings = { sessionTtlHours: number; maxUploadSizeBytes: string; maxConcurrentUploads: number; maxSharedSpacesPerUser: number; defaultUserQuotaBytes: string; archiveEnabled: boolean; publicSharingEnabled: boolean; separationOfDuties?: boolean; storageWarningPercent: number; storageCriticalPercent: number };
 type FileAction = { mode: "rename" | "delete"; file: DavFile };
 type SpaceTab = "files" | "documents" | "members" | "activity" | "shares" | "settings";
 type SpaceMember = { id: string; userId: string; role: "VIEWER" | "CONTRIBUTOR" | "EDITOR" | "REVIEWER" | "MANAGER" | "CUSTOM"; permissions: number; createdAt: string; user: { id: string; username: string; displayName: string; email?: string; status: "ACTIVE" | "DISABLED" } };
@@ -970,6 +971,7 @@ export function PortalApp() {
           defaultUserQuotaBytes: String(Number(form.get("defaultUserQuotaGb")) * 1024 ** 3),
           archiveEnabled: form.get("archiveEnabled") === "on",
           publicSharingEnabled: form.get("publicSharingEnabled") === "on",
+          separationOfDuties: form.get("separationOfDuties") === "on",
           storageWarningPercent: form.get("storageWarningPercent"),
           storageCriticalPercent: form.get("storageCriticalPercent"),
         }),
@@ -1127,7 +1129,7 @@ export function PortalApp() {
   if (!user) return <LoginScreen onSubmit={login} onReset={completePasswordReset} error={authError} success={authSuccess} connectionError={connectionError} />;
   if (user.mustChangePassword) return <ForcedPasswordChangeScreen user={user} onSubmit={changeForcedPassword} onLogout={() => void logout()} notice={notice} onDismissNotice={() => setNotice(null)}/>;
 
-  const activeView: PortalView = user.role !== "SYSTEM_ADMIN" && (view === "users" || view === "system") ? "overview" : view;
+  const activeView: PortalView = user.role !== "SYSTEM_ADMIN" && (view === "users" || view === "system" || view === "access") ? "overview" : view;
   const totalUsed = spaces.reduce((sum, space) => sum + Number(space.usedBytes), 0);
   const totalQuota = spaces.reduce((sum, space) => sum + Number(space.quotaBytes), 0);
   const granted = new Set(selectedSpace?.permissions ?? []);
@@ -1148,7 +1150,7 @@ export function PortalApp() {
           <button className={!selectedSpace && activeView === "activity" ? "active" : ""} onClick={() => navigate("activity")}><Activity size={18} /><span>Aktivite</span></button>
           <button className={!selectedSpace && activeView === "archives" ? "active" : ""} onClick={() => navigate("archives")}><Archive size={18} /><span>Arşivler</span></button>
         </nav>
-        {user.role === "SYSTEM_ADMIN" && <div className="nav-section"><p>YÖNETİM</p><button className={view === "users" ? "active" : ""} onClick={() => navigate("users")}><Users size={18} /><span>Kullanıcılar</span></button><button className={view === "system" ? "active" : ""} onClick={() => navigate("system")}><Gauge size={18} /><span>Sistem Durumu</span></button><button className={view === "settings" ? "active" : ""} onClick={() => navigate("settings")}><Settings size={18} /><span>Ayarlar</span></button></div>}
+        {user.role === "SYSTEM_ADMIN" && <div className="nav-section"><p>YÖNETİM</p><button className={view === "users" ? "active" : ""} onClick={() => navigate("users")}><Users size={18} /><span>Kullanıcılar</span></button><button className={view === "access" ? "active" : ""} onClick={() => navigate("access")}><ShieldCheck size={18} /><span>Roller ve Yetkiler</span></button><button className={view === "system" ? "active" : ""} onClick={() => navigate("system")}><Gauge size={18} /><span>Sistem Durumu</span></button><button className={view === "settings" ? "active" : ""} onClick={() => navigate("settings")}><Settings size={18} /><span>Ayarlar</span></button></div>}
         <div className="sidebar-storage"><div className="storage-title"><span>Alan kullanımı</span><HardDrive size={16} /></div><strong>{formatBytes(totalUsed)}</strong><span>{totalQuota ? `${formatBytes(totalQuota)} ortak alan kotası` : "Henüz kota ayrılmadı"}</span><div className="mini-progress"><i style={{ width: `${totalQuota ? Math.min(totalUsed / totalQuota * 100, 100) : 0}%` }} /></div></div>
         <button className="profile-chip" onClick={logout}><span className="avatar">{initials(user.displayName)}</span><span><strong>{user.displayName}</strong><small>{user.role === "SYSTEM_ADMIN" ? "Sistem yöneticisi" : "Şirket kullanıcısı"}</small></span><LogOut size={17} /></button>
       </aside>
@@ -1220,7 +1222,8 @@ export function PortalApp() {
           : activeView === "archives" ? <ArchivesView items={archiveItems} search={search} onRefresh={() => void loadView("archives")} onCancel={(item) => void cancelArchive(item)} />
             : activeView === "users" && user.role === "SYSTEM_ADMIN" ? <UsersView users={managedUsers} currentUserId={user.id} search={search} onCreate={() => setCreateUserOpen(true)} onInspect={(target) => void openManagedUserDetail(target)} onUpdate={updateManagedUser} onReset={resetManagedUserPassword} onDelete={safelyDeleteManagedUser} onRefresh={() => void loadView("users")} />
               : activeView === "system" && user.role === "SYSTEM_ADMIN" ? <SystemView status={systemStatus} onRefresh={() => void loadView("system")} />
-                : activeView === "settings" ? <SettingsView user={user} settings={portalSettings} dms={dmsSettings} onRevokeSessions={() => void revokeOtherSessions()} onUpdateSystemSettings={updateSystemSettings} />
+                : activeView === "access" && user.role === "SYSTEM_ADMIN" ? <AccessAdmin api={api} notify={showNotice} search={search} />
+                : activeView === "settings" ? <SettingsView api={api} notify={showNotice} user={user} settings={portalSettings} dms={dmsSettings} onRevokeSessions={() => void revokeOtherSessions()} onUpdateSystemSettings={updateSystemSettings} />
                   : null}
       </main>
 
@@ -1240,6 +1243,33 @@ export function PortalApp() {
 }
 
 const activityLabels: Record<string, string> = {
+  DOCUMENT_FORWARDED: "Belge havale edildi",
+  DOCUMENT_ASSIGNED: "Belge görevi atandı",
+  DOCUMENT_CONTROLLED: "Belge kontrol edildi",
+  DOCUMENT_RETURNED: "Belge iade edildi",
+  DOCUMENT_CANCELLED: "Belge iptal edildi",
+  DOCUMENT_DELETED: "Taslak silindi",
+  DOCUMENT_REVISION_STARTED: "Belge revizyonu başlatıldı",
+  DOCUMENT_COMMENT_ADDED: "Belgeye not eklendi",
+  DOCUMENT_OPINION_ADDED: "Belge görüşü bildirildi",
+  DOCUMENT_ACCESS_GRANTED: "Belge erişimi verildi",
+  DOCUMENT_ACCESS_REVOKED: "Belge erişimi kaldırıldı",
+  ACCESS_ROLE_CREATED: "Rol oluşturuldu",
+  ACCESS_ROLE_UPDATED: "Rol güncellendi",
+  ACCESS_ROLE_DELETED: "Rol silindi",
+  ACCESS_ASSIGNMENT_CREATED: "Rol ataması yapıldı",
+  ACCESS_ASSIGNMENT_REVOKED: "Rol ataması kaldırıldı",
+  ACCESS_OVERRIDE_CREATED: "Yetki istisnası tanımlandı",
+  ACCESS_OVERRIDE_REVOKED: "Yetki istisnası kaldırıldı",
+  ACCESS_DELEGATION_CREATED: "Vekalet verildi",
+  ACCESS_DELEGATION_REVOKED: "Vekalet iptal edildi",
+  ACCESS_WORKFLOW_CREATED: "İş akışı oluşturuldu",
+  ACCESS_WORKFLOW_UPDATED: "İş akışı güncellendi",
+  ACCESS_WORKFLOW_DELETED: "İş akışı silindi",
+  ACCESS_WORKFLOW_DEACTIVATED: "İş akışı devre dışı bırakıldı",
+  ACCESS_UNIT_CREATED: "Birim oluşturuldu",
+  ACCESS_UNIT_UPDATED: "Birim güncellendi",
+  ACCESS_UNITS_SYNCED: "Birimler eşlendi",
   USER_LOGIN: "Oturum açtı",
   USER_LOGIN_FAILED: "Başarısız giriş denemesi",
   USER_LOGOUT: "Oturumu kapattı",
@@ -1282,9 +1312,9 @@ const activityLabels: Record<string, string> = {
   DOCUMENT_ROLLED_BACK: "Önceki belge sürümünden taslak oluşturdu",
   DOCUMENT_PROCESSED: "Belge metnini işledi",
   DOCUMENT_PROCESSING_FAILED: "Belge metin çıkarımı başarısız oldu",
-  DOCUMENT_SUBMITTED: "Belgeyi onaya gönderdi",
-  DOCUMENT_APPROVED: "Belgeyi onayladı",
-  DOCUMENT_REJECTED: "Belge için düzeltme istedi",
+  DOCUMENT_SUBMITTED: "Belgeyi iş akışına gönderdi",
+  DOCUMENT_APPROVED: "Belgeyi kurumsal olarak onayladı",
+  DOCUMENT_REJECTED: "Belgeyi reddetti",
   DOCUMENT_ARCHIVED: "Belgeyi arşivledi",
   DOCUMENT_RESTORED: "Belgeyi arşivden çıkardı",
   DOCUMENT_HOLD_UPDATED: "Belge saklama kilidini güncelledi",
@@ -1438,10 +1468,10 @@ function SystemView({ status, onRefresh }: { status: SystemStatus | null; onRefr
   return <section className="content"><PageTitle eyebrow="OPERASYON" title="Sistem Durumu" description="File Hub bileşenlerinin canlı sağlık ve kullanım özeti." action={<button className="secondary-button" onClick={onRefresh}><RefreshCw size={16}/>Kontrol Et</button>}/>{status ? <><div className={`system-banner ${status.status}`}><ShieldCheck size={22}/><div><strong>{status.status === "operational" ? "Tüm sistemler çalışıyor" : "Bazı servisler dikkat gerektiriyor"}</strong><span>Son kontrol: {formatDateTime(status.checkedAt)}</span></div></div><div className="service-grid"><ServiceCard icon={<Server size={20}/>} name="Portal API" value={status.services.api}/><ServiceCard icon={<Database size={20}/>} name="PostgreSQL" value={status.services.database}/><ServiceCard icon={<Cloud size={20}/>} name="Nextcloud" value={status.services.fileService}/></div><div className="summary-grid system-counts"><article><span>Aktif kullanıcı</span><strong>{status.counts.users}</strong><small>Şirket hesabı</small></article><article><span>Ortak alan</span><strong>{status.counts.spaces}</strong><small>Aktif dosya alanı</small></article><article><span>Aktif oturum</span><strong>{status.counts.sessions}</strong><small>Doğrulanmış oturum</small></article></div></> : <EmptyPanel icon={<Gauge size={28}/>} title="Sistem bilgisi yükleniyor" text="Sağlık kontrolünü yenileyin."/>}</section>;
 }
 
-function SettingsView({ user, settings, dms, onRevokeSessions, onUpdateSystemSettings }: { user: User; settings: PortalSettings | null; dms: DmsSettings | null; onRevokeSessions: () => void; onUpdateSystemSettings: (event: FormEvent<HTMLFormElement>) => void }) {
+function SettingsView({ api, notify, user, settings, dms, onRevokeSessions, onUpdateSystemSettings }: { api: ApiClient; notify: (kind: Notice["kind"], message: string) => void; user: User; settings: PortalSettings | null; dms: DmsSettings | null; onRevokeSessions: () => void; onUpdateSystemSettings: (event: FormEvent<HTMLFormElement>) => void }) {
   // Checkbox labels contain their visible text in the adjacent strong/small content block.
   // eslint-disable-next-line jsx-a11y/label-has-associated-control
-  return <section className="content"><PageTitle eyebrow="HESAP VE GÜVENLİK" title="Ayarlar" description={user.role === "SYSTEM_ADMIN" ? "Hesap güvenliğinizi ve platform politikalarını yönetin." : "Hesap bilgilerinizi ve aktif oturum güvenliğini yönetin."}/><div className="settings-grid"><article className="settings-card"><div className="settings-card-head"><span className="avatar settings-avatar">{initials(user.displayName)}</span><div><h2>{user.displayName}</h2><p>{user.email || user.username}</p></div></div><dl><div><dt>Rol</dt><dd>{user.role === "SYSTEM_ADMIN" ? "Sistem yöneticisi" : "Şirket kullanıcısı"}</dd></div><div><dt>Kullanıcı adı</dt><dd>{user.username}</dd></div><div><dt>Hesap kotası</dt><dd>{formatBytes(Number(user.quotaBytes))}</dd></div></dl></article><article className="settings-card"><h2>Oturum güvenliği</h2><p>Bu cihaz dışındaki açık oturumları güvenli şekilde sonlandırın.</p><button className="secondary-button danger-outline" onClick={onRevokeSessions}><LogOut size={16}/>Diğer oturumları kapat</button></article><article className="settings-card"><h2>Sistem sınırları</h2>{settings ? <dl><div><dt>Oturum süresi</dt><dd>{settings.sessionTtlHours} saat</dd></div><div><dt>En büyük dosya</dt><dd>{formatBytes(Number(settings.maxUploadSizeBytes))}</dd></div><div><dt>Eşzamanlı yükleme</dt><dd>{settings.maxConcurrentUploads}</dd></div><div><dt>Dış paylaşım</dt><dd>{settings.publicSharingEnabled ? "Etkin" : "Kapalı"}</dd></div><div><dt>Arşiv</dt><dd>{settings.archiveEnabled ? "Etkin" : "Kapalı"}</dd></div></dl> : <p>Ayar bilgileri yükleniyor.</p>}</article><article className="settings-card"><h2>Belge Merkezi</h2><p>Belge yönetimi sınırları ve bağlı dış servisler.</p>{dms ? <dl><div><dt>Belge dosyası sınırı</dt><dd>{formatBytes(dms.maxDocumentBytes)}</dd></div><div><dt>Belge türleri</dt><dd>{dms.documentTypes.length} tür</dd></div><div><dt>Metin çıkarımı / OCR</dt><dd>Tarayıcıda · Türkçe, İngilizce</dd></div><div><dt>AI sözleşme incelemesi</dt><dd>{dms.contractReviewConfigured ? `Sunucu anahtarı · ${dms.contractModel}` : "İstek başına anahtar"}</dd></div><div><dt>Gmail belge kabul</dt><dd>{dms.gmailIntakeSpaceId ? "Bağlı" : "Bağlı değil"}</dd></div></dl> : <p>Belge Merkezi bilgileri yükleniyor.</p>}</article></div>{user.role === "SYSTEM_ADMIN" && settings && <form className="system-settings-form" onSubmit={onUpdateSystemSettings}><div className="panel-heading"><div><span className="eyebrow">PLATFORM POLİTİKALARI</span><h2>Sistem Ayarları</h2><p>Değişiklikler kalıcıdır, denetim izine yazılır ve yeni işlemlerde uygulanır.</p></div></div><div className="system-settings-fields"><label>Oturum süresi (saat)<input name="sessionTtlHours" type="number" min={1} max={168} required defaultValue={settings.sessionTtlHours}/></label><label>En büyük dosya (GB)<input name="maxUploadSizeGb" type="number" min={1} max={100} required defaultValue={Math.round(Number(settings.maxUploadSizeBytes) / 1024 ** 3)}/></label><label>Eşzamanlı yükleme<input name="maxConcurrentUploads" type="number" min={1} max={10} required defaultValue={settings.maxConcurrentUploads}/></label><label>Kullanıcı başına alan limiti<input name="maxSharedSpacesPerUser" type="number" min={1} max={100} required defaultValue={settings.maxSharedSpacesPerUser}/></label><label>Varsayılan kullanıcı kotası (GB)<input name="defaultUserQuotaGb" type="number" min={1} max={1024} required defaultValue={Math.round(Number(settings.defaultUserQuotaBytes) / 1024 ** 3)}/></label><label>Depolama uyarı eşiği (%)<input name="storageWarningPercent" type="number" min={1} max={98} required defaultValue={settings.storageWarningPercent}/></label><label>Depolama kritik eşiği (%)<input name="storageCriticalPercent" type="number" min={2} max={99} required defaultValue={settings.storageCriticalPercent}/></label><fieldset><legend>Özellik politikaları</legend><label className="setting-toggle"><input name="publicSharingEnabled" type="checkbox" defaultChecked={settings.publicSharingEnabled}/><span><strong>Dış paylaşım bağlantıları</strong><small>Yetkili alan kullanıcıları güvenli bağlantı oluşturabilir.</small></span></label><label className="setting-toggle"><input name="archiveEnabled" type="checkbox" defaultChecked={settings.archiveEnabled}/><span><strong>Arşiv işleri</strong><small>Uzun süreli saklama taleplerine izin ver.</small></span></label></fieldset></div><div className="space-settings-actions"><button className="primary-button"><Check size={16}/>Sistem Ayarlarını Kaydet</button></div></form>}</section>;
+  return <section className="content"><PageTitle eyebrow="HESAP VE GÜVENLİK" title="Ayarlar" description={user.role === "SYSTEM_ADMIN" ? "Hesap güvenliğinizi ve platform politikalarını yönetin." : "Hesap bilgilerinizi ve aktif oturum güvenliğini yönetin."}/><div className="settings-grid"><article className="settings-card"><div className="settings-card-head"><span className="avatar settings-avatar">{initials(user.displayName)}</span><div><h2>{user.displayName}</h2><p>{user.email || user.username}</p></div></div><dl><div><dt>Rol</dt><dd>{user.role === "SYSTEM_ADMIN" ? "Sistem yöneticisi" : "Şirket kullanıcısı"}</dd></div><div><dt>Kullanıcı adı</dt><dd>{user.username}</dd></div><div><dt>Hesap kotası</dt><dd>{formatBytes(Number(user.quotaBytes))}</dd></div></dl></article><article className="settings-card"><h2>Oturum güvenliği</h2><p>Bu cihaz dışındaki açık oturumları güvenli şekilde sonlandırın.</p><button className="secondary-button danger-outline" onClick={onRevokeSessions}><LogOut size={16}/>Diğer oturumları kapat</button></article><MyDelegationsCard api={api} notify={notify} /><article className="settings-card"><h2>Sistem sınırları</h2>{settings ? <dl><div><dt>Oturum süresi</dt><dd>{settings.sessionTtlHours} saat</dd></div><div><dt>En büyük dosya</dt><dd>{formatBytes(Number(settings.maxUploadSizeBytes))}</dd></div><div><dt>Eşzamanlı yükleme</dt><dd>{settings.maxConcurrentUploads}</dd></div><div><dt>Dış paylaşım</dt><dd>{settings.publicSharingEnabled ? "Etkin" : "Kapalı"}</dd></div><div><dt>Arşiv</dt><dd>{settings.archiveEnabled ? "Etkin" : "Kapalı"}</dd></div></dl> : <p>Ayar bilgileri yükleniyor.</p>}</article><article className="settings-card"><h2>Belge Merkezi</h2><p>Belge yönetimi sınırları ve bağlı dış servisler.</p>{dms ? <dl><div><dt>Belge dosyası sınırı</dt><dd>{formatBytes(dms.maxDocumentBytes)}</dd></div><div><dt>Belge türleri</dt><dd>{dms.documentTypes.length} tür</dd></div><div><dt>Metin çıkarımı / OCR</dt><dd>Tarayıcıda · Türkçe, İngilizce</dd></div><div><dt>AI sözleşme incelemesi</dt><dd>{dms.contractReviewConfigured ? `Sunucu anahtarı · ${dms.contractModel}` : "İstek başına anahtar"}</dd></div><div><dt>Gmail belge kabul</dt><dd>{dms.gmailIntakeSpaceId ? "Bağlı" : "Bağlı değil"}</dd></div></dl> : <p>Belge Merkezi bilgileri yükleniyor.</p>}</article></div>{user.role === "SYSTEM_ADMIN" && settings && <form className="system-settings-form" onSubmit={onUpdateSystemSettings}><div className="panel-heading"><div><span className="eyebrow">PLATFORM POLİTİKALARI</span><h2>Sistem Ayarları</h2><p>Değişiklikler kalıcıdır, denetim izine yazılır ve yeni işlemlerde uygulanır.</p></div></div><div className="system-settings-fields"><label>Oturum süresi (saat)<input name="sessionTtlHours" type="number" min={1} max={168} required defaultValue={settings.sessionTtlHours}/></label><label>En büyük dosya (GB)<input name="maxUploadSizeGb" type="number" min={1} max={100} required defaultValue={Math.round(Number(settings.maxUploadSizeBytes) / 1024 ** 3)}/></label><label>Eşzamanlı yükleme<input name="maxConcurrentUploads" type="number" min={1} max={10} required defaultValue={settings.maxConcurrentUploads}/></label><label>Kullanıcı başına alan limiti<input name="maxSharedSpacesPerUser" type="number" min={1} max={100} required defaultValue={settings.maxSharedSpacesPerUser}/></label><label>Varsayılan kullanıcı kotası (GB)<input name="defaultUserQuotaGb" type="number" min={1} max={1024} required defaultValue={Math.round(Number(settings.defaultUserQuotaBytes) / 1024 ** 3)}/></label><label>Depolama uyarı eşiği (%)<input name="storageWarningPercent" type="number" min={1} max={98} required defaultValue={settings.storageWarningPercent}/></label><label>Depolama kritik eşiği (%)<input name="storageCriticalPercent" type="number" min={2} max={99} required defaultValue={settings.storageCriticalPercent}/></label><fieldset><legend>Özellik politikaları</legend><label className="setting-toggle"><input name="publicSharingEnabled" type="checkbox" defaultChecked={settings.publicSharingEnabled}/><span><strong>Dış paylaşım bağlantıları</strong><small>Yetkili alan kullanıcıları güvenli bağlantı oluşturabilir.</small></span></label><label className="setting-toggle"><input name="archiveEnabled" type="checkbox" defaultChecked={settings.archiveEnabled}/><span><strong>Arşiv işleri</strong><small>Uzun süreli saklama taleplerine izin ver.</small></span></label><label className="setting-toggle"><input name="separationOfDuties" type="checkbox" defaultChecked={settings.separationOfDuties ?? true}/><span><strong>Görev ayrılığı</strong><small>İş akışına bağlı belgelerde hazırlayan kişi nihai onayı veremez.</small></span></label></fieldset></div><div className="space-settings-actions"><button className="primary-button"><Check size={16}/>Sistem Ayarlarını Kaydet</button></div></form>}</section>;
 }
 
 function ServiceCard({ icon, name, value }: { icon: React.ReactNode; name: string; value: string }) {

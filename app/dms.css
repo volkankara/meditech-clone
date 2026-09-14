@@ -31,6 +31,65 @@ a.dms-link { color: var(--blue-600); text-decoration: underline; text-underline-
 .dms-pill.review { background: var(--amber-100); color: var(--amber-700); }
 .dms-pill.rejected { background: #fff0f0; color: var(--red-600); }
 .dms-pill.archived { background: #f0ecf8; color: #795ca3; }
+.dms-pill.control_pending { background: #e8f1ff; color: #2d5fa6; }
+.dms-pill.approval_pending { background: var(--amber-100); color: var(--amber-700); }
+.dms-pill.returned { background: #fff3e6; color: #9a5b12; }
+.dms-pill.in_revision { background: #eef7ff; color: #23689c; }
+.dms-pill.cancelled { background: var(--ink-100); color: var(--ink-600); text-decoration: line-through; }
+/* İş akışı adımları, görüşler ve belge bazlı erişim */
+.dms-workflow { margin: 14px 25px 0; padding: 12px 16px; border: 1px solid #cfddf1; border-radius: 6px; background: #f8faff; display: grid; gap: 10px; }
+.dms-workflow-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: #315992; font-size: 11px; font-weight: 650; }
+.dms-workflow-head small { color: var(--ink-500); font-weight: 450; }
+.dms-steps { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 8px; }
+.dms-steps li { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--ink-200); border-radius: 20px; background: white; color: var(--ink-500); font-size: 10px; }
+.dms-steps li b { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--ink-100); color: var(--ink-600); font-size: 9.5px; }
+.dms-steps li span { display: flex; flex-direction: column; line-height: 1.3; }
+.dms-steps li small { color: var(--ink-400); font-size: 8.5px; }
+.dms-steps li.done { border-color: #bfe2d4; color: var(--green-700); }
+.dms-steps li.done b { background: var(--green-100); color: var(--green-700); }
+.dms-steps li.current { border-color: var(--blue-600); color: var(--blue-700); box-shadow: 0 0 0 2px rgba(27, 93, 202, .12); }
+.dms-steps li.current b { background: var(--blue-600); color: white; }
+.dms-comments, .dms-access { display: grid; gap: 14px; }
+.dms-comment-form { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--ink-200); border-radius: 6px; background: #fafbfd; }
+.dms-comment-form label { display: flex; flex-direction: column; gap: 6px; color: var(--ink-700); font-size: 9.5px; font-weight: 650; }
+.dms-grant-form { margin: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.dms-grant-form .span-two, .dms-grant-form .dms-inline-actions, .dms-grant-form fieldset { grid-column: span 2; }
+.dms-grant-permissions { margin: 0; padding: 10px 12px; border: 1px solid var(--ink-200); border-radius: 6px; display: flex; flex-wrap: wrap; gap: 12px; }
+.dms-grant-permissions legend { padding: 0 4px; color: var(--ink-700); font-size: 9.5px; font-weight: 650; }
+/* Rol ve yetki yönetimi ekranı */
+.access-layout { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: 16px; }
+.access-list { display: grid; gap: 6px; align-content: start; }
+.access-list button { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 10px 12px; border: 1px solid var(--ink-200); border-radius: 6px; background: white; text-align: left; cursor: pointer; }
+.access-list button.active { border-color: var(--blue-600); background: var(--blue-50); }
+.access-list button strong { color: var(--ink-800); font-size: 11.5px; }
+.access-list button small { color: var(--ink-500); font-size: 9.5px; }
+.access-editor { display: grid; gap: 14px; padding: 18px; border: 1px solid var(--ink-200); border-radius: 6px; background: white; }
+.access-editor h3 { margin: 0; color: var(--ink-900); font-size: 14px; }
+.access-form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.access-form-grid label, .access-matrix label { display: flex; flex-direction: column; gap: 6px; color: var(--ink-700); font-size: 9.5px; font-weight: 650; }
+.access-form-grid .span-two { grid-column: span 2; }
+.access-form-grid .span-three { grid-column: span 3; }
+.access-matrix { display: grid; gap: 8px; }
+.access-matrix-group { display: grid; gap: 6px; padding: 12px; border: 1px solid var(--ink-200); border-radius: 6px; background: #fafbfd; }
+.access-matrix-group h4 { margin: 0 0 4px; color: var(--ink-700); font-size: 10px; text-transform: uppercase; letter-spacing: .4px; }
+.access-matrix-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(180px, 1fr); align-items: center; gap: 10px; font-size: 10.5px; color: var(--ink-800); }
+.access-matrix-row small { display: block; color: var(--ink-500); font-size: 9px; }
+.access-steps { display: grid; gap: 8px; }
+.access-step { display: grid; grid-template-columns: 50px minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+.access-badges { display: flex; flex-wrap: wrap; gap: 6px; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+@media (max-width: 1120px) {
+  .access-layout { grid-template-columns: 1fr; }
+  .access-form-grid { grid-template-columns: 1fr 1fr; }
+  .access-form-grid .span-three { grid-column: span 2; }
+}
+@media (max-width: 860px) {
+  .access-form-grid { grid-template-columns: 1fr; }
+  .access-form-grid .span-two, .access-form-grid .span-three { grid-column: auto; }
+  .access-matrix-row, .access-step { grid-template-columns: 1fr; }
+  .dms-grant-form { grid-template-columns: 1fr; }
+  .dms-grant-form .span-two, .dms-grant-form .dms-inline-actions, .dms-grant-form fieldset { grid-column: auto; }
+}
 .dms-jobs { padding-bottom: 6px; }
 .dms-panel-note { margin: 14px 16px 6px; padding: 11px 13px; border: 1px solid #cfddf1; background: var(--blue-50); color: #315992; font-size: 10.5px; line-height: 1.5; }
 .dms-job-row { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 14px 16px; border-bottom: 1px solid var(--ink-100); color: var(--blue-600); }

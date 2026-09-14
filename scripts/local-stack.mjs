@@ -1,4 +1,4 @@
-// Yerel doğrulama yığını: gömülü PostgreSQL, Nextcloud test çifti, Prisma migration, yönetici + persona seed,
+// Yerel doğrulama yığını: gömülü PostgreSQL, Nextcloud test çifti, Prisma migration, yönetici + persona + departman kullanıcısı seed,
 // Fastify API ve isteğe bağlı olarak vinext geliştirme sunucusu. Docker gerektirmez. Entegrasyon ve E2E
 // testleri bu yığın üzerinde çalışır; üretim ortamı için değildir.
 // Tek bir test yöneticisi vardır: kimliği ortam değişkeni > .local/stack.config.json > varsayılan sırasıyla belirlenir,
@@ -7,7 +7,6 @@
 import EmbeddedPostgres from "embedded-postgres";
 import { spawn } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -53,10 +52,12 @@ export const defaults = {
   databaseName: "filehub",
 };
 
-function dataDirectory() {
+// Küme, projenin git tarafından izlenmeyen .local/ dizininde tutulur. AppData altı bilerek kullanılmaz: Windows,
+// paketli uygulamalardan (ör. Store'dan kurulan Claude) başlatılan süreçlerin AppData yazmalarını uygulamaya özel
+// bir kopyaya yönlendirir; aynı yol farklı terminallerde farklı veritabanlarına çıkar.
+export function dataDirectory() {
   if (process.env.FILEHUB_LOCAL_PG_DIR) return process.env.FILEHUB_LOCAL_PG_DIR;
-  const base = process.platform === "win32" ? process.env.LOCALAPPDATA || os.homedir() : path.join(os.homedir(), ".cache");
-  return path.join(base, "buray-file-hub", "postgres");
+  return path.join(projectRoot, ".local", "postgres");
 }
 
 export function stackEnvironment(options = {}) {
@@ -66,6 +67,7 @@ export function stackEnvironment(options = {}) {
     NODE_ENV: "development",
     HOST: "127.0.0.1",
     PORT: String(settings.apiPort),
+    FILEHUB_API_URL: `http://127.0.0.1:${settings.apiPort}`,
     DATABASE_URL: `postgresql://filehub:filehub-local@127.0.0.1:${settings.pgPort}/${settings.databaseName}?schema=public`,
     NEXTCLOUD_URL: `http://127.0.0.1:${settings.nextcloudPort}`,
     NEXTCLOUD_SERVICE_USER: "fileportal-service",
@@ -271,7 +273,9 @@ export async function startStack(options = {}) {
     if (settings.seed) {
       await runStep("admin", [cli.tsx, "server/scripts/create-admin.ts", settings.adminUsername, "Sistem Yöneticisi", settings.adminPassword], env, { echo: settings.echo });
       await runStep("seed", [cli.tsx, "server/scripts/seed-local-personas.ts"], env, { echo: settings.echo });
-      say(`Tek test yöneticisi (${settings.adminUsername}) ve yerel personalar hazır`);
+      // Sistem yöneticisine ait departman alanları varsa her birine beş ünvanlı test kullanıcısı bağlar; alan yoksa atlar.
+      await runStep("departments", [cli.tsx, "server/scripts/seed-department-users.ts"], env, { echo: settings.echo });
+      say(`Tek test yöneticisi (${settings.adminUsername}), yerel personalar ve departman kullanıcıları hazır`);
     }
 
     processes.api = startProcess("api", [cli.tsx, "server/index.ts"], env);

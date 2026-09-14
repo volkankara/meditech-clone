@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { SharedSpace } from "@prisma/client";
 import type { FastifyRequest } from "fastify";
+import { confidentialityRank, confidentialPermissionThreshold } from "../access/catalog.js";
 import type { AppConfig } from "../config.js";
 import { classifyDocument, type Classification } from "../dms/classification.js";
 import { documentTypes, metadataFromDocument, parseDocumentMetadata, type DocumentType } from "../dms/domain.js";
@@ -207,7 +208,7 @@ export async function classifyAndRoute(storage: DocumentStorage, request: Fastif
   let allowed = Boolean(choice) || Boolean(
     rule?.automatic
     && prediction.confidence >= 85
-    && document.confidentiality !== "CONFIDENTIAL"
+    && confidentialityRank[document.confidentiality] < confidentialPermissionThreshold
     && type !== "Personel belgesi"
     && !pages.some((page) => !page.text.trim() || (page.confidence != null && page.confidence < 80)),
   );

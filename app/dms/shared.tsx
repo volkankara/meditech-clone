@@ -11,6 +11,8 @@ export type DmsSettings = {
   contractReviewConfigured: boolean;
   contractModel: string;
   gmailIntakeSpaceId: string | null;
+  confidentialityLevels?: Array<{ value: Confidentiality; label: string; rank: number }>;
+  separationOfDuties?: boolean;
 };
 
 export type SpaceKind = "SHARED" | "PERSONAL" | "INTAKE";
@@ -25,9 +27,15 @@ export type SpaceOption = {
   provisioningStatus?: string;
 };
 
-type DocumentStatus = "DRAFT" | "REVIEW" | "APPROVED" | "REJECTED" | "ARCHIVED";
+export type DocumentStatus = "DRAFT" | "REVIEW" | "CONTROL_PENDING" | "APPROVAL_PENDING" | "APPROVED" | "REJECTED" | "RETURNED" | "IN_REVISION" | "CANCELLED" | "ARCHIVED";
+export type Confidentiality = "PUBLIC" | "INTERNAL" | "RESTRICTED" | "CONFIDENTIAL" | "TOP_SECRET";
 type ProcessingStatus = "QUEUED" | "PROCESSING" | "READY" | "FAILED";
-type DecisionAction = "SUBMIT" | "APPROVE" | "REJECT" | "ARCHIVE" | "RESTORE";
+type DecisionAction = "SUBMIT" | "FORWARD" | "ASSIGN" | "CONTROL" | "APPROVE" | "REJECT" | "RETURN" | "REVISE" | "CANCEL" | "ARCHIVE" | "RESTORE";
+
+/** Sunucunun izin verdiği belge işlemleri; arayüz düğmeleri yalnız bu listeye bağlanır (server/access/catalog.ts). */
+export type DocumentActionKey =
+  | "view" | "view_history" | "download" | "print" | "edit" | "delete" | "submit" | "forward" | "assign" | "comment"
+  | "review" | "control" | "return" | "approve" | "reject" | "cancel" | "revise" | "archive" | "restore" | "share" | "manage_access";
 
 export type DocumentMetadata = {
   title: string;
@@ -37,7 +45,7 @@ export type DocumentMetadata = {
   company: string;
   documentDate: string;
   expiry: string;
-  confidentiality: "INTERNAL" | "CONFIDENTIAL";
+  confidentiality: Confidentiality;
   tags: string;
   notes: string;
 };
@@ -51,6 +59,10 @@ export type DocumentCore = DocumentMetadata & {
   revision: number;
   hold: boolean;
   createdById: string;
+  assigneeId: string | null;
+  workflowId: string | null;
+  workflowStep: number;
+  cancelReason?: string;
   createdAt: string;
   updatedAt: string;
 };
@@ -67,13 +79,43 @@ export type VersionRow = VersionSummary & {
 };
 type DocumentRow = DocumentCore & {
   currentVersion: VersionSummary | null;
-  space: { id: string; name: string; kind: SpaceKind };
+  space: { id: string; name: string; kind: SpaceKind; department?: string | null };
+  assignee?: { id: string; displayName: string } | null;
   matchPage: number | null;
   excerpt: string | null;
+  mine?: boolean;
 };
 export type DocumentList = { documents: DocumentRow[]; total: number; page: number; pages: number };
-export type DocumentStats = { total: number; review: number; pages: number; bytes: string; expiring: number; pending: number; archived: number };
-type DecisionRow = { id: string; action: DecisionAction; reason: string; versionId: string; createdAt: string; actor: { id: string; displayName: string } };
+export type DocumentStats = { total: number; review: number; assigned?: number; returned?: number; pages: number; bytes: string; expiring: number; pending: number; archived: number; cancelled?: number };
+export type DecisionRow = {
+  id: string;
+  action: DecisionAction;
+  reason: string;
+  versionId: string;
+  createdAt: string;
+  actor: { id: string; displayName: string };
+  targetUser?: { id: string; displayName: string } | null;
+  fromStatus?: DocumentStatus | null;
+  toStatus?: DocumentStatus | null;
+  onBehalfOfUserId?: string | null;
+};
+export type CommentRow = { id: string; kind: "NOTE" | "OPINION" | "RETURN" | "DECISION"; body: string; createdAt: string; author: { id: string; displayName: string }; version?: { sequence: number } | null };
+export type GrantRow = { id: string; permissions: string[]; clearance: number; reason: string; expiresAt: string | null; createdAt: string; user: { id: string; username: string; displayName: string }; grantedBy?: { id: string; displayName: string } | null };
+export type WorkflowStepView = { order: number; name: string; status: DocumentStatus; permission: string; roleKey: string | null; roleName: string | null };
+export type WorkflowView = { governed: boolean; workflow: { id: string; key: string; name: string } | null; steps: WorkflowStepView[]; currentStep: number; currentStepName: string | null };
+export type AccessRoleView = { roleKey: string; roleName: string; unitName: string | null; clearance: number; viaDelegation: { fromDisplayName: string; endsAt: string } | null };
+export type AccessSummary = {
+  actions: DocumentActionKey[];
+  permissions: string[];
+  isOwner: boolean;
+  governed: boolean;
+  unitId: string | null;
+  separationOfDuties: boolean;
+  isCreator: boolean;
+  roles: AccessRoleView[];
+  workflow: WorkflowView;
+};
+export type AssigneeCandidate = { id: string; username: string; displayName: string; roles: string[] };
 export type IntakeRecordRow = {
   id: string;
   source: "UPLOAD" | "GMAIL";
@@ -89,11 +131,15 @@ export type DocumentDetail = {
   currentVersion: VersionRow | null;
   versions: VersionRow[];
   decisions: DecisionRow[];
+  comments: CommentRow[];
+  grants: GrantRow[];
+  assignee: { id: string; displayName: string } | null;
   intake: IntakeRecordRow | null;
   reviewCount: number;
   permissions: string[];
   isOwner: boolean;
-  space: { id: string; name: string; kind: SpaceKind; closedAt: string | null };
+  space: { id: string; name: string; kind: SpaceKind; closedAt: string | null; department?: string | null };
+  access: AccessSummary;
 };
 export type PageRow = { number: number; text: string; confidence: number | null };
 export type JobRow = {
@@ -121,12 +167,80 @@ export type RoutingResult = {
   versionId?: string;
 };
 export type ProcessingResponse = { ok: boolean; alreadyProcessed: boolean; pages: number; routing: RoutingResult | null };
-export type ActivityRow = { id: string; action: string; objectName?: string | null; outcome?: string; createdAt: string; user?: { id: string; displayName: string } | null; metadata?: Record<string, unknown> | null };
+export type ActivityRow = {
+  id: string;
+  action: string;
+  objectName?: string | null;
+  outcome?: string;
+  createdAt: string;
+  user?: { id: string; displayName: string } | null;
+  metadata?: Record<string, unknown> | null;
+  actorRole?: string | null;
+  documentVersion?: number | null;
+  previousStatus?: string | null;
+  nextStatus?: string | null;
+  reason?: string | null;
+  onBehalfOfUserId?: string | null;
+};
 
-export const statusLabels: Record<DocumentStatus, string> = { DRAFT: "Taslak", REVIEW: "Onay bekliyor", APPROVED: "Onaylı", REJECTED: "Düzeltme gerekli", ARCHIVED: "Arşivde" };
+export const statusLabels: Record<DocumentStatus, string> = {
+  DRAFT: "Taslak",
+  REVIEW: "İncelemede",
+  CONTROL_PENDING: "Kontrol bekliyor",
+  APPROVAL_PENDING: "Onay bekliyor",
+  APPROVED: "Onaylı",
+  REJECTED: "Reddedildi",
+  RETURNED: "İade edildi",
+  IN_REVISION: "Revizyonda",
+  CANCELLED: "İptal edildi",
+  ARCHIVED: "Arşivde",
+};
+export const pendingStatuses: DocumentStatus[] = ["REVIEW", "CONTROL_PENDING", "APPROVAL_PENDING"];
 export const processingLabels: Record<ProcessingStatus, string> = { QUEUED: "İşleme bekliyor", PROCESSING: "İşleniyor", READY: "Aranabilir", FAILED: "İşleme hatası" };
-export const decisionLabels: Record<DecisionAction, string> = { SUBMIT: "Onaya gönderildi", APPROVE: "Onaylandı", REJECT: "Düzeltme istendi", ARCHIVE: "Arşivlendi", RESTORE: "Arşivden çıkarıldı" };
-export const confidentialityLabels = { INTERNAL: "Şirket içi", CONFIDENTIAL: "Gizli" } as const;
+export const decisionLabels: Record<DecisionAction, string> = {
+  SUBMIT: "Onaya gönderildi",
+  FORWARD: "Havale edildi",
+  ASSIGN: "Görev atandı",
+  CONTROL: "Kontrol edildi",
+  APPROVE: "Onaylandı",
+  REJECT: "Reddedildi",
+  RETURN: "İade edildi",
+  REVISE: "Revizyon başlatıldı",
+  CANCEL: "İptal edildi",
+  ARCHIVE: "Arşivlendi",
+  RESTORE: "Arşivden çıkarıldı",
+};
+export const confidentialityLabels: Record<Confidentiality, string> = { PUBLIC: "Genel", INTERNAL: "Birim içi", RESTRICTED: "Kısıtlı", CONFIDENTIAL: "Gizli", TOP_SECRET: "Çok gizli" };
+export const confidentialityOptions: Array<{ value: Confidentiality; label: string; hint: string }> = [
+  { value: "PUBLIC", label: "Genel", hint: "Kurum genelinde görülebilir" },
+  { value: "INTERNAL", label: "Birim içi", hint: "Birim çalışanları" },
+  { value: "RESTRICTED", label: "Kısıtlı", hint: "Sorumlu, uzman ve müdür" },
+  { value: "CONFIDENTIAL", label: "Gizli", hint: "Gizli belge yetkisi olanlar" },
+  { value: "TOP_SECRET", label: "Çok gizli", hint: "Yalnız özel yetki ve erişim verilenler" },
+];
+export const actionLabels: Record<DocumentActionKey, string> = {
+  view: "Görüntüle",
+  view_history: "Geçmişi görüntüle",
+  download: "İndir",
+  print: "Yazdır",
+  edit: "Düzenle",
+  delete: "Taslağı sil",
+  submit: "İncelemeye gönder",
+  forward: "Havale et",
+  assign: "Görev ata",
+  comment: "Not ekle",
+  review: "Görüş bildir",
+  control: "Kontrol edildi",
+  return: "İade et",
+  approve: "Onayla",
+  reject: "Reddet",
+  cancel: "İptal et",
+  revise: "Revizyon oluştur",
+  archive: "Arşivle",
+  restore: "Arşivden çıkar",
+  share: "Paylaş",
+  manage_access: "Erişimi yönet",
+};
 export const intakeStatusLabels: Record<IntakeRecordRow["status"], string> = { PENDING: "Metin çıkarımı bekliyor", NEEDS_REVIEW: "Kontrol gerekli", ROUTED: "Yönlendirildi" };
 
 export const fallbackDocumentTypes = ["Sözleşme", "Kalite sertifikası", "Teknik çizim", "Fatura", "Personel belgesi", "Satın alma talebi", "Prosedür", "Yazışma", "Diğer"];
@@ -140,7 +254,7 @@ export type MetadataSuggestions = { fields: Partial<DocumentMetadata>; reasons: 
 
 export const metadataFieldLabels: Record<MetadataField, string> = {
   title: "Belge başlığı", type: "Belge türü", number: "Belge numarası", project: "Proje", company: "Firma / ilgili taraf",
-  documentDate: "Belge tarihi", expiry: "Son geçerlilik tarihi", confidentiality: "Sınıflandırma", tags: "Etiketler", notes: "Açıklama",
+  documentDate: "Belge tarihi", expiry: "Son geçerlilik tarihi", confidentiality: "Gizlilik seviyesi", tags: "Etiketler", notes: "Açıklama",
 };
 
 /** Dosya adını okunabilir başlığa çevirir (sunucudaki titleFromFilename ile aynı kural). */
@@ -195,6 +309,7 @@ export async function fetchVersionFile(documentId: string, versionId: string, fi
   return new File([await response.blob()], filename, { type: mime });
 }
 
+/** Eski alan izinlerinden yükleme hedefleri; sunucudaki `/api/dms/upload-targets` rol tabanlı hedefleri de ekler. */
 export function uploadableSpaces(spaces: SpaceOption[]): SpaceOption[] {
   return spaces.filter((space) => space.permissions?.includes("UPLOAD") && !space.closedAt && (space.provisioningStatus ?? "ACTIVE") === "ACTIVE");
 }
@@ -213,7 +328,7 @@ export function MetadataFields({ data, onChange, types, disabled }: { data: Docu
     <label>Firma / ilgili taraf<input className="dms-input" name="company" maxLength={250} disabled={disabled} value={data.company} onChange={(event) => change("company", event.target.value)} placeholder="Firma adı" /></label>
     <label>Belge tarihi<input className="dms-input" name="documentDate" type="date" disabled={disabled} value={data.documentDate} onChange={(event) => change("documentDate", event.target.value)} /></label>
     <label>Son geçerlilik tarihi<input className="dms-input" name="expiry" type="date" disabled={disabled} value={data.expiry} onChange={(event) => change("expiry", event.target.value)} /></label>
-    <label>Sınıflandırma<select className="dms-select" name="confidentiality" disabled={disabled} value={data.confidentiality} onChange={(event) => change("confidentiality", event.target.value)}><option value="INTERNAL">Şirket içi</option><option value="CONFIDENTIAL">Gizli</option></select></label>
+    <label>Gizlilik seviyesi<select className="dms-select" name="confidentiality" disabled={disabled} value={data.confidentiality} onChange={(event) => change("confidentiality", event.target.value)}>{confidentialityOptions.map((option) => <option key={option.value} value={option.value}>{option.label} · {option.hint}</option>)}</select></label>
     <label>Etiketler<input className="dms-input" name="tags" maxLength={500} disabled={disabled} value={data.tags} onChange={(event) => change("tags", event.target.value)} placeholder="Virgülle ayırın" /></label>
     <label className="span-two">Açıklama<textarea className="dms-textarea" name="notes" maxLength={4000} disabled={disabled} value={data.notes} onChange={(event) => change("notes", event.target.value)} placeholder="Belge hakkında notlar" /></label>
   </div>;

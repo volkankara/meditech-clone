@@ -58,7 +58,7 @@ export function ContractReviewPanel({ api, document, canWrite, ready, onRefresh,
   const review = reviews.find((item) => item.id === selected) ?? reviews[0];
   const report = review?.result ?? null;
   const stale = Boolean(review && review.versionId !== document.currentVersionId);
-  const locked = ["REVIEW", "ARCHIVED"].includes(document.status);
+  const locked = ["REVIEW", "CONTROL_PENDING", "APPROVAL_PENDING", "ARCHIVED", "CANCELLED"].includes(document.status);
 
   const load = useCallback(async () => {
     const result = await api<ReviewList>(`/api/dms/documents/${document.id}/contract-reviews`);

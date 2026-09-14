@@ -48,6 +48,7 @@ const systemSettingsSchema = z.object({
   defaultUserQuotaBytes: z.coerce.bigint().min(1024n ** 3n).max(1024n ** 4n),
   archiveEnabled: z.boolean(),
   publicSharingEnabled: z.boolean(),
+  separationOfDuties: z.boolean().default(true),
   storageWarningPercent: z.coerce.number().int().min(1).max(98),
   storageCriticalPercent: z.coerce.number().int().min(2).max(99),
 }).strict().refine((value) => value.storageWarningPercent < value.storageCriticalPercent, {
@@ -132,10 +133,11 @@ export async function managementRoutes(app: FastifyInstance, config: AppConfig, 
         space: { select: { name: true } },
       },
     });
-    const header = ["id", "zaman", "sonuc", "eylem", "aktor", "kullanici_adi", "ortak_alan", "nesne_turu", "nesne_id", "nesne_adi", "ip", "istek_id", "metadata"];
+    const header = ["id", "zaman", "sonuc", "eylem", "aktor", "kullanici_adi", "rol", "ortak_alan", "nesne_turu", "nesne_id", "nesne_adi", "belge_surumu", "onceki_durum", "yeni_durum", "gerekce", "vekalet_veren_id", "ip", "istek_id", "metadata"];
     const rows = items.map((item) => [
-      item.id, item.createdAt.toISOString(), item.outcome, item.action, item.user?.displayName, item.user?.username,
-      item.space?.name, item.objectType, item.objectId, item.objectName, item.ipAddress, item.requestId,
+      item.id, item.createdAt.toISOString(), item.outcome, item.action, item.user?.displayName, item.user?.username, item.actorRole,
+      item.space?.name, item.objectType, item.objectId, item.objectName, item.documentVersion, item.previousStatus, item.nextStatus, item.reason, item.onBehalfOfUserId,
+      item.ipAddress, item.requestId,
       item.metadata ? JSON.stringify(item.metadata) : "",
     ].map(csvCell).join(","));
     await writeAudit(request, { action: "AUDIT_EXPORTED", objectType: "audit", objectName: "Yönetim denetim kaydı CSV", metadata: { recordCount: items.length, filters: { action: query.action, userId: query.userId, spaceId: query.spaceId, outcome: query.outcome, from: query.from?.toISOString(), to: query.to?.toISOString() } } });
@@ -433,6 +435,7 @@ export async function managementRoutes(app: FastifyInstance, config: AppConfig, 
       defaultUserQuotaBytes: body.defaultUserQuotaBytes.toString(),
       archiveEnabled: body.archiveEnabled,
       publicSharingEnabled: body.publicSharingEnabled,
+      separationOfDuties: body.separationOfDuties,
       storageWarningPercent: body.storageWarningPercent,
       storageCriticalPercent: body.storageCriticalPercent,
     };

@@ -21,6 +21,7 @@
     "db:validate": "prisma validate",
     "admin:create": "tsx server/scripts/create-admin.ts",
     "seed:local": "tsx server/scripts/seed-local-personas.ts",
+    "seed:departments": "tsx server/scripts/seed-department-users.ts",
     "processors:prepare": "node scripts/prepare-processors.mjs",
     "stack:local": "node scripts/local-stack.mjs",
     "test:local": "node scripts/run-local-tests.mjs",
