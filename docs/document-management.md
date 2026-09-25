@@ -41,10 +41,10 @@ Ortak alan üyeliği bitleri belge izinlerine şöyle eşlenir (birimsiz alanlar
 | `EDIT` | `document.edit`, `document.submit`, `document.assign`, `document.revise`, `document.archive`, `document.delete_draft` (gizlilik yetkisi 3) |
 | `DELETE` | `document.delete_draft`, `document.cancel` |
 | `SHARE` | `document.share` |
-| `APPROVE` | `document.approve`, `document.reject`, `document.return`, `document.review`, `document.control`, `document.forward`, `document.view_confidential` (gizlilik yetkisi 4) |
+| `APPROVE` | `document.approve`, `document.reject`, `document.return`, `document.review`, `document.control`, `document.forward`, `document.transfer`, `document.view_confidential` (gizlilik yetkisi 4) |
 | Alan sahibi | tüm belge izinleri + `document.manage_access` (gizlilik yetkisi 5) |
 
-Saklama kilidi, yönlendirme kuralları ve Gmail alımı alan sahibine; departman kurulumu oturum açmış kullanıcıya (alanların sahibi olur) aittir. Kişisel alanlara (`PERSONAL`) üye eklenemez. Şirket içi (`COMPANY_PUBLIC`) alanlardaki belgeler görüntüleme kapsamındaki tüm aktif kullanıcılara açıktır; gizlilik seviyesi yine uygulanır.
+Saklama kilidi, yönlendirme kuralları ve Gmail alımı alan sahibine; departman kurulumu oturum açmış kullanıcıya (alanların sahibi olur) aittir. Kişisel alanlara (`PERSONAL`) üye eklenemez; yalnız departmanı kuran sistem yöneticisi, kontrol ve test için salt okunur denetim üyesi (`VIEWER`) olarak otomatik eklenir (`PERSONAL_SPACE_INSPECTOR_ADDED`). Şirket içi (`COMPANY_PUBLIC`) alanlardaki belgeler görüntüleme kapsamındaki tüm aktif kullanıcılara açıktır; gizlilik seviyesi yine uygulanır.
 
 ## Depolama ve dosya koruması
 
@@ -52,7 +52,7 @@ Saklama kilidi, yönlendirme kuralları ve Gmail alımı alan sahibine; departma
 - Dosya gezgini `.belge-merkezi` klasörünü listelemez; listeleme, indirme, klasör oluşturma, yeniden adlandırma, silme, upload oturumu ve public-link rotaları bu yolu `403 DOCUMENT_FOLDER_RESERVED` ile reddeder.
 - Yükleme sırası: dosya doğrulanır (uzantı, imza, DOCX yapısı, boyut) → Nextcloud'a yazılır → belge/sürüm/iş/denetim kayıtları tek transaction ile oluşturulur. Transaction başarısız olursa dosya geri alınır.
 - `uploadId` (UUID) verilirse aynı kimlik ve aynı içerikle tekrar yükleme yeni kayıt açmaz (`replayed: true`).
-- Belge kabul yönlendirmesi belgenin klasörünü hedef alanın Team Folder'ına WebDAV `MOVE` ile taşır; kota kullanımı kaynak alandan düşülüp hedefe eklenir. Veritabanı adımı başarısız olursa klasör geri taşınır.
+- Belge kabul yönlendirmesi ve departmanlar arası yönlendirme (`document.transfer`) belgenin klasörünü hedef alanın Team Folder'ına WebDAV `MOVE` ile taşır; kota kullanımı kaynak alandan düşülüp hedefe eklenir. Veritabanı adımı başarısız olursa klasör geri taşınır. Departmanlar arası yönlendirmede belge hedefte taslak olarak yeniden başlar (atanan kişi ve iş akışı adımı sıfırlanır); gerekçe zorunludur ve karar kaydı ile kaynak/hedef alanın denetim izine yazılır.
 
 ## Sınırlar
 
@@ -80,7 +80,8 @@ Tüm uçlar `/api/dms` altındadır, oturum ve (değiştirici isteklerde) CSRF t
 | `POST /documents/:id/processing` | `{ versionId, pages[], processor }` veya `{ versionId, error }` |
 | `POST /documents/:id/versions` (multipart `file`, `revision`) · `/metadata` · `/rollback` | Yeni sürüm türleri |
 | `POST /documents/:id/submit` · `/forward` · `/control` · `/decision` · `/return` · `/cancel` · `/revise` · `/archive` · `/restore` · `/hold` | İş akışı (`revision` zorunlu; ret/iade/iptal için `reason`) |
-| `POST /documents/:id/assign` · `GET /documents/:id/assignees` | Görev atama ve aday listesi |
+| `POST /documents/:id/assign` · `GET /documents/:id/assignees` | Görev atama ve aday listesi (belge kendisine atandığında onu görebilecek etkin kullanıcılar: birim rolleri, vekaletler, alan üyeleri, belge erişimi; `unit` alanıyla birime göre gruplanır) |
+| `POST /documents/:id/transfer` · `GET /documents/:id/transfer-targets` | Departmanlar arası yönlendirme (`revision`, `targetSpaceId`, zorunlu `reason`; uzman ve müdür): dosyalar hedef alanın klasörüne taşınır, kota aktarılır, belge hedefte taslak olarak yeniden başlar; karar ve iki denetim izi kaydı yazılır |
 | `GET/POST /documents/:id/comments` | Görüş ve notlar |
 | `GET/POST/DELETE /documents/:id/grants` | Belge bazlı özel erişim (`document.manage_access`) |
 | `DELETE /documents/:id` | Taslağı yumuşak silme (yalnız hazırlayan, iş akışına girmemiş) |
@@ -102,7 +103,8 @@ Belge detayı → "AI sözleşme incelemesi". Şirketin sözleşmedeki tam adı,
 
 - `POST /api/dms/departments` departman başına bir `SHARED` alan (department alanı dolu), bir `INTAKE` alan ve varsayılan kuralları (sözleşme→Hukuk, fatura→Finans, personel→İnsan Kaynakları, satın alma→Satın Alma, çizim→Teknik, sertifika/prosedür→Kalite) idempotent kurar. Her alan, çağıran kullanıcının kotasından ve `maxSharedSpacesPerUser` limitinden düşer.
 - Departman ortak alanına eklenen çalışan için `ensurePersonalSpace` en iyi çaba ile kişisel alan açar (2 GiB veya kalan kota; alan limiti/kota yetersizse `PERSONAL_SPACE_SKIPPED` denetim kaydı yazılır ve üyelik ekleme başarısız olmaz). Pilottan farklı olarak departman kurulumu, kuran kişi için otomatik kişisel alan açmaz.
-- Otomatik yönlendirme yalnız `automatic` kural, kural puanı ≥ 85, gizli olmayan ve personel belgesi olmayan belge, tüm sayfalar okunmuş (OCR güveni ≥ 80) ve hedefe `UPLOAD` yetkisi varsa çalışır; kişisel alanlara veya kabul alanlarına otomatik yönlendirme yapılmaz. Elle yönlendirmede hedefe yazma yetkisi ve tür seçimi zorunludur.
+- Sınıflandırma: `OPENAI_API_KEY` tanımlı ve sistem ayarı `aiClassification` (Ayarlar → "Belge kabulde yapay zekâ sınıflandırması", varsayılan açık) etkinse metin çıkarımı sonrası belge metninin ilk 12.000 karakteri `OPENAI_CLASSIFICATION_MODEL` ile katı JSON şemasında (tür, departman, 0-100 güven, gerekçe; `store:false`) sınıflandırılır (`server/dms/ai-classification.ts`); yanıt tür listesi ve departman adlarıyla doğrulanır. Anahtar yoksa, ayar kapalıysa veya sağlayıcı hata verirse kural tabanlı sınıflandırıcı (`classification.ts`) kullanılır ve `IntakeRecord.classifier` bunu (`ai` / `rules`) kaydeder. Kural yöneticinin politikasıdır: tür için kural varsa hedef odur ve model farklı bir departman önerirse otomatik yönlendirme durur (gerekçede her iki öneri görünür, kontrol gerekir); tür için kural yoksa modelin önerdiği departman hedef olarak önerilir ve elle onaylanır. Elle yönlendirmede model çağrılmaz.
+- Otomatik yönlendirme yalnız `automatic` kural, sınıflandırma puanı ≥ 85, gizli olmayan ve personel belgesi olmayan belge, tüm sayfalar okunmuş (OCR güveni ≥ 80) ve hedefe `UPLOAD` yetkisi varsa çalışır; kişisel alanlara veya kabul alanlarına otomatik yönlendirme yapılmaz. Elle yönlendirmede hedefe yazma yetkisi ve tür seçimi zorunludur.
 - Gmail: `.env` içinde `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`, `GMAIL_LABEL_ID`, `GMAIL_MAILBOX` ve `GMAIL_INTAKE_SPACE_ID` (belge kabul alanının UUID'si) tanımlanır. Alım, belge kabul ekranındaki düğmeyle veya ekran açıkken dakikalık kontrolle yapılır; ileti/ek kimliğinden türetilen belge kimliği tekrar alımı önler. Doğrulanamayan ekler atlanır ve raporlanır. Sürekli arka plan alımı ve Pub/Sub yoktur.
 
 ## Yapılandırma
@@ -111,6 +113,7 @@ Belge detayı → "AI sözleşme incelemesi". Şirketin sözleşmedeki tam adı,
 |---|---|
 | `DMS_MAX_DOCUMENT_BYTES` | Tek belge dosyası sınırı (1 MB – 200 MB, varsayılan 20 MB). Nginx `client_max_body_size` bu değerden büyük olmalıdır. |
 | `OPENAI_API_KEY`, `OPENAI_CONTRACT_MODEL` | Sözleşme incelemesi |
+| `OPENAI_API_KEY`, `OPENAI_CLASSIFICATION_MODEL` | Belge kabul yapay zekâ sınıflandırması (sistem ayarı `aiClassification` ile açılıp kapatılır) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`, `GMAIL_LABEL_ID`, `GMAIL_MAILBOX`, `GMAIL_INTAKE_SPACE_ID` | Gmail belge kabul |
 
 ## Kurulum
@@ -133,6 +136,6 @@ Belge detayı → "AI sözleşme incelemesi". Şirketin sözleşmedeki tam adı,
 - WebMCP araçları taşınmadı.
 - OCR yalnız tarayıcıda çalışır; sunucu kuyruğu/işçisi yoktur.
 - Belge kabul yönlendirmesi dosyaları fiziksel olarak hedef alanın Nextcloud klasörüne taşır (pilotta R2 anahtarı paylaşılıyordu).
-- Kişisel alanlar üyelik eklenince en iyi çaba ile açılır; kota veya alan limiti yetersizse atlanır.
+- Kişisel alanlar üyelik eklenince en iyi çaba ile açılır; kota veya alan limiti yetersizse atlanır. Yerel yığında `seed-department-users.ts` de her departman kullanıcısı için aynı yolla kişisel alan açar ve sistem yöneticisini denetim üyesi yapar.
 - Belge numarası ve arama alt dize tabanlıdır; anlamsal arama yoktur.
 - Kalıcı silme, süreye bağlı imha ve antivirüs taraması yoktur; saklama kilidi kayıt amaçlıdır.

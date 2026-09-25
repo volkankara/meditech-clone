@@ -13,6 +13,7 @@ export const permissionCatalog = [
   { key: "document.delete_draft", label: "Taslak silme", group: "Hazırlama", description: "İş akışına girmemiş taslağı siler (yumuşak silme)." },
   { key: "document.submit", label: "İş akışına gönderme", group: "İş akışı", description: "Belgeyi inceleme sürecine gönderir." },
   { key: "document.forward", label: "Havale etme", group: "İş akışı", description: "Belgeyi bir sonraki aşamaya veya ilgili personele yönlendirir." },
+  { key: "document.transfer", label: "Departmana yönlendirme", group: "İş akışı", description: "Belgeyi zorunlu gerekçeyle başka bir departmanın ortak alanına taşır; iş akışı hedef departmanda taslak olarak yeniden başlar." },
   { key: "document.assign", label: "Görev atama", group: "İş akışı", description: "Belge üzerinde sorumlu kişi atar." },
   { key: "document.comment", label: "Görüş/not ekleme", group: "İş akışı", description: "Belgeye açıklama, not veya görüş ekler." },
   { key: "document.review", label: "İnceleme", group: "İş akışı", description: "İnceleme aşamasında belgeyi değerlendirir ve görüş bildirir." },
@@ -95,6 +96,8 @@ export const documentActions = {
   delete: { permission: "document.delete_draft", statuses: ["DRAFT"] },
   submit: { permission: "document.submit", statuses: ["DRAFT", "RETURNED", "REJECTED", "IN_REVISION"] },
   forward: { permission: "document.forward", statuses: ["REVIEW", "CONTROL_PENDING"] },
+  // Onaylı, revizyondaki ve kapanmış belgeler departman değiştirmez; yönlendirme hedefte taslak olarak yeniden başlar.
+  transfer: { permission: "document.transfer", statuses: ["DRAFT", "REVIEW", "CONTROL_PENDING", "APPROVAL_PENDING", "RETURNED", "REJECTED"] },
   assign: { permission: "document.assign", statuses: ["DRAFT", "REVIEW", "CONTROL_PENDING", "APPROVAL_PENDING", "RETURNED", "REJECTED", "IN_REVISION"] },
   comment: { permission: "document.comment", statuses: [] },
   review: { permission: "document.review", statuses: ["REVIEW"] },
@@ -124,7 +127,7 @@ export const legacyPermissionMap: ReadonlyArray<{ bit: number; permissions: read
   { bit: 1 << 3, permissions: ["document.edit", "document.submit", "document.assign", "document.revise", "document.archive", "document.delete_draft"] },
   { bit: 1 << 4, permissions: ["document.delete_draft", "document.cancel"] },
   { bit: 1 << 5, permissions: ["document.share"] },
-  { bit: 1 << 6, permissions: ["document.approve", "document.reject", "document.return", "document.review", "document.control", "document.forward"] },
+  { bit: 1 << 6, permissions: ["document.approve", "document.reject", "document.return", "document.review", "document.control", "document.forward", "document.transfer"] },
 ];
 
 /** Eski bitlerden türeyen gizlilik yetkisi: sahip 5, onay biti 4, düzenleme biti 3, aksi halde 2 (birim içi). */
@@ -149,13 +152,13 @@ export const defaultRoles: ReadonlyArray<{ key: string; name: string; clearance:
   { key: "UZMAN", name: "Departman uzmanı", clearance: 3, permissions: [
     ["document.create", "UNIT"], ["document.view", "UNIT"], ["document.view_history", "UNIT"], ["document.download", "UNIT"], ["document.print", "UNIT"],
     ["document.edit", "UNIT"], ["document.delete_draft", "OWN"], ["document.submit", "UNIT"], ["document.forward", "UNIT"], ["document.assign", "UNIT"],
-    ["document.comment", "UNIT"], ["document.review", "UNIT"], ["document.control", "UNIT"], ["document.return", "UNIT"], ["document.revise", "UNIT"],
+    ["document.comment", "UNIT"], ["document.review", "UNIT"], ["document.control", "UNIT"], ["document.return", "UNIT"], ["document.revise", "UNIT"], ["document.transfer", "UNIT"],
   ] },
   { key: "MUDUR", name: "Departman müdürü", clearance: 4, permissions: [
     ["document.create", "UNIT"], ["document.view", "UNIT"], ["document.view_history", "UNIT"], ["document.view_confidential", "UNIT"], ["document.download", "UNIT"], ["document.print", "UNIT"],
     ["document.edit", "UNIT"], ["document.delete_draft", "OWN"], ["document.submit", "UNIT"], ["document.forward", "UNIT"], ["document.assign", "UNIT"],
     ["document.comment", "UNIT"], ["document.review", "UNIT"], ["document.control", "UNIT"], ["document.return", "UNIT"], ["document.approve", "UNIT"],
-    ["document.reject", "UNIT"], ["document.cancel", "UNIT"], ["document.revise", "UNIT"], ["document.archive", "UNIT"], ["document.share", "UNIT"], ["document.manage_access", "UNIT"],
+    ["document.reject", "UNIT"], ["document.cancel", "UNIT"], ["document.revise", "UNIT"], ["document.archive", "UNIT"], ["document.share", "UNIT"], ["document.manage_access", "UNIT"], ["document.transfer", "UNIT"],
   ] },
 ];
 
@@ -171,4 +174,5 @@ export const decisionActionLabels: Record<string, string> = {
   CANCEL: "İptal edildi",
   ARCHIVE: "Arşivlendi",
   RESTORE: "Arşivden çıkarıldı",
+  TRANSFER: "Başka departmana yönlendirildi",
 };

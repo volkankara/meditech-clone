@@ -1,7 +1,7 @@
 // Kullanıcının etkin yetkilerini (Subject) veritabanından derler: birim bazlı rol atamaları, kullanıcıya özel
 // istisnalar, aktif vekaletler, belge bazlı erişim kayıtları ve eski ortak alan üyeliği bitleri. Süresi dolmuş,
 // iptal edilmiş veya henüz başlamamış kayıtlar dikkate alınmaz; vekalet süresi bitince yetki kendiliğinden düşer.
-import type { SharedSpace, SpaceVisibility } from "@prisma/client";
+import type { AccessEffect, AccessScope, SharedSpace, SpaceVisibility, UserRole } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 import { effectivePermissions } from "../services/access.js";
 import { isPermissionKey, legacyClearance, legacyPermissionMap, type PermissionKey, type Scope } from "./catalog.js";
@@ -36,7 +36,7 @@ export function unitPath(units: UnitMap, unitId: string | null): string[] {
   return path;
 }
 
-function activeWindow(now: Date) {
+export function activeWindow(now: Date) {
   return { revokedAt: null, validFrom: { lte: now }, OR: [{ validUntil: null }, { validUntil: { gt: now } }] };
 }
 
@@ -116,7 +116,27 @@ export async function loadSubject(userId: string, options: SubjectOptions = {}):
       : Promise.resolve([]),
     loadUnits(),
   ]);
+  return assembleSubject(userId, { role: user?.role ?? null, assignments, overrides, delegations, documentGrants, units }, options.spaces);
+}
 
+type RoleRow = { key: string; name: string; clearance: number; permissions: Array<{ permission: string; scope: AccessScope }> };
+export type AssignmentRow = { roleId: string; unitId: string | null; validUntil: Date | null; role: RoleRow; unit: { id: string; name: string } | null };
+export type DelegationRow = { roleId: string; unitId: string | null; endsAt: Date; permissions: unknown; role: RoleRow; unit: { id: string; name: string } | null; fromUser: { id: string; displayName: string } };
+export type OverrideRow = { permission: string; scope: AccessScope; effect: AccessEffect; unitId: string | null; reason: string };
+export type DocumentGrantRow = { documentId: string; permissions: unknown; clearance: number };
+/** Subject derlemesi için etkin (süresi geçerli, iptal edilmemiş) ham kayıtlar; tek kullanıcı ya da toplu yükleme için. */
+export type SubjectRows = {
+  role: UserRole | null;
+  assignments: AssignmentRow[];
+  overrides: OverrideRow[];
+  delegations: DelegationRow[];
+  documentGrants: DocumentGrantRow[];
+  units: UnitMap;
+};
+
+/** Ham kayıtlardan Subject derler (saf fonksiyon); `loadSubject` ve toplu aday hesabı aynı kuralları buradan alır. */
+export function assembleSubject(userId: string, rows: SubjectRows, spaces?: Iterable<LegacySpaceAccess>): SubjectDetails {
+  const { assignments, overrides, delegations, documentGrants, units } = rows;
   const grants: Grant[] = [];
   const denials: Denial[] = [];
   const roles: SubjectRole[] = [];
@@ -163,11 +183,11 @@ export async function loadSubject(userId: string, options: SubjectOptions = {}):
     }
   }
 
-  if (options.spaces) grants.push(...legacyGrants(userId, options.spaces));
+  if (spaces) grants.push(...legacyGrants(userId, spaces));
 
   return {
     userId,
-    isSystemAdmin: user?.role === "SYSTEM_ADMIN",
+    isSystemAdmin: rows.role === "SYSTEM_ADMIN",
     grants,
     denials,
     roles,

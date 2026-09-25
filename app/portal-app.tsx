@@ -126,7 +126,7 @@ type ManagedUserDetail = ManagedUser & {
   activity: ActivityItem[];
 };
 type SystemStatus = { status: "operational" | "degraded"; services: { api: string; database: string; fileService: string }; counts: { users: number; spaces: number; activeUploads: number; sessions: number }; uptimeSeconds: number; environment: string; checkedAt: string };
-type PortalSettings = { sessionTtlHours: number; maxUploadSizeBytes: string; maxConcurrentUploads: number; maxSharedSpacesPerUser: number; defaultUserQuotaBytes: string; archiveEnabled: boolean; publicSharingEnabled: boolean; separationOfDuties?: boolean; storageWarningPercent: number; storageCriticalPercent: number };
+type PortalSettings = { sessionTtlHours: number; maxUploadSizeBytes: string; maxConcurrentUploads: number; maxSharedSpacesPerUser: number; defaultUserQuotaBytes: string; archiveEnabled: boolean; publicSharingEnabled: boolean; separationOfDuties?: boolean; aiClassification?: boolean; storageWarningPercent: number; storageCriticalPercent: number };
 type FileAction = { mode: "rename" | "delete"; file: DavFile };
 type SpaceTab = "files" | "documents" | "members" | "activity" | "shares" | "settings";
 type SpaceMember = { id: string; userId: string; role: "VIEWER" | "CONTRIBUTOR" | "EDITOR" | "REVIEWER" | "MANAGER" | "CUSTOM"; permissions: number; createdAt: string; user: { id: string; username: string; displayName: string; email?: string; status: "ACTIVE" | "DISABLED" } };
@@ -972,6 +972,7 @@ export function PortalApp() {
           archiveEnabled: form.get("archiveEnabled") === "on",
           publicSharingEnabled: form.get("publicSharingEnabled") === "on",
           separationOfDuties: form.get("separationOfDuties") === "on",
+          aiClassification: form.get("aiClassification") === "on",
           storageWarningPercent: form.get("storageWarningPercent"),
           storageCriticalPercent: form.get("storageCriticalPercent"),
         }),
@@ -1242,6 +1243,18 @@ export function PortalApp() {
   );
 }
 
+type DevLoginHint = { username: string; password: string; users?: Array<{ username: string; password: string }> };
+
+/** Yerel test kullanıcılarını kullanıcı adının nokta öncesi departman kısaltmasına göre gruplar (ör. hukuk.mudur → hukuk). */
+function groupDevUsers(users: Array<{ username: string; password: string }>): Array<{ label: string; users: Array<{ username: string; password: string }> }> {
+  const groups = new Map<string, Array<{ username: string; password: string }>>();
+  for (const user of users) {
+    const label = user.username.includes(".") ? user.username.slice(0, user.username.indexOf(".")) : "diğer";
+    groups.set(label, [...(groups.get(label) ?? []), user]);
+  }
+  return [...groups].map(([label, entries]) => ({ label, users: entries }));
+}
+
 const activityLabels: Record<string, string> = {
   DOCUMENT_FORWARDED: "Belge havale edildi",
   DOCUMENT_ASSIGNED: "Belge görevi atandı",
@@ -1323,12 +1336,15 @@ const activityLabels: Record<string, string> = {
   DOCUMENT_MANIFEST_EXPORTED: "Belge envanterini dışa aktardı",
   DOCUMENT_ROUTED_AUTOMATICALLY: "Belge otomatik yönlendirildi",
   DOCUMENT_ROUTED_MANUALLY: "Belgeyi elle yönlendirdi",
+  DOCUMENT_TRANSFERRED: "Belgeyi başka departmana yönlendirdi",
+  DOCUMENT_TRANSFER_RECEIVED: "Belge başka departmandan yönlendirildi",
   INTAKE_DOCUMENT_ROUTED: "Belge kabulden yönlendirildi",
   INTAKE_RULE_UPDATED: "Yönlendirme kuralını güncelledi",
   GMAIL_ATTACHMENTS_IMPORTED: "Gmail eklerini içe aldı",
   DEPARTMENTS_CONFIGURED: "Departman alanlarını yapılandırdı",
   PERSONAL_SPACE_CREATED: "Çalışan için kişisel alan açtı",
   PERSONAL_SPACE_SKIPPED: "Kişisel alan açılamadı",
+  PERSONAL_SPACE_INSPECTOR_ADDED: "Kişisel alana denetim üyesi (sistem yöneticisi) eklendi",
   CONTRACT_REVIEW_COMPLETED: "Sözleşme AI incelemesini tamamladı",
   CONTRACT_REVIEW_FAILED: "Sözleşme AI incelemesi başarısız oldu",
   CONTRACT_DRAFT_CREATED: "AI önerilerinden sözleşme taslağı oluşturdu",
@@ -1471,7 +1487,7 @@ function SystemView({ status, onRefresh }: { status: SystemStatus | null; onRefr
 function SettingsView({ api, notify, user, settings, dms, onRevokeSessions, onUpdateSystemSettings }: { api: ApiClient; notify: (kind: Notice["kind"], message: string) => void; user: User; settings: PortalSettings | null; dms: DmsSettings | null; onRevokeSessions: () => void; onUpdateSystemSettings: (event: FormEvent<HTMLFormElement>) => void }) {
   // Checkbox labels contain their visible text in the adjacent strong/small content block.
   // eslint-disable-next-line jsx-a11y/label-has-associated-control
-  return <section className="content"><PageTitle eyebrow="HESAP VE GÜVENLİK" title="Ayarlar" description={user.role === "SYSTEM_ADMIN" ? "Hesap güvenliğinizi ve platform politikalarını yönetin." : "Hesap bilgilerinizi ve aktif oturum güvenliğini yönetin."}/><div className="settings-grid"><article className="settings-card"><div className="settings-card-head"><span className="avatar settings-avatar">{initials(user.displayName)}</span><div><h2>{user.displayName}</h2><p>{user.email || user.username}</p></div></div><dl><div><dt>Rol</dt><dd>{user.role === "SYSTEM_ADMIN" ? "Sistem yöneticisi" : "Şirket kullanıcısı"}</dd></div><div><dt>Kullanıcı adı</dt><dd>{user.username}</dd></div><div><dt>Hesap kotası</dt><dd>{formatBytes(Number(user.quotaBytes))}</dd></div></dl></article><article className="settings-card"><h2>Oturum güvenliği</h2><p>Bu cihaz dışındaki açık oturumları güvenli şekilde sonlandırın.</p><button className="secondary-button danger-outline" onClick={onRevokeSessions}><LogOut size={16}/>Diğer oturumları kapat</button></article><MyDelegationsCard api={api} notify={notify} /><article className="settings-card"><h2>Sistem sınırları</h2>{settings ? <dl><div><dt>Oturum süresi</dt><dd>{settings.sessionTtlHours} saat</dd></div><div><dt>En büyük dosya</dt><dd>{formatBytes(Number(settings.maxUploadSizeBytes))}</dd></div><div><dt>Eşzamanlı yükleme</dt><dd>{settings.maxConcurrentUploads}</dd></div><div><dt>Dış paylaşım</dt><dd>{settings.publicSharingEnabled ? "Etkin" : "Kapalı"}</dd></div><div><dt>Arşiv</dt><dd>{settings.archiveEnabled ? "Etkin" : "Kapalı"}</dd></div></dl> : <p>Ayar bilgileri yükleniyor.</p>}</article><article className="settings-card"><h2>Belge Merkezi</h2><p>Belge yönetimi sınırları ve bağlı dış servisler.</p>{dms ? <dl><div><dt>Belge dosyası sınırı</dt><dd>{formatBytes(dms.maxDocumentBytes)}</dd></div><div><dt>Belge türleri</dt><dd>{dms.documentTypes.length} tür</dd></div><div><dt>Metin çıkarımı / OCR</dt><dd>Tarayıcıda · Türkçe, İngilizce</dd></div><div><dt>AI sözleşme incelemesi</dt><dd>{dms.contractReviewConfigured ? `Sunucu anahtarı · ${dms.contractModel}` : "İstek başına anahtar"}</dd></div><div><dt>Gmail belge kabul</dt><dd>{dms.gmailIntakeSpaceId ? "Bağlı" : "Bağlı değil"}</dd></div></dl> : <p>Belge Merkezi bilgileri yükleniyor.</p>}</article></div>{user.role === "SYSTEM_ADMIN" && settings && <form className="system-settings-form" onSubmit={onUpdateSystemSettings}><div className="panel-heading"><div><span className="eyebrow">PLATFORM POLİTİKALARI</span><h2>Sistem Ayarları</h2><p>Değişiklikler kalıcıdır, denetim izine yazılır ve yeni işlemlerde uygulanır.</p></div></div><div className="system-settings-fields"><label>Oturum süresi (saat)<input name="sessionTtlHours" type="number" min={1} max={168} required defaultValue={settings.sessionTtlHours}/></label><label>En büyük dosya (GB)<input name="maxUploadSizeGb" type="number" min={1} max={100} required defaultValue={Math.round(Number(settings.maxUploadSizeBytes) / 1024 ** 3)}/></label><label>Eşzamanlı yükleme<input name="maxConcurrentUploads" type="number" min={1} max={10} required defaultValue={settings.maxConcurrentUploads}/></label><label>Kullanıcı başına alan limiti<input name="maxSharedSpacesPerUser" type="number" min={1} max={100} required defaultValue={settings.maxSharedSpacesPerUser}/></label><label>Varsayılan kullanıcı kotası (GB)<input name="defaultUserQuotaGb" type="number" min={1} max={1024} required defaultValue={Math.round(Number(settings.defaultUserQuotaBytes) / 1024 ** 3)}/></label><label>Depolama uyarı eşiği (%)<input name="storageWarningPercent" type="number" min={1} max={98} required defaultValue={settings.storageWarningPercent}/></label><label>Depolama kritik eşiği (%)<input name="storageCriticalPercent" type="number" min={2} max={99} required defaultValue={settings.storageCriticalPercent}/></label><fieldset><legend>Özellik politikaları</legend><label className="setting-toggle"><input name="publicSharingEnabled" type="checkbox" defaultChecked={settings.publicSharingEnabled}/><span><strong>Dış paylaşım bağlantıları</strong><small>Yetkili alan kullanıcıları güvenli bağlantı oluşturabilir.</small></span></label><label className="setting-toggle"><input name="archiveEnabled" type="checkbox" defaultChecked={settings.archiveEnabled}/><span><strong>Arşiv işleri</strong><small>Uzun süreli saklama taleplerine izin ver.</small></span></label><label className="setting-toggle"><input name="separationOfDuties" type="checkbox" defaultChecked={settings.separationOfDuties ?? true}/><span><strong>Görev ayrılığı</strong><small>İş akışına bağlı belgelerde hazırlayan kişi nihai onayı veremez.</small></span></label></fieldset></div><div className="space-settings-actions"><button className="primary-button"><Check size={16}/>Sistem Ayarlarını Kaydet</button></div></form>}</section>;
+  return <section className="content"><PageTitle eyebrow="HESAP VE GÜVENLİK" title="Ayarlar" description={user.role === "SYSTEM_ADMIN" ? "Hesap güvenliğinizi ve platform politikalarını yönetin." : "Hesap bilgilerinizi ve aktif oturum güvenliğini yönetin."}/><div className="settings-grid"><article className="settings-card"><div className="settings-card-head"><span className="avatar settings-avatar">{initials(user.displayName)}</span><div><h2>{user.displayName}</h2><p>{user.email || user.username}</p></div></div><dl><div><dt>Rol</dt><dd>{user.role === "SYSTEM_ADMIN" ? "Sistem yöneticisi" : "Şirket kullanıcısı"}</dd></div><div><dt>Kullanıcı adı</dt><dd>{user.username}</dd></div><div><dt>Hesap kotası</dt><dd>{formatBytes(Number(user.quotaBytes))}</dd></div></dl></article><article className="settings-card"><h2>Oturum güvenliği</h2><p>Bu cihaz dışındaki açık oturumları güvenli şekilde sonlandırın.</p><button className="secondary-button danger-outline" onClick={onRevokeSessions}><LogOut size={16}/>Diğer oturumları kapat</button></article><MyDelegationsCard api={api} notify={notify} /><article className="settings-card"><h2>Sistem sınırları</h2>{settings ? <dl><div><dt>Oturum süresi</dt><dd>{settings.sessionTtlHours} saat</dd></div><div><dt>En büyük dosya</dt><dd>{formatBytes(Number(settings.maxUploadSizeBytes))}</dd></div><div><dt>Eşzamanlı yükleme</dt><dd>{settings.maxConcurrentUploads}</dd></div><div><dt>Dış paylaşım</dt><dd>{settings.publicSharingEnabled ? "Etkin" : "Kapalı"}</dd></div><div><dt>Arşiv</dt><dd>{settings.archiveEnabled ? "Etkin" : "Kapalı"}</dd></div></dl> : <p>Ayar bilgileri yükleniyor.</p>}</article><article className="settings-card"><h2>Belge Merkezi</h2><p>Belge yönetimi sınırları ve bağlı dış servisler.</p>{dms ? <dl><div><dt>Belge dosyası sınırı</dt><dd>{formatBytes(dms.maxDocumentBytes)}</dd></div><div><dt>Belge türleri</dt><dd>{dms.documentTypes.length} tür</dd></div><div><dt>Metin çıkarımı / OCR</dt><dd>Tarayıcıda · Türkçe, İngilizce</dd></div><div><dt>AI sözleşme incelemesi</dt><dd>{dms.contractReviewConfigured ? `Sunucu anahtarı · ${dms.contractModel}` : "İstek başına anahtar"}</dd></div><div><dt>Gmail belge kabul</dt><dd>{dms.gmailIntakeSpaceId ? "Bağlı" : "Bağlı değil"}</dd></div></dl> : <p>Belge Merkezi bilgileri yükleniyor.</p>}</article></div>{user.role === "SYSTEM_ADMIN" && settings && <form className="system-settings-form" onSubmit={onUpdateSystemSettings}><div className="panel-heading"><div><span className="eyebrow">PLATFORM POLİTİKALARI</span><h2>Sistem Ayarları</h2><p>Değişiklikler kalıcıdır, denetim izine yazılır ve yeni işlemlerde uygulanır.</p></div></div><div className="system-settings-fields"><label>Oturum süresi (saat)<input name="sessionTtlHours" type="number" min={1} max={168} required defaultValue={settings.sessionTtlHours}/></label><label>En büyük dosya (GB)<input name="maxUploadSizeGb" type="number" min={1} max={100} required defaultValue={Math.round(Number(settings.maxUploadSizeBytes) / 1024 ** 3)}/></label><label>Eşzamanlı yükleme<input name="maxConcurrentUploads" type="number" min={1} max={10} required defaultValue={settings.maxConcurrentUploads}/></label><label>Kullanıcı başına alan limiti<input name="maxSharedSpacesPerUser" type="number" min={1} max={100} required defaultValue={settings.maxSharedSpacesPerUser}/></label><label>Varsayılan kullanıcı kotası (GB)<input name="defaultUserQuotaGb" type="number" min={1} max={1024} required defaultValue={Math.round(Number(settings.defaultUserQuotaBytes) / 1024 ** 3)}/></label><label>Depolama uyarı eşiği (%)<input name="storageWarningPercent" type="number" min={1} max={98} required defaultValue={settings.storageWarningPercent}/></label><label>Depolama kritik eşiği (%)<input name="storageCriticalPercent" type="number" min={2} max={99} required defaultValue={settings.storageCriticalPercent}/></label><fieldset><legend>Özellik politikaları</legend><label className="setting-toggle"><input name="publicSharingEnabled" type="checkbox" defaultChecked={settings.publicSharingEnabled}/><span><strong>Dış paylaşım bağlantıları</strong><small>Yetkili alan kullanıcıları güvenli bağlantı oluşturabilir.</small></span></label><label className="setting-toggle"><input name="archiveEnabled" type="checkbox" defaultChecked={settings.archiveEnabled}/><span><strong>Arşiv işleri</strong><small>Uzun süreli saklama taleplerine izin ver.</small></span></label><label className="setting-toggle"><input name="separationOfDuties" type="checkbox" defaultChecked={settings.separationOfDuties ?? true}/><span><strong>Görev ayrılığı</strong><small>İş akışına bağlı belgelerde hazırlayan kişi nihai onayı veremez.</small></span></label><label className="setting-toggle"><input name="aiClassification" type="checkbox" defaultChecked={settings.aiClassification ?? true}/><span><strong>Belge kabulde yapay zekâ sınıflandırması</strong><small>Sunucuda OPENAI_API_KEY tanımlıysa belge türü ve departman önerisi modelden alınır; kapalıysa anahtar kelime kuralları kullanılır.</small></span></label></fieldset></div><div className="space-settings-actions"><button className="primary-button"><Check size={16}/>Sistem Ayarlarını Kaydet</button></div></form>}</section>;
 }
 
 function ServiceCard({ icon, name, value }: { icon: React.ReactNode; name: string; value: string }) {
@@ -1526,7 +1542,8 @@ function LoginScreen({ onSubmit, onReset, error, success, connectionError }: { o
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [resetMode, setResetMode] = useState(false);
   // Yerel geliştirme yığını giriş ipucu: API yalnız geliştirme modunda döndürür; üretimde 404 alınır ve kutu çizilmez.
-  const [devHint, setDevHint] = useState<{ username: string; password: string } | null>(null);
+  const [devHint, setDevHint] = useState<DevLoginHint | null>(null);
+  const [devUser, setDevUser] = useState("");
   const formRef = useRef<HTMLFormElement>(null);
   const usernameRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
@@ -1534,7 +1551,7 @@ function LoginScreen({ onSubmit, onReset, error, success, connectionError }: { o
   useEffect(() => {
     let active = true;
     void fetch("/api/auth/dev-login-hint", { credentials: "include" })
-      .then((response) => response.ok ? response.json() as Promise<{ username: string; password: string }> : null)
+      .then((response) => response.ok ? response.json() as Promise<DevLoginHint> : null)
       .then((hint) => { if (active && hint?.username && hint.password) setDevHint(hint); })
       .catch(() => undefined);
     return () => { active = false; };
@@ -1545,6 +1562,14 @@ function LoginScreen({ onSubmit, onReset, error, success, connectionError }: { o
     usernameRef.current.value = devHint.username;
     passwordRef.current.value = devHint.password;
     // Alanlar doldurulduktan sonra normal giriş akışı tetiklenir; hata ve bekleme durumları aynı yoldan işlenir.
+    formRef.current.requestSubmit();
+  };
+
+  const loginAsDevUser = () => {
+    const entry = devHint?.users?.find((user) => user.username === devUser);
+    if (!entry || !formRef.current || !usernameRef.current || !passwordRef.current) return;
+    usernameRef.current.value = entry.username;
+    passwordRef.current.value = entry.password;
     formRef.current.requestSubmit();
   };
 
@@ -1619,6 +1644,11 @@ function LoginScreen({ onSubmit, onReset, error, success, connectionError }: { o
                 <small>Yalnız yerel geliştirme yığınında görünür.</small>
               </div>
               <button type="button" className="dev-login-hint-button" onClick={loginAsDevAdmin}>Test yöneticisiyle oturum aç <ChevronRight size={16}/></button>
+              {devHint.users && devHint.users.length > 0 && <div className="dev-login-hint-users">
+                <label>Departman test kullanıcısı<select value={devUser} onChange={(event) => setDevUser(event.target.value)}><option value="">Kullanıcı seçin</option>{groupDevUsers(devHint.users).map((group) => <optgroup key={group.label} label={group.label}>{group.users.map((user) => <option key={user.username} value={user.username}>{user.username}</option>)}</optgroup>)}</select></label>
+                {devUser && <small>Parola <code>{devHint.users.find((user) => user.username === devUser)?.password}</code></small>}
+                <button type="button" className="dev-login-hint-button" disabled={!devUser} onClick={loginAsDevUser}>Seçili kullanıcıyla oturum aç <ChevronRight size={16}/></button>
+              </div>}
             </div>}
           </>}
           {error && <div className="form-error" role="alert">{error}</div>}

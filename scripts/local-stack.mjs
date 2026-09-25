@@ -92,6 +92,18 @@ export function stackEnvironment(options = {}) {
   };
 }
 
+/** Departman seed'inin yazdığı kimlik dosyasından giriş ekranı için [{ username, password }] listesi (JSON metni); dosya yoksa boş liste. */
+function departmentLoginHints() {
+  const credentialsPath = path.join(projectRoot, ".local", "department-user-credentials.json");
+  if (!existsSync(credentialsPath)) return "[]";
+  try {
+    const entries = Object.entries(JSON.parse(readFileSync(credentialsPath, "utf8")));
+    return JSON.stringify(entries.filter(([, password]) => typeof password === "string").map(([username, password]) => ({ username, password })));
+  } catch {
+    return "[]";
+  }
+}
+
 const logDirectory = path.join(projectRoot, ".local", "logs");
 const nextcloudStatePath = path.join(projectRoot, ".local", "fake-nextcloud-state.json");
 
@@ -277,6 +289,8 @@ export async function startStack(options = {}) {
       await runStep("departments", [cli.tsx, "server/scripts/seed-department-users.ts"], env, { echo: settings.echo });
       say(`Tek test yöneticisi (${settings.adminUsername}), yerel personalar ve departman kullanıcıları hazır`);
     }
+    // Departman test kullanıcılarının kimlikleri giriş ekranındaki yerel test kutusunda listelenir (yalnız yerel yığın).
+    env.DEV_LOGIN_HINT_USERS = departmentLoginHints();
 
     processes.api = startProcess("api", [cli.tsx, "server/index.ts"], env);
     await waitForProcessHttp(processes.api, `http://127.0.0.1:${settings.apiPort}/readyz`, 60_000);

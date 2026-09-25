@@ -97,7 +97,7 @@ export async function intakeRoutes(app: FastifyInstance, config: AppConfig, next
     if (access.space.kind !== "INTAKE") throw notFound("Belge kabul alanı bulunamadı.");
     const document = await prisma.document.findFirst({ where: { id: body.documentId, spaceId: id }, select: { id: true } });
     if (!document) throw notFound("Belge bulunamadı.");
-    return classifyAndRoute(storage, request, auth.userId, body.documentId, body.targetSpaceId && body.type ? { targetSpaceId: body.targetSpaceId, type: body.type } : undefined);
+    return classifyAndRoute(storage, config, request, auth.userId, body.documentId, body.targetSpaceId && body.type ? { targetSpaceId: body.targetSpaceId, type: body.type } : undefined);
   });
 
   app.post("/api/dms/intake/:id/gmail", {

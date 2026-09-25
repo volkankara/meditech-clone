@@ -27,8 +27,16 @@ test("geliştirme modunda giriş ipucu yalnız iki değer de tanımlıysa döner
   assert.equal(devLoginHint(loadConfig({ ...baseEnv, DEV_LOGIN_HINT_USERNAME: "admin" })), null);
   assert.deepEqual(
     devLoginHint(loadConfig({ ...baseEnv, DEV_LOGIN_HINT_USERNAME: "admin", DEV_LOGIN_HINT_PASSWORD: "LocalAdmin!2026Start" })),
-    { username: "admin", password: "LocalAdmin!2026Start" },
+    { username: "admin", password: "LocalAdmin!2026Start", users: [] },
   );
+});
+
+test("departman test kullanıcıları listesi JSON'dan çözülür; bozuk veya eksik değer boş listedir", () => {
+  const base = { ...baseEnv, DEV_LOGIN_HINT_USERNAME: "admin", DEV_LOGIN_HINT_PASSWORD: "LocalAdmin!2026Start" };
+  const users = JSON.stringify([{ username: "hukuk.mudur", password: "Parola!2026Test" }, { username: "eksik" }, "metin"]);
+  assert.deepEqual(devLoginHint(loadConfig({ ...base, DEV_LOGIN_HINT_USERS: users }))?.users, [{ username: "hukuk.mudur", password: "Parola!2026Test" }]);
+  assert.deepEqual(devLoginHint(loadConfig({ ...base, DEV_LOGIN_HINT_USERS: "{bozuk" }))?.users, []);
+  assert.equal(loadConfig({ ...base, NODE_ENV: "production", DEV_LOGIN_HINT_USERS: users }).DEV_LOGIN_HINT_USERS, undefined);
 });
 
 test("üretimde giriş ipucu tanımlı olsa bile yok sayılır", () => {

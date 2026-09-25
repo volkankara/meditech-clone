@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, Archive, ArrowDownToLine, ArrowUpRight, Ban, CheckCircle2, ClipboardCheck, CornerUpLeft, FilePen, History, KeyRound, LoaderCircle, LockKeyhole, MessageSquare, Plus, Send, ShieldCheck, Sparkles, Trash2, UserCheck, X } from "lucide-react";
+import { Activity, Archive, ArrowDownToLine, ArrowUpRight, Ban, Building2, CheckCircle2, ClipboardCheck, CornerUpLeft, FilePen, History, KeyRound, LoaderCircle, LockKeyhole, MessageSquare, Plus, Send, ShieldCheck, Sparkles, Trash2, UserCheck, X } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { EmptyPanel, errorMessage, formatBytes, formatDate, formatDateTime, useModalFocus, type ApiClient, type NoticeKind } from "../portal-ui";
 import { ContractReviewPanel } from "./contract-review";
@@ -32,11 +32,32 @@ import {
   type MetadataSuggestions,
   type PageRow,
   type RoutingResult,
+  type TransferTarget,
 } from "./shared";
 
 type DetailTab = "preview" | "metadata" | "versions" | "history" | "comments" | "contract" | "activity" | "access";
 type ReasonMode = "reject" | "return" | "cancel" | "revise" | null;
 type PickerMode = "assign" | "forward" | null;
+type CandidateGroup = { label: string | null; items: AssigneeCandidate[] };
+
+/** Adayları sunucunun sırasıyla birime göre gruplar; birimi olmayanlar (alan üyesi, belge erişimi) son grupta toplanır. Hiç birim yoksa düz liste. */
+function groupCandidates(candidates: AssigneeCandidate[]): CandidateGroup[] {
+  if (!candidates.some((candidate) => candidate.unit)) return [{ label: null, items: candidates }];
+  const groups = new Map<string, AssigneeCandidate[]>();
+  const others: AssigneeCandidate[] = [];
+  for (const candidate of candidates) {
+    if (!candidate.unit) {
+      others.push(candidate);
+      continue;
+    }
+    groups.set(candidate.unit, [...(groups.get(candidate.unit) ?? []), candidate]);
+  }
+  const result: CandidateGroup[] = [...groups].map(([label, items]) => ({ label, items }));
+  if (others.length) result.push({ label: "Diğer kullanıcılar", items: others });
+  return result;
+}
+
+const candidateOption = (candidate: AssigneeCandidate) => <option key={candidate.id} value={candidate.id}>{candidate.displayName} · {candidate.roles.join(", ") || candidate.username}</option>;
 
 export const activityLabels: Record<string, string> = {
   DOCUMENT_CREATED: "Belge yüklendi",
@@ -66,6 +87,8 @@ export const activityLabels: Record<string, string> = {
   DOCUMENT_ACCESS_REVOKED: "Belge erişimi kaldırıldı",
   DOCUMENT_ROUTED_AUTOMATICALLY: "Otomatik yönlendirildi",
   DOCUMENT_ROUTED_MANUALLY: "Elle yönlendirildi",
+  DOCUMENT_TRANSFERRED: "Başka departmana yönlendirildi",
+  DOCUMENT_TRANSFER_RECEIVED: "Başka departmandan yönlendirildi",
   CONTRACT_REVIEW_COMPLETED: "Sözleşme AI incelemesi tamamlandı",
   CONTRACT_REVIEW_FAILED: "Sözleşme AI incelemesi başarısız",
   CONTRACT_DRAFT_CREATED: "AI önerilerinden taslak oluşturuldu",
@@ -113,6 +136,10 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
   const [candidates, setCandidates] = useState<AssigneeCandidate[] | null>(null);
   const [pickedUser, setPickedUser] = useState("");
   const [pickNote, setPickNote] = useState("");
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [transferTargets, setTransferTargets] = useState<TransferTarget[] | null>(null);
+  const [transferTarget, setTransferTarget] = useState("");
+  const [transferReason, setTransferReason] = useState("");
   const [versionOpen, setVersionOpen] = useState(false);
   const [versionFile, setVersionFile] = useState<File | null>(null);
   const [previewPage, setPreviewPage] = useState(startPage);
@@ -185,6 +212,9 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
     setPicker(null);
     setPickedUser("");
     setPickNote("");
+    setTransferOpen(false);
+    setTransferTarget("");
+    setTransferReason("");
   };
 
   // Bildirim metni sabit önekle başlar (uçtan uca testler ve kullanıcı alışkanlığı); ayrıntı işlemle değişir.
@@ -223,6 +253,28 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
     } else if (picker === "forward") {
       void transition("forward", { targetUserId: pickedUser || undefined, reason: pickNote }, "Belge bir sonraki aşamaya havale edildi.");
     }
+  };
+
+  const openTransfer = () => {
+    closeForms();
+    setTransferOpen(true);
+    if (transferTargets === null) {
+      api<TransferTarget[]>(`/api/dms/documents/${id}/transfer-targets`).then(setTransferTargets).catch((error) => setMessage(errorMessage(error)));
+    }
+  };
+
+  // Yönlendirme sonrası belge başka departmanın alanındadır ve çoğu zaman artık görünmez; pencere kapatılıp liste yenilenir.
+  const submitTransfer = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!document || !transferTarget || !transferReason.trim()) return;
+    const targetName = transferTargets?.find((target) => target.id === transferTarget)?.name ?? "hedef departman";
+    void run(async () => {
+      await postJson(api, `/api/dms/documents/${id}/transfer`, { revision: document.revision, targetSpaceId: transferTarget, reason: transferReason });
+      closeForms();
+      notify("success", `Belge "${targetName}" alanına yönlendirildi; iş akışı hedef departmanda taslak olarak yeniden başlar.`);
+      await onChanged();
+      onClose();
+    });
   };
 
   const deleteDraft = () => run(async () => {
@@ -323,6 +375,7 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
       });
       setGrantForm({ userId: "", permissions: new Set(["document.view", "document.download"]), clearance: "3", expiresAt: "", reason: "" });
       await load();
+      setCandidates(null); // Yeni erişim verilen kişi görev atama listesine girer; liste bir sonraki açılışta yenilenir.
       notify("success", "Belge erişimi verildi.");
     });
   };
@@ -330,6 +383,7 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
   const revokeGrant = (grantId: string) => run(async () => {
     await api(`/api/dms/documents/${id}/grants/${grantId}`, { method: "DELETE" });
     await load();
+    setCandidates(null);
     notify("success", "Belge erişimi kaldırıldı.");
   });
 
@@ -360,6 +414,7 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
           {can("reject") && <button type="button" className="secondary-button" disabled={busy} onClick={() => { setReasonMode(reasonMode === "reject" ? null : "reject"); setReason(""); }}>Reddet</button>}
           {can("return") && <button type="button" className="secondary-button" disabled={busy} onClick={() => { setReasonMode(reasonMode === "return" ? null : "return"); setReason(""); }}><CornerUpLeft size={15} />İade et</button>}
           {can("assign") && <button type="button" className="secondary-button" disabled={busy} onClick={() => openPicker("assign")}><UserCheck size={15} />Görev ata</button>}
+          {can("transfer") && <button type="button" className="secondary-button" disabled={busy} onClick={openTransfer}><Building2 size={15} />Departmana yönlendir</button>}
           {can("revise") && <button type="button" className="secondary-button" disabled={busy} onClick={() => { setReasonMode(reasonMode === "revise" ? null : "revise"); setReason(""); }}><FilePen size={15} />Revizyon oluştur</button>}
           {can("cancel") && <button type="button" className="secondary-button" disabled={busy} onClick={() => { setReasonMode(reasonMode === "cancel" ? null : "cancel"); setReason(""); }}><Ban size={15} />İptal et</button>}
           {can("archive") && <button type="button" className="secondary-button" disabled={busy} onClick={() => void transition("archive", {}, "Belge arşivlendi.")}><Archive size={15} />Arşivle</button>}
@@ -369,9 +424,14 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
         </div>
         {reasonMode && <form className="dms-inline-form" onSubmit={submitReason}><label>{reasonTitles[reasonMode].title}<textarea className="dms-textarea" required={reasonTitles[reasonMode].required} maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} placeholder={reasonTitles[reasonMode].hint} /><small>{reasonTitles[reasonMode].hint}</small></label><div className="dms-inline-actions"><button type="button" className="secondary-button" onClick={closeForms}>Vazgeç</button><button type="submit" className={reasonMode === "revise" ? "primary-button" : "danger-button"} disabled={busy}>{reasonTitles[reasonMode].submit}</button></div></form>}
         {picker && <form className="dms-inline-form" onSubmit={submitPicker}>
-          <label>{picker === "assign" ? "Görevi üstlenecek kişi" : "Bir sonraki aşamada görevli kişi (isteğe bağlı)"}<select className="dms-select" value={pickedUser} required={picker === "assign"} onChange={(event) => setPickedUser(event.target.value)}><option value="">{candidates === null ? "Adaylar alınıyor…" : picker === "assign" ? "Kişi seçin" : "Belirli bir kişi atama"}</option>{(candidates ?? []).map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.displayName} · {candidate.roles.join(", ") || candidate.username}</option>)}</select><small>{picker === "assign" ? "Seçilen kişi belgeyi görebilmelidir; atama denetim izine yazılır." : "Havale belgeyi bir sonraki iş akışı adımına taşır; kişi seçilmezse adımdaki tüm yetkililer görebilir."}</small></label>
+          <label>{picker === "assign" ? "Görevi üstlenecek kişi" : "Bir sonraki aşamada görevli kişi (isteğe bağlı)"}<select className="dms-select" value={pickedUser} required={picker === "assign"} onChange={(event) => setPickedUser(event.target.value)}><option value="">{candidates === null ? "Adaylar alınıyor…" : candidates.length === 0 ? "Atanabilir kullanıcı yok" : picker === "assign" ? "Kişi seçin" : "Belirli bir kişi atama"}</option>{groupCandidates(candidates ?? []).map((group) => group.label ? <optgroup key={group.label} label={group.label}>{group.items.map(candidateOption)}</optgroup> : group.items.map(candidateOption))}</select><small>{candidates?.length === 0 ? "Bu belgeyi görebilecek atanabilir kullanıcı bulunamadı. Erişim sekmesinden belge erişimi verin ya da kullanıcıya bir birim rolü atayın." : picker === "assign" ? "Seçilen kişi belgeyi görebilmelidir; atama denetim izine yazılır." : "Havale belgeyi bir sonraki iş akışı adımına taşır; kişi seçilmezse adımdaki tüm yetkililer görebilir."}</small></label>
           <label>Not<textarea className="dms-textarea" maxLength={1000} value={pickNote} onChange={(event) => setPickNote(event.target.value)} placeholder="Görev veya havale notu" /></label>
-          <div className="dms-inline-actions"><button type="button" className="secondary-button" onClick={closeForms}>Vazgeç</button><button type="submit" className="primary-button" disabled={busy}>{picker === "assign" ? "Görevi ata" : "Havale et"}</button></div>
+          <div className="dms-inline-actions"><button type="button" className="secondary-button" onClick={closeForms}>Vazgeç</button><button type="submit" className="primary-button" disabled={busy || (picker === "assign" && !candidates?.length)}>{picker === "assign" ? "Görevi ata" : "Havale et"}</button></div>
+        </form>}
+        {transferOpen && <form className="dms-inline-form" onSubmit={submitTransfer}>
+          <label>Hedef departman<select className="dms-select" required value={transferTarget} onChange={(event) => setTransferTarget(event.target.value)}><option value="">{transferTargets === null ? "Departmanlar alınıyor…" : transferTargets.length === 0 ? "Yönlendirilebilecek departman yok" : "Departman seçin"}</option>{(transferTargets ?? []).map((target) => <option key={target.id} value={target.id}>{target.name}{target.unit && target.unit !== target.name ? ` · ${target.unit}` : ""}</option>)}</select><small>Belge ve dosyaları hedef departmanın ortak alanına taşınır; iş akışı orada taslak olarak yeniden başlar, mevcut atama ve adım bilgisi sıfırlanır.</small></label>
+          <label>Yönlendirme gerekçesi<textarea className="dms-textarea" required maxLength={1000} value={transferReason} onChange={(event) => setTransferReason(event.target.value)} placeholder="Belge neden bu departmana yönlendiriliyor? Gerekçe zorunludur ve denetim izine yazılır." /></label>
+          <div className="dms-inline-actions"><button type="button" className="secondary-button" onClick={closeForms}>Vazgeç</button><button type="submit" className="primary-button" disabled={busy || !transferTarget || !transferReason.trim()}>Departmana yönlendir</button></div>
         </form>}
         {versionOpen && <form className="dms-inline-form" onSubmit={uploadVersion}><label>Yeni dosya sürümü<input className="dms-input" type="file" required accept={settings?.accept ?? fallbackAccept} onChange={(event) => setVersionFile(event.target.files?.[0] ?? null)} /><small>Önceki dosya korunur. Yeni sürüm {document.status === "IN_REVISION" ? "revizyon sürümü" : "taslak"} olarak eklenir ve metin çıkarımı tarayıcıda çalışır. En fazla {formatBytes(settings?.maxDocumentBytes ?? 20 * 1024 * 1024)}.</small></label><div className="dms-inline-actions"><button type="button" className="secondary-button" onClick={() => setVersionOpen(false)}>Vazgeç</button><button type="submit" className="primary-button" disabled={busy || !versionFile}>Sürümü yükle ve işle</button></div></form>}
         {document.releasedVersionId && document.releasedVersionId !== document.currentVersionId && <InlineNotice kind="info">Yeni {document.status === "IN_REVISION" ? "revizyon" : "taslak"} üzerinde çalışılıyor. Önceki onaylı sürüm, Sürümler bölümünde korunuyor. Onaylı sürüm değiştirilemez.</InlineNotice>}

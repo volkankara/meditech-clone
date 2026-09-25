@@ -111,6 +111,7 @@ enum DocumentDecisionAction {
   CANCEL
   ARCHIVE
   RESTORE
+  TRANSFER
 }
 
 // Yetkilendirme: izin kapsamları, istisna etkisi ve belge görüşü türleri.
@@ -560,6 +561,8 @@ model IntakeRecord {
   predictedType String       @default("Diğer") @db.VarChar(80)
   confidence    Int          @default(0)
   reason        String       @default("") @db.VarChar(500)
+  // Tahmini üreten yöntem: "ai" (model) veya "rules" (anahtar kelime kuralları).
+  classifier    String       @default("rules") @db.VarChar(16)
   status        IntakeStatus @default(PENDING)
   targetSpaceId String?      @db.Uuid
   createdAt     DateTime     @default(now())

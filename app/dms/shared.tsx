@@ -13,6 +13,8 @@ export type DmsSettings = {
   gmailIntakeSpaceId: string | null;
   confidentialityLevels?: Array<{ value: Confidentiality; label: string; rank: number }>;
   separationOfDuties?: boolean;
+  /** Belge kabul yapay zekâ sınıflandırması: anahtar tanımlı mı, ayar açık mı, hangi model. */
+  aiClassification?: { configured: boolean; enabled: boolean; model: string };
 };
 
 export type SpaceKind = "SHARED" | "PERSONAL" | "INTAKE";
@@ -30,12 +32,12 @@ export type SpaceOption = {
 export type DocumentStatus = "DRAFT" | "REVIEW" | "CONTROL_PENDING" | "APPROVAL_PENDING" | "APPROVED" | "REJECTED" | "RETURNED" | "IN_REVISION" | "CANCELLED" | "ARCHIVED";
 export type Confidentiality = "PUBLIC" | "INTERNAL" | "RESTRICTED" | "CONFIDENTIAL" | "TOP_SECRET";
 type ProcessingStatus = "QUEUED" | "PROCESSING" | "READY" | "FAILED";
-type DecisionAction = "SUBMIT" | "FORWARD" | "ASSIGN" | "CONTROL" | "APPROVE" | "REJECT" | "RETURN" | "REVISE" | "CANCEL" | "ARCHIVE" | "RESTORE";
+type DecisionAction = "SUBMIT" | "FORWARD" | "ASSIGN" | "CONTROL" | "APPROVE" | "REJECT" | "RETURN" | "REVISE" | "CANCEL" | "ARCHIVE" | "RESTORE" | "TRANSFER";
 
 /** Sunucunun izin verdiği belge işlemleri; arayüz düğmeleri yalnız bu listeye bağlanır (server/access/catalog.ts). */
 export type DocumentActionKey =
   | "view" | "view_history" | "download" | "print" | "edit" | "delete" | "submit" | "forward" | "assign" | "comment"
-  | "review" | "control" | "return" | "approve" | "reject" | "cancel" | "revise" | "archive" | "restore" | "share" | "manage_access";
+  | "review" | "control" | "return" | "approve" | "reject" | "cancel" | "revise" | "archive" | "restore" | "share" | "manage_access" | "transfer";
 
 export type DocumentMetadata = {
   title: string;
@@ -115,13 +117,18 @@ export type AccessSummary = {
   roles: AccessRoleView[];
   workflow: WorkflowView;
 };
-export type AssigneeCandidate = { id: string; username: string; displayName: string; roles: string[] };
+/** Departmanlar arası yönlendirme hedefi (`GET /api/dms/documents/:id/transfer-targets`). */
+export type TransferTarget = { id: string; name: string; department: string | null; unit: string | null };
+/** Görev atama / havale adayı; `unit` gruplama için birim adıdır (birimsiz adaylarda null, kullanıcı dizininde yok). */
+export type AssigneeCandidate = { id: string; username: string; displayName: string; roles: string[]; unit?: string | null };
 export type IntakeRecordRow = {
   id: string;
   source: "UPLOAD" | "GMAIL";
   predictedType: string;
   confidence: number;
   reason: string;
+  /** Tahmini üreten yöntem: model ("ai") veya anahtar kelime kuralları ("rules"). */
+  classifier?: "ai" | "rules";
   status: "PENDING" | "NEEDS_REVIEW" | "ROUTED";
   targetSpaceId: string | null;
   targetSpace?: { id: string; name: string } | null;
@@ -209,6 +216,7 @@ export const decisionLabels: Record<DecisionAction, string> = {
   CANCEL: "İptal edildi",
   ARCHIVE: "Arşivlendi",
   RESTORE: "Arşivden çıkarıldı",
+  TRANSFER: "Başka departmana yönlendirildi",
 };
 export const confidentialityLabels: Record<Confidentiality, string> = { PUBLIC: "Genel", INTERNAL: "Birim içi", RESTRICTED: "Kısıtlı", CONFIDENTIAL: "Gizli", TOP_SECRET: "Çok gizli" };
 export const confidentialityOptions: Array<{ value: Confidentiality; label: string; hint: string }> = [
@@ -240,6 +248,7 @@ export const actionLabels: Record<DocumentActionKey, string> = {
   restore: "Arşivden çıkar",
   share: "Paylaş",
   manage_access: "Erişimi yönet",
+  transfer: "Departmana yönlendir",
 };
 export const intakeStatusLabels: Record<IntakeRecordRow["status"], string> = { PENDING: "Metin çıkarımı bekliyor", NEEDS_REVIEW: "Kontrol gerekli", ROUTED: "Yönlendirildi" };
 

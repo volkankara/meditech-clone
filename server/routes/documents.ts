@@ -2,6 +2,7 @@ import { Readable } from "node:stream";
 import type { MultipartFile, MultipartValue } from "@fastify/multipart";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { assigneeCandidates } from "../access/assignees.js";
 import { assignablePermissionKeys, confidentialityLabels, confidentialityLevels, confidentialityRank, documentStatuses, isPermissionKey, type PermissionKey } from "../access/catalog.js";
 import { documentContext, loadDocumentAccess, type DocumentAccess } from "../access/guard.js";
 import { canSee, findGrant } from "../access/policy.js";
@@ -40,6 +41,7 @@ import {
   spaceCreateContext,
 } from "../services/documents.js";
 import { classifyAndRoute, gmailConfigFrom, type RoutingResult } from "../services/intake.js";
+import { transferDocument, transferTargets } from "../services/transfer.js";
 import { getEffectiveSystemSettings } from "../services/settings.js";
 
 const documentParams = z.object({ id: z.string().uuid() });
@@ -67,6 +69,7 @@ const suggestionSchema = z.object({ filename: z.string().trim().max(255).default
 const metadataSchema = z.object({ revision: z.number().int().min(1), metadata: z.unknown() }).strict();
 const rollbackSchema = z.object({ revision: z.number().int().min(1), versionId: z.string().uuid() }).strict();
 const transitionSchema = z.object({ revision: z.number().int().min(1), reason: z.string().trim().max(1000).default(""), targetUserId: z.string().uuid().optional() }).strict();
+const transferSchema = z.object({ revision: z.number().int().min(1), targetSpaceId: z.string().uuid(), reason: z.string().trim().max(1000).default("") }).strict();
 const decisionSchema = z.object({ revision: z.number().int().min(1), action: z.enum(["approve", "reject"]), reason: z.string().trim().max(1000).default("") }).strict();
 const assignSchema = z.object({ revision: z.number().int().min(1), userId: z.string().uuid(), note: z.string().trim().max(1000).default("") }).strict();
 const deleteSchema = z.object({ revision: z.coerce.number().int().min(1) });
@@ -150,6 +153,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     gmailIntakeSpaceId: gmailConfigured(gmailConfigFrom(config)) ? config.GMAIL_INTAKE_SPACE_ID ?? null : null,
     confidentialityLevels: confidentialityLevels.map((value) => ({ value, label: confidentialityLabels[value], rank: confidentialityRank[value] })),
     separationOfDuties: await separationOfDuties(),
+    aiClassification: { configured: Boolean(config.OPENAI_API_KEY), enabled: (await getEffectiveSystemSettings(config)).aiClassification, model: config.OPENAI_CLASSIFICATION_MODEL },
   }));
 
   app.get("/api/dms/documents", { preHandler: [requireAuth] }, async (request) => {
@@ -339,7 +343,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     let routing: RoutingResult | null = null;
     if (access.space.kind === "INTAKE" && version.id === access.document.currentVersionId) {
       try {
-        routing = await classifyAndRoute(storage, request, auth.userId, id);
+        routing = await classifyAndRoute(storage, config, request, auth.userId, id);
       } catch (error) {
         request.log.warn({ err: error, documentId: id }, "intake routing failed after processing");
         routing = { status: "needs_review", reason: "Yönlendirme tamamlanamadı; belge kabul alanında kontrol edin." };
@@ -443,6 +447,22 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     return { ok: true, ...result };
   });
 
+  /** Departmanlar arası yönlendirme hedefleri: birime bağlı diğer departman alanları (document.transfer gerekir). */
+  app.get("/api/dms/documents/:id/transfer-targets", { preHandler: [requireAuth] }, async (request) => {
+    const { id } = documentParams.parse(request.params);
+    const access = await loadDocumentAccess(id, request.auth!.userId, "transfer", request);
+    return transferTargets(access);
+  });
+
+  /** Departmana yönlendirme: belge gerekçesiyle başka departmanın alanına taşınır; akış hedef departmanda taslak olarak yeniden başlar. */
+  app.post("/api/dms/documents/:id/transfer", { preHandler: [requireAuth, requireCsrf] }, async (request) => {
+    const { id } = documentParams.parse(request.params);
+    const body = transferSchema.parse(request.body);
+    const access = await loadDocumentAccess(id, request.auth!.userId, "transfer", request);
+    const result = await transferDocument(storage, request, access, body);
+    return { ok: true, ...result };
+  });
+
   /** Görev atama / havale: belge belirli bir kişiye bağlanır; hedef kullanıcı belgeyi görebilmelidir. */
   app.post("/api/dms/documents/:id/assign", { preHandler: [requireAuth, requireCsrf] }, async (request) => {
     const { id } = documentParams.parse(request.params);
@@ -454,32 +474,11 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     return { ok: true, ...result };
   });
 
-  /** Atama adayları: birimde rol ataması olan veya alana üye etkin kullanıcılar. */
+  /** Atama adayları: belge kendisine atandığında onu görebilecek etkin kullanıcılar (birim rolleri, vekaletler, alan üyeleri, belge erişimi). */
   app.get("/api/dms/documents/:id/assignees", { preHandler: [requireAuth] }, async (request) => {
     const { id } = documentParams.parse(request.params);
     const access = await loadDocumentAccess(id, request.auth!.userId, undefined, request);
-    const now = new Date();
-    const [assignments, members] = await Promise.all([
-      access.context.unitId
-        ? prisma.userRoleAssignment.findMany({
-          where: { revokedAt: null, validFrom: { lte: now }, OR: [{ validUntil: null }, { validUntil: { gt: now } }], AND: [{ OR: [{ unitId: { in: access.context.unitPath as string[] } }, { unitId: null }] }], user: { status: "ACTIVE" } },
-          include: { user: { select: { id: true, displayName: true, username: true } }, role: { select: { key: true, name: true } } },
-        })
-        : Promise.resolve([]),
-      prisma.spaceMember.findMany({ where: { spaceId: access.space.id, user: { status: "ACTIVE" } }, include: { user: { select: { id: true, displayName: true, username: true } } } }),
-    ]);
-    const candidates = new Map<string, { id: string; displayName: string; username: string; roles: string[] }>();
-    for (const assignment of assignments) {
-      const entry = candidates.get(assignment.user.id) ?? { ...assignment.user, roles: [] };
-      if (!entry.roles.includes(assignment.role.name)) entry.roles.push(assignment.role.name);
-      candidates.set(assignment.user.id, entry);
-    }
-    for (const member of members) {
-      if (!candidates.has(member.user.id)) candidates.set(member.user.id, { ...member.user, roles: ["Alan üyesi"] });
-    }
-    const owner = await prisma.user.findUnique({ where: { id: access.space.ownerId }, select: { id: true, displayName: true, username: true } });
-    if (owner && !candidates.has(owner.id)) candidates.set(owner.id, { ...owner, roles: ["Alan sahibi"] });
-    return [...candidates.values()].filter((candidate) => candidate.id !== request.auth!.userId).sort((a, b) => a.displayName.localeCompare(b.displayName, "tr"));
+    return assigneeCandidates(access, request.auth!.userId);
   });
 
   app.delete("/api/dms/documents/:id", { preHandler: [requireAuth, requireCsrf] }, async (request, reply) => {

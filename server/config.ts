@@ -35,6 +35,8 @@ const envSchema = z.object({
   DMS_MAX_DOCUMENT_BYTES: z.coerce.number().int().min(1024 * 1024).max(200 * 1024 ** 2).default(20 * 1024 ** 2),
   OPENAI_API_KEY: optionalSecret,
   OPENAI_CONTRACT_MODEL: z.string().min(1).default("gpt-5.4"),
+  // Belge kabul sınıflandırması (tür + departman önerisi); OPENAI_API_KEY ve sistem ayarı aiClassification ile etkinleşir.
+  OPENAI_CLASSIFICATION_MODEL: z.string().min(1).default("gpt-5.4"),
   GOOGLE_CLIENT_ID: optionalSecret,
   GOOGLE_CLIENT_SECRET: optionalSecret,
   GOOGLE_REFRESH_TOKEN: optionalSecret,
@@ -45,6 +47,8 @@ const envSchema = z.object({
   // Yalnız NODE_ENV production dışındayken dikkate alınır; üretimde tanımlı olsa bile yok sayılır.
   DEV_LOGIN_HINT_USERNAME: optionalSecret,
   DEV_LOGIN_HINT_PASSWORD: optionalSecret,
+  // Yerel yığının seed ettiği departman test kullanıcıları (JSON: [{ username, password }]); giriş ekranında listelenir.
+  DEV_LOGIN_HINT_USERS: optionalSecret,
 });
 
 export type AppConfig = z.infer<typeof envSchema>;
@@ -65,13 +69,30 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     // Üretimde giriş ipucu asla servis edilmez; yanlışlıkla tanımlanmış değerler burada düşürülür.
     parsed.data.DEV_LOGIN_HINT_USERNAME = undefined;
     parsed.data.DEV_LOGIN_HINT_PASSWORD = undefined;
+    parsed.data.DEV_LOGIN_HINT_USERS = undefined;
   }
 
   return parsed.data;
 }
 
-/** Giriş ekranında gösterilecek yerel test yöneticisi bilgileri; üretimde veya eksik tanımda null. */
-export function devLoginHint(config: AppConfig): { username: string; password: string } | null {
+export type DevLoginUser = { username: string; password: string };
+
+/** Giriş ekranında gösterilecek yerel test yöneticisi ve departman test kullanıcıları; üretimde veya eksik tanımda null. */
+export function devLoginHint(config: AppConfig): { username: string; password: string; users: DevLoginUser[] } | null {
   if (config.NODE_ENV === "production" || !config.DEV_LOGIN_HINT_USERNAME || !config.DEV_LOGIN_HINT_PASSWORD) return null;
-  return { username: config.DEV_LOGIN_HINT_USERNAME, password: config.DEV_LOGIN_HINT_PASSWORD };
+  return { username: config.DEV_LOGIN_HINT_USERNAME, password: config.DEV_LOGIN_HINT_PASSWORD, users: parseDevLoginUsers(config.DEV_LOGIN_HINT_USERS) };
+}
+
+/** DEV_LOGIN_HINT_USERS JSON metnini güvenle çözer; bozuk veya eksik değer boş liste sayılır. */
+function parseDevLoginUsers(raw: string | undefined): DevLoginUser[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((entry): entry is DevLoginUser => typeof entry === "object" && entry !== null && typeof (entry as DevLoginUser).username === "string" && typeof (entry as DevLoginUser).password === "string")
+      .map((entry) => ({ username: entry.username, password: entry.password }));
+  } catch {
+    return [];
+  }
 }

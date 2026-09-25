@@ -49,6 +49,7 @@ const systemSettingsSchema = z.object({
   archiveEnabled: z.boolean(),
   publicSharingEnabled: z.boolean(),
   separationOfDuties: z.boolean().default(true),
+  aiClassification: z.boolean().default(true),
   storageWarningPercent: z.coerce.number().int().min(1).max(98),
   storageCriticalPercent: z.coerce.number().int().min(2).max(99),
 }).strict().refine((value) => value.storageWarningPercent < value.storageCriticalPercent, {
@@ -436,6 +437,7 @@ export async function managementRoutes(app: FastifyInstance, config: AppConfig, 
       archiveEnabled: body.archiveEnabled,
       publicSharingEnabled: body.publicSharingEnabled,
       separationOfDuties: body.separationOfDuties,
+      aiClassification: body.aiClassification,
       storageWarningPercent: body.storageWarningPercent,
       storageCriticalPercent: body.storageCriticalPercent,
     };

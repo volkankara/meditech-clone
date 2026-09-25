@@ -3,17 +3,19 @@ import type { SharedSpace } from "@prisma/client";
 import type { FastifyRequest } from "fastify";
 import { confidentialityRank, confidentialPermissionThreshold } from "../access/catalog.js";
 import type { AppConfig } from "../config.js";
-import { classifyDocument, type Classification } from "../dms/classification.js";
+import { classifyIntakeText, type IntakeClassification } from "../dms/ai-classification.js";
 import { documentTypes, metadataFromDocument, parseDocumentMetadata, type DocumentType } from "../dms/domain.js";
 import { validateDocumentFile } from "../dms/files.js";
 import { fetchGmailAttachments, gmailConfigured, type GmailConfig } from "../dms/gmail.js";
 import type { DocumentStorage } from "../dms/storage.js";
 import { AppError } from "../lib/errors.js";
-import { hasPermission, Permission } from "../lib/permissions.js";
+import { hasPermission, Permission, RolePermissions } from "../lib/permissions.js";
 import { prisma } from "../lib/prisma.js";
 import type { NextcloudClient } from "../nextcloud/client.js";
 import { getSpaceAccess } from "./access.js";
+import type { AuditRequestContext } from "./audit.js";
 import { appendVersion, auditEntry, createDocument, getDocumentAccess, requireMountPoint } from "./documents.js";
+import { getEffectiveSystemSettings } from "./settings.js";
 import { assertSpaceAllowance, getSpaceAllowance, provisionSpace } from "./spaces.js";
 
 /** Çalışan kişisel alanı için varsayılan kota; kalan kullanıcı kotasıyla sınırlanır. */
@@ -44,17 +46,22 @@ export function gmailConfigFrom(config: AppConfig): GmailConfig {
 
 /**
  * Departman ortak alanına eklenen çalışan için yalnız kendisinin eriştiği kişisel alan açar. Alan çalışanın
- * kendi kotasından ve alan limitinden düşer; limit yetersizse işlem atlanır ve denetim izine yazılır.
+ * kendi kotasından ve alan limitinden düşer; limit yetersizse işlem atlanır ve denetim izine yazılır. Departmanı kuran
+ * sistem yöneticisi kontrol ve test için alana salt okunur (VIEWER) denetim üyesi olarak eklenir; başka üye eklenemez.
+ * Seed betikleri sabit bir denetim bağlamıyla (oturumsuz) çağırabilir.
  */
 export async function ensurePersonalSpace(
   nextcloud: NextcloudClient,
   config: AppConfig,
-  request: FastifyRequest,
+  request: AuditRequestContext,
   department: string,
   userId: string,
 ): Promise<{ id: string; created: boolean } | null> {
   const existing = await prisma.sharedSpace.findFirst({ where: { ownerId: userId, kind: "PERSONAL", department, deletedAt: null }, select: { id: true } });
-  if (existing) return { id: existing.id, created: false };
+  if (existing) {
+    await ensurePersonalSpaceInspector(request, existing.id, department, userId);
+    return { id: existing.id, created: false };
+  }
   const allowance = await getSpaceAllowance(config, userId);
   if (allowance.spaceCount >= allowance.maxSpaces || allowance.remainingQuota < personalSpaceMinimumQuota) {
     await prisma.activityLog.create({
@@ -66,7 +73,7 @@ export async function ensurePersonalSpace(
   const result = await provisionSpace(nextcloud, {
     ownerId: userId,
     name: `${department} · Kişisel alan`,
-    description: "Departman çalışanının yalnız kendisine açık belge alanı. Üye eklenemez.",
+    description: "Departman çalışanının yalnız kendisine açık belge alanı. Üye eklenemez; departmanı kuran sistem yöneticisi salt okunur denetim üyesidir.",
     visibility: "PRIVATE",
     kind: "PERSONAL",
     department,
@@ -84,7 +91,28 @@ export async function ensurePersonalSpace(
     }),
   });
   if (!result.ok) throw result.error;
+  await ensurePersonalSpaceInspector(request, result.space.id, department, userId);
   return { id: result.space.id, created: true };
+}
+
+/**
+ * Departman alanının sistem yöneticisi sahibini kişisel alana salt okunur denetim üyesi (VIEWER) yapar; idempotenttir.
+ * Üyelik denetim izine yazılır. Sahibi sistem yöneticisi olan bir departman alanı yoksa hiçbir şey yapılmaz.
+ */
+async function ensurePersonalSpaceInspector(request: AuditRequestContext, spaceId: string, department: string, ownerId: string): Promise<void> {
+  const departmentSpace = await prisma.sharedSpace.findFirst({
+    where: { kind: "SHARED", department, deletedAt: null, owner: { role: "SYSTEM_ADMIN", status: "ACTIVE" } },
+    select: { ownerId: true },
+    orderBy: { createdAt: "asc" },
+  });
+  const inspectorId = departmentSpace?.ownerId;
+  if (!inspectorId || inspectorId === ownerId) return;
+  const existing = await prisma.spaceMember.findUnique({ where: { spaceId_userId: { spaceId, userId: inspectorId } }, select: { userId: true } });
+  if (existing) return;
+  await prisma.spaceMember.create({ data: { spaceId, userId: inspectorId, role: "VIEWER", permissions: RolePermissions.VIEWER } });
+  await prisma.activityLog.create({
+    data: auditEntry(request, { action: "PERSONAL_SPACE_INSPECTOR_ADDED", objectType: "user", objectId: inspectorId, objectName: `${department} · Kişisel alan`, spaceId, metadata: { department, ownerId, inspectorId, role: "VIEWER" } }),
+  });
 }
 
 type DepartmentSetupResult = {
@@ -182,16 +210,18 @@ export type RoutingResult =
   | { status: "not_intake" }
   | { status: "manual"; reason: string }
   | { status: "pending" }
-  | ({ status: "needs_review" } & Partial<Classification> & { reason: string })
+  | ({ status: "needs_review" } & Partial<IntakeClassification> & { reason: string })
   | { status: "routed"; type: string; targetSpaceId: string; versionId: string };
 
 /**
- * OCR sonrası belge türünü belirler ve kurallara göre departman alanına yönlendirir. Belirsiz, gizli, personel
- * veya düşük OCR puanlı belgeler kontrol bekler. Elle seçim yalnız yazma yetkisi olan hedeflere yapılabilir;
+ * OCR sonrası belge türünü belirler (ayar açık ve anahtar tanımlıysa yapay zekâ, yoksa kurallar) ve kurallara göre
+ * departman alanına yönlendirir. Belirsiz, gizli, personel veya düşük OCR puanlı belgeler kontrol bekler. Kural
+ * yöneticinin politikasıdır: model kuraldan farklı bir departman önerirse otomatik yönlendirme durur ve kontrol istenir;
+ * tür için kural yoksa modelin önerisi hedef olarak sunulur. Elle seçim yalnız yazma yetkisi olan hedeflere yapılabilir;
  * otomatik kurallar kişisel alanlara veya kabul alanlarına yönlendirmez. Dosyalar hedef alanın Nextcloud
  * klasörüne taşınır ve yeni üstveri sürümü oluşturulur.
  */
-export async function classifyAndRoute(storage: DocumentStorage, request: FastifyRequest, userId: string, documentId: string, choice?: RoutingChoice): Promise<RoutingResult> {
+export async function classifyAndRoute(storage: DocumentStorage, config: AppConfig, request: FastifyRequest, userId: string, documentId: string, choice?: RoutingChoice): Promise<RoutingResult> {
   const access = await getDocumentAccess(documentId, userId, Permission.EDIT);
   const { document, space } = access;
   if (space.kind !== "INTAKE") return { status: "not_intake" };
@@ -200,13 +230,28 @@ export async function classifyAndRoute(storage: DocumentStorage, request: Fastif
   if (!version || version.processing !== "READY") return { status: "pending" };
 
   const pages = await prisma.documentPage.findMany({ where: { versionId: version.id }, orderBy: { number: "asc" }, select: { text: true, confidence: true } });
-  const prediction = classifyDocument(pages.map((page) => page.text).join("\n"));
+  const departmentSpaces = await prisma.sharedSpace.findMany({
+    where: { kind: "SHARED", department: { not: null }, deletedAt: null, closedAt: null, provisioningStatus: "ACTIVE" },
+    select: { id: true, name: true, department: true },
+    orderBy: { name: "asc" },
+  });
+  // Elle yönlendirmede tür kullanıcı seçimidir, model çağrılmaz; otomatik akışta ayar ve anahtar varsa model kullanılır.
+  const settings = await getEffectiveSystemSettings(config);
+  const prediction = await classifyIntakeText(pages.map((page) => page.text).join("\n"), { filename: version.filename, departments: departmentSpaces.map((entry) => entry.department!) }, {
+    enabled: !choice && settings.aiClassification,
+    apiKey: config.OPENAI_API_KEY,
+    model: config.OPENAI_CLASSIFICATION_MODEL,
+    log: (message, error) => request.log.warn({ err: error, documentId }, message),
+  });
   const type = choice?.type ?? prediction.type;
   if (!(documentTypes as readonly string[]).includes(type)) throw new AppError(400, "DOCUMENT_TYPE_INVALID", "Geçerli belge türü seçin.");
-  const rule = await prisma.routingRule.findUnique({ where: { intakeSpaceId_documentType: { intakeSpaceId: space.id, documentType: type } } });
-  const targetId = choice?.targetSpaceId ?? rule?.targetSpaceId ?? null;
+  const rule = await prisma.routingRule.findUnique({ where: { intakeSpaceId_documentType: { intakeSpaceId: space.id, documentType: type } }, include: { targetSpace: { select: { name: true } } } });
+  const suggested = prediction.department ? departmentSpaces.find((entry) => entry.department === prediction.department) ?? null : null;
+  const suggestionConflicts = Boolean(rule && suggested && suggested.id !== rule.targetSpaceId);
+  const targetId = choice?.targetSpaceId ?? rule?.targetSpaceId ?? suggested?.id ?? null;
   let allowed = Boolean(choice) || Boolean(
     rule?.automatic
+    && !suggestionConflicts
     && prediction.confidence >= 85
     && confidentialityRank[document.confidentiality] < confidentialPermissionThreshold
     && type !== "Personel belgesi"
@@ -231,7 +276,10 @@ export async function classifyAndRoute(storage: DocumentStorage, request: Fastif
     if (target && !choice && target.kind === "PERSONAL") allowed = false;
   }
 
-  const recordData = { predictedType: prediction.type, confidence: prediction.confidence, reason: prediction.reason.slice(0, 500), status: "NEEDS_REVIEW" as const, targetSpaceId: target?.id ?? null };
+  const reason = suggestionConflicts && rule && suggested
+    ? `${prediction.reason} Yapay zekâ "${suggested.name}" alanını önerdi, kural "${rule.targetSpace.name}" diyor; kontrol gerekli.`
+    : prediction.reason;
+  const recordData = { predictedType: prediction.type, confidence: prediction.confidence, reason: reason.slice(0, 500), classifier: prediction.classifier, status: "NEEDS_REVIEW" as const, targetSpaceId: target?.id ?? null };
   await prisma.intakeRecord.upsert({
     where: { documentId },
     create: { documentId, sourceSpaceId: space.id, ...recordData },

@@ -159,6 +159,7 @@ test("varsayılan rol matrisi prompt tablosuyla uyumludur", () => {
   assert.ok(has("SORUMLU", "document.forward") && has("SORUMLU", "document.assign") && has("SORUMLU", "document.return") && !has("SORUMLU", "document.approve") && !has("SORUMLU", "document.control"));
   assert.ok(has("UZMAN", "document.control") && has("UZMAN", "document.review") && !has("UZMAN", "document.approve") && !has("UZMAN", "document.cancel"));
   assert.ok(has("MUDUR", "document.approve") && has("MUDUR", "document.reject") && has("MUDUR", "document.cancel") && has("MUDUR", "document.view_confidential"));
+  assert.ok(has("UZMAN", "document.transfer", "UNIT") && has("MUDUR", "document.transfer", "UNIT") && !has("SORUMLU", "document.transfer") && !has("ASISTAN", "document.transfer"), "Departmana yönlendirme yalnız uzman ve müdürdedir.");
   for (const role of defaultRoles) {
     assert.ok(!role.permissions.some(([key]) => key === "user.manage" || key === "role.manage"), `${role.key} sistem izinlerini taşımamalı.`);
   }

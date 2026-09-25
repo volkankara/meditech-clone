@@ -21,7 +21,10 @@ export type AuditEvent = {
 };
 
 /** Denetim kaydı girdisi; ActivityLog yalnız eklenebilir (UPDATE/DELETE veritabanı tetikleyicisiyle engellidir). */
-export function auditEntry(request: FastifyRequest, event: AuditEvent): Prisma.ActivityLogUncheckedCreateInput {
+/** Denetim kaydı için istekten alınan bağlam; seed betikleri gibi istek dışı çağrılar sabit bir bağlam verebilir. */
+export type AuditRequestContext = Pick<FastifyRequest, "ip" | "id" | "auth">;
+
+export function auditEntry(request: AuditRequestContext, event: AuditEvent): Prisma.ActivityLogUncheckedCreateInput {
   return {
     userId: event.userId === undefined ? request.auth?.userId : event.userId,
     spaceId: event.spaceId ?? undefined,

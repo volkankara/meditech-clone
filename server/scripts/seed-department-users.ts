@@ -6,6 +6,9 @@ import { loadConfig } from "../config.js";
 import { hashPassword } from "../lib/crypto.js";
 import { RolePermissions } from "../lib/permissions.js";
 import { prisma } from "../lib/prisma.js";
+import { NextcloudClient } from "../nextcloud/client.js";
+import type { AuditRequestContext } from "../services/audit.js";
+import { ensurePersonalSpace } from "../services/intake.js";
 
 // Sistem yöneticisine ait, `department` alanı dolu her ortak alana beş ünvanlı yerel test kullanıcısı bağlar.
 // Ünvanlar hem alan üyeliğine (dosya erişimi) hem de birim bazlı rol atamasına (belge yetkileri) eşlenir; belge onay akışı
@@ -97,8 +100,13 @@ async function main() {
 
   const credentials = await loadCredentials();
   const generated = new Set<string>();
+  const nextcloud = new NextcloudClient(config);
+  // Kişisel alan açılışı denetim izine yazılır; seed'in istek bağlamı sabittir (oturum yok).
+  const seedRequest: AuditRequestContext = { ip: "127.0.0.1", id: `seed-departments-${Date.now()}`, auth: null };
   let created = 0;
   let updated = 0;
+  let personalSpaces = 0;
+  let personalSkipped = 0;
   let nameIndex = 0;
 
   for (const space of departments) {
@@ -140,6 +148,15 @@ async function main() {
         create: { spaceId: space.id, userId: user.id, role: title.spaceRole, permissions },
         update: { role: title.spaceRole, permissions },
       });
+      // Çalışanın yalnız kendisine (ve denetim için departmanı kuran sistem yöneticisine) açık kişisel alanı; en iyi çaba.
+      try {
+        const personal = await ensurePersonalSpace(nextcloud, config, seedRequest, space.department!, user.id);
+        if (personal?.created) personalSpaces += 1;
+        else if (!personal) personalSkipped += 1;
+      } catch (error) {
+        personalSkipped += 1;
+        console.warn(`Uyarı: ${username} için kişisel alan açılamadı: ${error instanceof Error ? error.message : String(error)}`);
+      }
       const roleId = roles.get(title.accessRole)!;
       // Bu kullanıcının bu birimdeki diğer sistem rol atamaları kapatılır; yalnız ünvanın rolü aktif kalır.
       await prisma.userRoleAssignment.updateMany({ where: { userId: user.id, unitId: unit.id, revokedAt: null, roleId: { not: roleId }, role: { isSystem: true } }, data: { revokedAt: new Date() } });
@@ -153,7 +170,7 @@ async function main() {
   }
 
   await saveCredentials(credentials);
-  console.log(`Departman kullanıcıları hazır: ${departments.length} departman, ${created} yeni, ${updated} güncellenen hesap (departman başına ${titles.length}); rol atamaları güncel.`);
+  console.log(`Departman kullanıcıları hazır: ${departments.length} departman, ${created} yeni, ${updated} güncellenen hesap (departman başına ${titles.length}); rol atamaları güncel. Kişisel alanlar: ${personalSpaces} yeni, ${personalSkipped} atlandı.`);
   console.log(`Kimlik bilgileri yalnız yerelde tutuluyor: ${credentialsPath}`);
 }
 

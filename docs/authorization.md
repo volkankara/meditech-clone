@@ -22,8 +22,8 @@ Roller veritabanında izin grupları olarak tutulur (`AccessRole`, `AccessRolePe
 |---|---|---|
 | ASISTAN (Departman asistanı) | 2 · Birim içi | oluşturma, kendi taslağını düzenleme/silme/gönderme, atanan belgeleri görüntüleme, not |
 | SORUMLU (Departman sorumlusu) | 3 · Kısıtlı | birim belgelerini görüntüleme, havale, görev atama, inceleme, görüş, iade |
-| UZMAN (Departman uzmanı) | 3 · Kısıtlı | birim taslaklarını düzenleme, kontrol (Kontrol edildi), görüş, iade, revizyon |
-| MUDUR (Departman müdürü) | 4 · Gizli | nihai onay, ret, iptal, arşiv, paylaşım, belge erişimi yönetme, gizli belge görüntüleme |
+| UZMAN (Departman uzmanı) | 3 · Kısıtlı | birim taslaklarını düzenleme, kontrol (Kontrol edildi), görüş, iade, revizyon, departmana yönlendirme (gerekçe zorunlu) |
+| MUDUR (Departman müdürü) | 4 · Gizli | nihai onay, ret, iptal, arşiv, paylaşım, belge erişimi yönetme, gizli belge görüntüleme, departmana yönlendirme (gerekçe zorunlu) |
 | Sistem yöneticisi (`User.role = SYSTEM_ADMIN`) | — | `user.manage`, `role.manage`; belge içeriğine örtük erişimi yoktur (görev ayrılığı) |
 
 Her izin bir **kapsam** ile verilir; kapsamlar iç içedir: `OWN` (kendi belgeleri) ⊂ `ASSIGNED` (kendisine atanan + kendi) ⊂ `TEAM` (rolün atandığı birim) ⊂ `UNIT` (birim ve alt birimleri) ⊂ `UNITS` (belirli birimler) ⊂ `ORGANIZATION` (kurum geneli). Kurum geneli rol ataması (`unitId = null`) tüm birimleri kapsar.
@@ -80,6 +80,7 @@ Her kritik işlem yalnız eklenebilen `ActivityLog` tablosuna yazılır (veritab
 | `GET /api/dms/documents/:id` | `document.view` (+ gizlilik) — yanıtta `access.actions` |
 | `POST …/submit`, `…/forward`, `…/control`, `…/decision`, `…/return`, `…/cancel`, `…/revise`, `…/archive`, `…/restore` | ilgili `document.*` izni + durum kuralı |
 | `POST …/assign`, `GET …/assignees` | `document.assign` |
+| `POST …/transfer`, `GET …/transfer-targets` | `document.transfer` (uzman ve müdür; gerekçe zorunlu; belge ve dosyaları hedef departmanın alanına taşınır, iş akışı orada taslak olarak yeniden başlar) |
 | `GET/POST …/comments` | `document.comment` (görüş için `document.review`) |
 | `GET/POST/DELETE …/grants` | `document.manage_access` |
 | `DELETE /api/dms/documents/:id` | `document.delete_draft` (yalnız kendi taslağı) |
