@@ -11,7 +11,7 @@ const skill = process.env.FILEHUB_PRESENTATION_SKILL_DIR;
 const python = process.env.FILEHUB_PRESENTATION_PYTHON;
 if (!skill || !python) throw new Error('FILEHUB_PRESENTATION_SKILL_DIR and FILEHUB_PRESENTATION_PYTHON are required.');
 const screens = process.env.FILEHUB_PRESENTATION_SCREENS || path.join(root, 'docs/presentation/assets/ik-teknik');
-const output = process.env.FILEHUB_PRESENTATION_OUTPUT || path.join(root, 'artifacts/presentations/FileHub-Belge-Yonetimi-IK-ve-Teknik-Ofis-v3.pptx');
+const output = process.env.FILEHUB_PRESENTATION_OUTPUT || path.join(root, 'artifacts/presentations/FileHub-Belge-Yonetimi-IK-ve-Teknik-Ofis-v4.pptx');
 const { resolvePresentationFont, finalizePresentation } = await import(pathToFileURL(path.join(skill, 'container_tools/artifact_tool_utils.mjs')).href);
 const font = resolvePresentationFont({ fontFamily: 'Arial' });
 const C = { navy: '#11273B', ink: '#18364D', muted: '#566B7B', orange: '#F39323', white: '#FFFFFF', pale: '#F1F5F8', line: '#D6E0E6' };
@@ -96,7 +96,6 @@ async function screen(s, name, fallback, x = 72, y = 244, w = 1136, h = 363) {
 {
   const s = slide('FileHub\nBelge Yönetimi', 'Açılış. Belge Merkezi ve Belge Kabulü, İK ve demiryolu Teknik Ofisin günlük işleri üzerinden anlatacağız. İK tarafında bir eğitim katılım belgesi, Teknik Ofiste bir ray hattı kontrol raporu kullanacağız. Bu örneklerde belge nereden geliyor, nereye gidiyor, kim görüyor ve değişiklik olunca ne oluyor sorularını birlikte takip edeceğiz. Mevcut FileHub dosya ve ortak alan kullanımını sürdürüyor. Yeni belge katmanı bu temele kontrollü kayıt ve iş akışı ekliyor. Yerel uygulamayı anlatıyoruz. Canlı sunucuya geçiş ayrı yayın kabulüne bağlıdır.');
   text(s, 'Belge Merkezi ve Belge Kabul', 72, 303, 1060, 65, 32, C.navy);
-  text(s, 'İnsan Kaynakları ve demiryolu Teknik Ofis örnekleri', 72, 398, 1136, 65, 27, C.muted);
   const logo = await fs.readFile(path.join(root, 'public/buray-logo.svg'));
   s.images.add({ blob: new Uint8Array(logo), contentType: 'image/svg+xml', fit: 'contain', position: { left: 72, top: 542, width: 260, height: 43 }, alt: 'Buray kurumsal logosu' });
 }

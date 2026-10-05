@@ -2,7 +2,7 @@
 
 ## İK ve demiryolu Teknik Ofis anlatımı
 
-Güncel sunum: [FileHub Belge Yönetimi, İK ve Teknik Ofis](../../artifacts/presentations/FileHub-Belge-Yonetimi-IK-ve-Teknik-Ofis-v3.pptx).
+Güncel sunum: [FileHub Belge Yönetimi, İK ve Teknik Ofis](../../artifacts/presentations/FileHub-Belge-Yonetimi-IK-ve-Teknik-Ofis-v4.pptx).
 
 Bu sürüm yönetim ve departman kullanıcıları için 32 slayt içerir. Yaklaşık 25–30 dakikalık anlatımın tamamlayıcı açıklamaları PowerPoint konuşmacı notlarındadır. İK eğitim katılım belgesi ve demiryolu hat kontrol raporu, bütün süreci basit örneklerle açıklar. Önceki sunum ayrı dosya olarak korunur.
 
