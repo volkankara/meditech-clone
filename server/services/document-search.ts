@@ -10,7 +10,7 @@ import { AppError, notFound } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
 
 const pageSize = 30;
-const metadataText = Prisma.sql`dms_document_search(d."title", d."number", d."project", d."company", d."tags", d."type", d."codeDepartment")`;
+export const documentMetadataSearchText = Prisma.sql`dms_document_search(d."title", d."number", d."project", d."company", d."tags", d."type", d."codeDepartment")`;
 const trustedVersion = (config: Pick<AppConfig, "NODE_ENV">) => Prisma.sql`v."processing" = 'READY' AND v."malwareScan" = 'CLEAN' ${config.NODE_ENV === "production" ? Prisma.sql`AND v."scanEngine" = 'clamav-clamd'` : Prisma.empty}`;
 
 /** Independent indexable branches avoid a correlated page lookup and metadata scan for every document. */
@@ -18,7 +18,7 @@ export function documentSearchPredicate(value: string, config: Pick<AppConfig, "
   const normalized = normalizeSearchText(value).trim();
   const tokens = normalized.split(/\s+/).filter(Boolean);
   return Prisma.sql`d."id" IN (
-    SELECT d."id" FROM "Document" d WHERE d."deletedAt" IS NULL AND ${Prisma.join(tokens.map((token) => Prisma.sql`${metadataText} LIKE ${searchPattern(token)}`), " AND ")}
+    SELECT d."id" FROM "Document" d WHERE d."deletedAt" IS NULL AND ${Prisma.join(tokens.map((token) => Prisma.sql`${documentMetadataSearchText} LIKE ${searchPattern(token)}`), " AND ")}
     UNION SELECT v."documentId" FROM "DocumentPage" p JOIN "DocumentVersion" v ON v."id" = p."versionId"
       JOIN "Document" current_doc ON current_doc."currentVersionId" = v."id" AND current_doc."deletedAt" IS NULL
       WHERE ${trustedVersion(config)} AND p."searchText" LIKE ${searchPattern(normalized)}

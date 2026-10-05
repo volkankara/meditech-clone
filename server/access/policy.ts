@@ -63,9 +63,9 @@ export type Decision = { allowed: true; grant: Grant } | { allowed: false; reaso
 export type DenialReason = "NOT_VISIBLE" | "NO_PERMISSION" | "STATUS" | "SPACE_CLOSED" | "HOLD" | "CLEARANCE" | "DELETED";
 
 /** Yalnız okuma işlemleri kapalı alanda da yapılabilir. */
-const readOnlyActions: ReadonlySet<DocumentAction> = new Set(["view", "view_history", "download", "print", "comment"]);
+export const readOnlyActions: ReadonlySet<DocumentAction> = new Set(["view", "view_history", "download", "print", "comment"]);
 /** Saklama kilidi altındaki belge silinemez, iptal edilemez ve arşivlenemez. */
-const holdBlockedActions: ReadonlySet<DocumentAction> = new Set(["delete", "cancel", "archive", "manage_relations"]);
+export const holdBlockedActions: ReadonlySet<DocumentAction> = new Set(["delete", "cancel", "archive", "manage_relations"]);
 
 function isOwnOrAssigned(doc: DocumentContext, userId: string): boolean {
   return doc.createdById === userId || doc.assigneeId === userId;

@@ -1,6 +1,6 @@
 import { adminCredentials, apiClient, createReadyUser, createSpace, expect, expectLoggedIn, loginViaUi, test, uniqueSuffix } from "./support";
 
-test("document search: real cursor navigation, filter reset and typed metadata controls", async ({ page, playwright }) => {
+test("document search and relations: cursor navigation, filter reset and typed metadata controls", async ({ page, playwright }) => {
   const suffix = uniqueSuffix();
   const baseURL = String(test.info().project.use.baseURL);
   const admin = await apiClient(playwright, baseURL, adminCredentials.username, adminCredentials.password);
@@ -23,6 +23,43 @@ test("document search: real cursor navigation, filter reset and typed metadata c
     const pagination = page.locator(".management-pagination");
     await expect(rows).toHaveCount(30);
     await expect(pagination).toContainText("61 belge · Sayfa 1 / 3");
+    // Reuse this corpus: separate upload-heavy fixtures share the production IP rate-limit bucket.
+    type Summary = { id: string; title: string; revision: number };
+    const corpus: Summary[] = [];
+    for (let index = 1; index <= 3; index++) {
+      const response = await client.get(`/api/dms/documents?space=${space.id}&page=${index}`);
+      expect(response.ok(), await response.text()).toBe(true);
+      corpus.push(...(await response.json() as { documents: Summary[] }).documents);
+    }
+    const root = corpus.find((row) => row.title === `Sayfalama ${suffix} 60`)!;
+    expect(root).toBeTruthy();
+    for (const target of corpus.filter((row) => row.id !== root.id).slice(0, 32)) {
+      const response = await client.post(`/api/dms/documents/${root.id}/relations`, { targetDocumentId: target.id, kind: "RELATED", sourceRevision: root.revision, targetRevision: target.revision });
+      expect(response.status(), await response.text()).toBe(201);
+    }
+    await rows.getByRole("button", { name: new RegExp(root.title) }).click();
+    const dialog = page.getByRole("dialog", { name: root.title });
+    await dialog.getByRole("tab", { name: "İlişkiler", exact: true }).click();
+    const links = dialog.locator(".dms-version-card");
+    await expect(links).toHaveCount(30);
+    const linkResponse = page.waitForResponse((response) => response.url().includes(`/documents/${root.id}/relations?after=`));
+    await dialog.getByRole("button", { name: "Daha fazla ilişki", exact: true }).click();
+    expect((await linkResponse).status()).toBe(200);
+    await expect(links).toHaveCount(32);
+    await expect(dialog.getByRole("button", { name: "Daha fazla ilişki", exact: true })).toHaveCount(0);
+    await dialog.getByLabel("İlişkilendirilecek belgeyi ara").fill(`Sayfalama ${suffix}`);
+    await dialog.getByRole("button", { name: "Belge ara", exact: true }).click();
+    const candidateOptions = dialog.getByRole("combobox", { name: "Hedef belge", exact: true }).locator("option");
+    await expect(candidateOptions).toHaveCount(21);
+    for (const count of [41, 61]) {
+      const candidateResponse = page.waitForResponse((response) => response.url().includes("/relation-candidates?") && new URL(response.url()).searchParams.has("after"));
+      await dialog.getByRole("button", { name: "Daha fazla aday", exact: true }).click();
+      expect((await candidateResponse).status()).toBe(200);
+      await expect(candidateOptions).toHaveCount(count);
+    }
+    await expect(dialog.getByRole("button", { name: "Daha fazla aday", exact: true })).toHaveCount(0);
+    expect(new Set(await candidateOptions.evaluateAll((items) => items.map((item) => (item as HTMLOptionElement).value))).size).toBe(61);
+    await dialog.getByRole("button", { name: "Kapat", exact: true }).click();
     await page.getByRole("button", { name: /^Belge işleme/ }).click();
     const jobRows = page.locator(".dms-job-row");
     await expect(jobRows).toHaveCount(30);

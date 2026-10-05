@@ -7,12 +7,7 @@ import { AppError, notFound } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
 import { auditEntry } from "./audit.js";
 
-const pageSize = 30;
-const candidatePageSize = 20;
-async function visibleTarget(id: string, userId: string) {
-  try { return await loadDocumentAccess(id, userId); }
-  catch (error) { if (error instanceof AppError && error.statusCode === 404) return null; throw error; }
-}
+export { listDocumentRelations, relationCandidates } from "./document-relation-queries.js";
 function targetSummary(access: DocumentAccess) {
   const { id, title, number, type, status, revision } = access.document;
   return { id, title, number, type, status, revision };
@@ -22,56 +17,6 @@ function relationView(row: DocumentRelation, source: DocumentAccess, target: Doc
   return { id: row.id, kind: relationKindSchema.parse(row.kind), direction, createdAt: row.createdAt, document: targetSummary(target), canRemove: source.actions.includes("manage_relations") && target.actions.includes("manage_relations") };
 }
 function incident(documentId: string) { return { OR: [{ sourceDocumentId: documentId }, { targetDocumentId: documentId }], removedAt: null }; }
-
-/** Hidden links contribute neither counts, placeholders nor pagination tokens. */
-export async function listDocumentRelations(access: DocumentAccess, after?: string) {
-  const documentId = access.document.id;
-  if (after) {
-    const cursor = await prisma.documentRelation.findFirst({ where: { ...incident(documentId), id: after } });
-    if (!cursor || !await visibleTarget(cursor.sourceDocumentId === documentId ? cursor.targetDocumentId : cursor.sourceDocumentId, access.subject.userId)) throw notFound();
-  }
-  const relations: ReturnType<typeof relationView>[] = [];
-  let scanned = after;
-  while (relations.length <= pageSize) {
-    const batch = await prisma.documentRelation.findMany({ where: { ...incident(documentId), ...(scanned ? { id: { gt: scanned } } : {}) }, orderBy: { id: "asc" }, take: 64 });
-    if (!batch.length) break;
-    for (const row of batch) {
-      scanned = row.id;
-      const target = await visibleTarget(row.sourceDocumentId === documentId ? row.targetDocumentId : row.sourceDocumentId, access.subject.userId);
-      if (target) relations.push(relationView(row, access, target));
-      if (relations.length > pageSize) break;
-    }
-    if (batch.length < 64 || relations.length > pageSize) break;
-  }
-  const more = relations.length > pageSize;
-  return { relations: relations.slice(0, pageSize), nextCursor: more ? relations[pageSize - 1].id : null };
-}
-
-/** The target selector uses the same ABAC guard and never returns unmanageable/hidden records. */
-export async function relationCandidates(access: DocumentAccess, q: string, after?: string) {
-  if (after) {
-    const cursor = await visibleTarget(after, access.subject.userId);
-    if (!cursor?.actions.includes("manage_relations")) throw notFound();
-  }
-  const documents: ReturnType<typeof targetSummary>[] = [];
-  let scanned = after;
-  while (documents.length <= candidatePageSize) {
-    const batch = await prisma.document.findMany({
-      where: { deletedAt: null, id: { not: access.document.id, ...(scanned ? { gt: scanned } : {}) }, OR: [{ number: { contains: q, mode: "insensitive" } }, { title: { contains: q, mode: "insensitive" } }], space: { deletedAt: null, provisioningStatus: "ACTIVE", closedAt: null } },
-      select: { id: true }, orderBy: { id: "asc" }, take: 64,
-    });
-    if (!batch.length) break;
-    for (const row of batch) {
-      scanned = row.id;
-      const target = await visibleTarget(row.id, access.subject.userId);
-      if (target?.actions.includes("manage_relations")) documents.push(targetSummary(target));
-      if (documents.length > candidatePageSize) break;
-    }
-    if (batch.length < 64 || documents.length > candidatePageSize) break;
-  }
-  const more = documents.length > candidatePageSize;
-  return { documents: documents.slice(0, candidatePageSize), nextCursor: more ? documents[candidatePageSize - 1].id : null };
-}
 
 async function lockGraphAndDocuments(tx: Prisma.TransactionClient, source: string, target: string) {
   // Take the graph lock in a separate statement before the cycle query (fresh READ COMMITTED snapshot).

@@ -1,8 +1,8 @@
 // SQL projection of the existing Subject/catalogue policy, not a second role/permission store.
 // Aliases d (Document), s (SharedSpace), m (this user's SpaceMember) are fixed internal identifiers.
 import { Prisma } from "@prisma/client";
-import { confidentialityRank, confidentialPermissionThreshold, legacyPermissionMap, type PermissionKey } from "./catalog.js";
-import type { GrantScope } from "./policy.js";
+import { confidentialityRank, confidentialPermissionThreshold, documentActions, legacyPermissionMap, type DocumentAction, type PermissionKey } from "./catalog.js";
+import { holdBlockedActions, readOnlyActions, type GrantScope } from "./policy.js";
 import { unitPath, type SubjectDetails } from "./subject.js";
 
 const or = (parts: Prisma.Sql[]) => parts.length ? Prisma.sql`(${Prisma.join(parts, " OR ")})` : Prisma.sql`FALSE`;
@@ -67,4 +67,17 @@ export function documentVisibilitySql(subject: SubjectDetails, now = new Date())
   return Prisma.sql`(d."deletedAt" IS NULL AND s."deletedAt" IS NULL AND s."provisioningStatus" = 'ACTIVE'
     AND ${documentPermissionSql(subject, "document.view", now)}
     AND (${own(subject.userId)} OR (${clearance} AND (${level} < ${confidentialPermissionThreshold} OR ${documentPermissionSql(subject, "document.view_confidential", now)}))))`;
+}
+
+/** Project evaluate's catalogue and shared state rules; never infer actions from a role name. */
+export function documentActionSql(subject: SubjectDetails, action: DocumentAction, now = new Date()): Prisma.Sql {
+  const parts = [documentVisibilitySql(subject, now)];
+  if (action === "view") return parts[0];
+  const spec = documentActions[action];
+  parts.push(documentPermissionSql(subject, spec.permission, now));
+  if (spec.statuses.length) parts.push(Prisma.sql`d."status"::text IN (${Prisma.join([...spec.statuses])})`);
+  if (action === "edit") parts.push(Prisma.sql`NOT (d."status" = 'APPROVED' AND s."kind" = 'SHARED' AND s."unitId" IS NOT NULL)`);
+  if (!readOnlyActions.has(action)) parts.push(Prisma.sql`s."closedAt" IS NULL`);
+  if (holdBlockedActions.has(action)) parts.push(Prisma.sql`NOT d."hold"`);
+  return Prisma.sql`(${Prisma.join(parts, " AND ")})`;
 }

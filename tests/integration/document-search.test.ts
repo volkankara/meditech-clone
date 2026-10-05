@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { Prisma } from "@prisma/client";
-import { canSee, type Grant } from "../../server/access/policy.js";
-import { documentAccessFrom, documentVisibilitySql } from "../../server/access/sql.js";
+import { canSee, evaluate, type Grant } from "../../server/access/policy.js";
+import { documentAccessFrom, documentActionSql, documentVisibilitySql } from "../../server/access/sql.js";
+import { documentActionKeys, documentStatuses, permissionKeys } from "../../server/access/catalog.js";
 import { loadSubject, unitPath, type SubjectDetails } from "../../server/access/subject.js";
-import { documentContext } from "../../server/access/guard.js";
+import { documentContext, loadDocumentAccess } from "../../server/access/guard.js";
+import { listDocumentRelations, relationCandidates } from "../../server/services/document-relations.js";
 import { documentSearchPredicate, documentStats, listDocuments } from "../../server/services/document-search.js";
 import { normalizeSearchText } from "../../server/dms/domain.js";
 import { prisma } from "../../server/lib/prisma.js";
@@ -78,6 +80,24 @@ test("SQL visibility matches the central policy across scopes, legacy bits, clea
     assert.deepEqual(actual.map((row) => row.id).sort(), expected, JSON.stringify({ grants: subject.grants, denials: subject.denials }));
   }
   assert.deepEqual(unitPath(units, child.id), [child.id, parent.id]);
+  // Every action/state rule uses evaluate as oracle, including governed APPROVED vs relation management.
+  const actionRows = [];
+  for (const space of [spaces[0], spaces[1], spaces.at(-1)!]) {
+    for (const status of documentStatuses) for (const hold of [false, true]) {
+      const row = await prisma.document.create({ data: { spaceId: space.id, number: `action-${status}-${hold}`, title: "Action matrix", type: "Diğer", createdById: owner.id, status, hold } });
+      actionRows.push({ ...row, space, memberPermissions: space.bits });
+    }
+  }
+  const actionAssembled = new Map<string, SubjectDetails>();
+  for (const row of actionRows) actionAssembled.set(row.id, await loadSubject(viewer.id, { now, documentId: row.id, spaces: [{ ...row.space, memberPermissions: row.memberPermissions }] }));
+  const allGrants: Grant[] = permissionKeys.map((permission) => ({ permission, scope: "ORGANIZATION", clearance: 5, unitIds: null, source: "role" }));
+  for (const subject of [base, { ...base, grants: allGrants }, { ...base, grants: allGrants, denials: [{ permission: "document.edit" as const, scope: "ORGANIZATION" as const, unitIds: null }] }]) {
+    for (const action of documentActionKeys) {
+      const expected = actionRows.filter((row) => evaluate({ ...subject, grants: [...subject.grants, ...actionAssembled.get(row.id)!.grants] }, documentContext(row, row.space, units), action).allowed).map((row) => row.id).sort();
+      const actual: Array<{ id: string }> = await prisma.$queryRaw(Prisma.sql`SELECT d."id" FROM ${documentAccessFrom(viewer.id)} WHERE ${documentActionSql(subject, action, now)} AND d."id" IN (${Prisma.join(actionRows.map((row) => Prisma.sql`${row.id}::uuid`))})`);
+      assert.deepEqual(actual.map((row) => row.id).sort(), expected, `SQL action mismatch: ${action}`);
+    }
+  }
   await prisma.document.update({ where: { id: rows[0].id }, data: { deletedAt: now } });
   const deleted = await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`SELECT d."id" FROM ${documentAccessFrom(viewer.id)} WHERE ${documentVisibilitySql(base, now)} AND d."id" = ${rows[0].id}::uuid`);
   assert.deepEqual(deleted, [], "Soft-deleted documents remain hidden despite active direct grants.");
@@ -267,4 +287,54 @@ test("100k documents: exact authorized counts, indexed literal search, current t
   await prisma.document.update({ where: { id: inbox.documents.at(-1)!.id }, data: { deletedAt: new Date() } });
   await assert.rejects(listIntakeDocuments(owner.id, visible.id, { page: 2, paged: "1", after: inbox.nextCursor }), /bulunamadı/i);
   t.diagnostic(JSON.stringify({ intakeTotal: 50000, jobTotal: 4002, queueMs, fifoTieBreak: true, freshDenyAndGrantExpiry: true }));
+
+  await prisma.sharedSpace.update({ where: { id: visible.id }, data: { closedAt: null } });
+  await prisma.document.updateMany({ where: { spaceId: visible.id }, data: { deletedAt: null } });
+  const source = await loadDocumentAccess(s1.id, owner.id);
+  const edgePrefix = `${randomUUID().slice(0, 8)}-0000-4000-8000-`;
+  // The first 50k edges are hidden: an N+1 guard scan would need to traverse all of them to find page one.
+  await prisma.$executeRaw(Prisma.sql`INSERT INTO "DocumentRelation" ("id", "sourceDocumentId", "targetDocumentId", "kind", "createdById")
+    SELECT (${edgePrefix} || lpad(to_hex(row_number() OVER (ORDER BY CASE WHEN d."spaceId" = ${hidden.id}::uuid THEN 0 ELSE 1 END, d."number")), 12, '0'))::uuid,
+      LEAST(${s1.id}::uuid, d."id"), GREATEST(${s1.id}::uuid, d."id"), 'RELATED', ${owner.id}::uuid
+    FROM "Document" d WHERE d."spaceId" IN (${visible.id}::uuid, ${hidden.id}::uuid) AND d."id" <> ${s1.id}::uuid`);
+  await prisma.$executeRaw`ANALYZE "DocumentRelation"`;
+  const relationStart = performance.now();
+  const firstLinks = await listDocumentRelations(source);
+  assert.equal(firstLinks.relations.length, 30); assert.ok(firstLinks.nextCursor);
+  const nextLinks = await listDocumentRelations(source, firstLinks.nextCursor!);
+  assert.equal(nextLinks.relations.length, 30);
+  assert.equal(new Set([...firstLinks.relations, ...nextLinks.relations].map((row) => row.id)).size, 60);
+  assert.ok(firstLinks.relations.every((row) => row.canRemove && row.document.title.startsWith("Scale document")));
+  const candidates = await relationCandidates(source, "Scale document");
+  assert.equal(candidates.documents.length, 20); assert.ok(candidates.nextCursor);
+  const nextCandidates = await relationCandidates(source, "Scale document", candidates.nextCursor!);
+  assert.equal(nextCandidates.documents.length, 20);
+  assert.equal(new Set([...candidates.documents, ...nextCandidates.documents].map((row) => row.id)).size, 40);
+  const relationMs = Math.round(performance.now() - relationStart);
+  assert.ok(relationMs < 5000, `Four authorized relation/candidate pages exceeded the local regression budget: ${relationMs}ms`);
+  assert.deepEqual(await relationCandidates(source, "100%_literal"), { documents: [], nextCursor: null }, "Hidden matches, LIKE metacharacters and the source itself never produce phantom pages.");
+  await assert.rejects(relationCandidates(source, "S-", candidates.nextCursor!), /Sayfalama/i);
+  await assert.rejects(relationCandidates(source, "Scale document", firstLinks.nextCursor!), /Sayfalama/i);
+  const secondSource = await loadDocumentAccess(candidates.documents[0].id, owner.id);
+  await assert.rejects(listDocumentRelations(secondSource, firstLinks.nextCursor!), /Sayfalama/i);
+  await assert.rejects(listDocumentRelations(source, `${edgePrefix}000000000001`), /bulunamadı/i);
+  await assert.rejects(relationCandidates(source, "no-such-title", candidates.documents[0].id), /bulunamadı/i);
+  const targetId = candidates.documents.at(-1)!.id;
+  await prisma.document.update({ where: { id: targetId }, data: { hold: true } });
+  await assert.rejects(relationCandidates(source, "Scale document", candidates.nextCursor!), /bulunamadı/i);
+  assert.ok(!(await relationCandidates(source, candidates.documents.at(-1)!.number)).documents.some((row) => row.id === targetId));
+  await prisma.document.update({ where: { id: targetId }, data: { hold: false, status: "REVIEW" } });
+  assert.ok(!(await relationCandidates(source, candidates.documents.at(-1)!.number)).documents.some((row) => row.id === targetId));
+  await prisma.document.update({ where: { id: targetId }, data: { status: "APPROVED" } });
+  assert.ok((await relationCandidates(source, candidates.documents.at(-1)!.number)).documents.some((row) => row.id === targetId));
+  await prisma.userPermissionOverride.update({ where: { id: denial.id }, data: { revokedAt: null, permission: "document.edit" } });
+  assert.ok((await listDocumentRelations(source)).relations.every((row) => !row.canRemove), "The service rechecks a previously loaded source against fresh DENY.");
+  await assert.rejects(relationCandidates(source, "Scale document"), /yetkiniz/i);
+  await prisma.userPermissionOverride.update({ where: { id: denial.id }, data: { permission: "document.view" } });
+  await assert.rejects(listDocumentRelations(source), /bulunamadı/i);
+  await prisma.userPermissionOverride.update({ where: { id: denial.id }, data: { revokedAt: new Date() } });
+  await prisma.sharedSpace.update({ where: { id: visible.id }, data: { closedAt: new Date() } });
+  assert.ok((await listDocumentRelations(source)).relations.every((row) => !row.canRemove));
+  await assert.rejects(relationCandidates(source, "Scale document"), /kapalı/i);
+  t.diagnostic(JSON.stringify({ relationEdges: 99999, hiddenPrefix: 50000, relationPagesMs: relationMs, boundedLinkPage: 30, boundedCandidatePage: 20, freshSourcePolicy: true }));
 });
