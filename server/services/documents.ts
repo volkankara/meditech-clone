@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Prisma, type Document, type DocumentVersion, type SharedSpace } from "@prisma/client";
 import type { FastifyRequest } from "fastify";
-import type { AppConfig } from "../config.js";
 import { pendingStatuses, type DocumentStatusValue, type PermissionKey } from "../access/catalog.js";
 import { documentContext, loadDocumentAccess, type DocumentAccess, type DocumentWithVersion } from "../access/guard.js";
 import { canSee, findGrant, type DocumentContext } from "../access/policy.js";
@@ -9,7 +8,7 @@ import { describeGrant, legacyGrants, loadSubject, type SubjectDetails } from ".
 import { metadataAuditDiff, metadataFromDocument, normalizeSearchText, type DocumentMetadata, type ValidatedPage } from "../dms/domain.js";
 import { dynamicMetadataAuditDiff } from "../dms/dynamic-metadata.js";
 import type { ValidatedDocumentFile } from "../dms/files.js";
-import { hasTrustedScanEvidence, type MalwareScanner } from "../dms/malware.js";
+import type { MalwareScanner } from "../dms/malware.js";
 import { documentStoragePath, type DocumentStorage } from "../dms/storage.js";
 import { AppError, forbidden } from "../lib/errors.js";
 import { Permission } from "../lib/permissions.js";
@@ -188,65 +187,7 @@ async function visibleDocuments(userId: string, where: Prisma.DocumentWhereInput
   return { subject, spaces: spaceMap, rows: visible };
 }
 
-type DocumentListQuery = { space?: string; status?: string; queue?: "pending" | "mine"; type?: string; q?: string; page: number };
-
-const pageSize = 30;
-
-/**
- * Üstveri ve içerik araması. Sonuçlar yalnız görülebilen belgelerle sınırlıdır; sayfa metni yalnız bu belgelerin
- * güncel sürümlerinde aranır. `status` virgülle ayrılmış birden çok durum alabilir; `queue=pending` iş akışında
- * bekleyenleri, `queue=mine` kullanıcıya atananları listeler. Arşiv ve iptal edilenler yalnız açıkça istenince gelir.
- */
-export async function listDocuments(userId: string, query: DocumentListQuery, config: Pick<AppConfig, "NODE_ENV">) {
-  const statuses = (query.status ?? "").split(",").map((value) => value.trim()).filter(Boolean) as DocumentStatusValue[];
-  const statusFilter: Prisma.DocumentWhereInput = query.queue === "pending"
-    ? { status: { in: [...pendingStatuses] } }
-    : statuses.length
-      ? { status: { in: statuses } }
-      : { status: { notIn: ["ARCHIVED", "CANCELLED"] } };
-  const { rows } = await visibleDocuments(userId, {
-    ...(query.space ? { spaceId: query.space } : {}),
-    ...statusFilter,
-    ...(query.queue === "mine" ? { assigneeId: userId } : {}),
-    ...(query.type ? { type: query.type } : {}),
-  });
-  const normalizedQuery = normalizeSearchText((query.q ?? "").slice(0, 200)).trim();
-  let matched = rows.map((row) => ({ ...row, matchPage: null as number | null, excerpt: null as string | null }));
-  if (normalizedQuery) {
-    const tokens = normalizedQuery.split(/\s+/).filter(Boolean);
-    const versionIds = rows.flatMap((row) => row.currentVersion?.processing === "READY" && hasTrustedScanEvidence(row.currentVersion, config) ? [row.currentVersion.id] : []);
-    const hits = versionIds.length
-      ? await prisma.documentPage.findMany({
-        where: { searchText: { contains: normalizedQuery }, versionId: { in: versionIds } },
-        select: { versionId: true, number: true, text: true },
-        orderBy: [{ versionId: "asc" }, { number: "asc" }],
-        take: 3000,
-      })
-      : [];
-    const byVersion = new Map<string, { number: number; text: string }>();
-    for (const hit of hits) if (!byVersion.has(hit.versionId)) byVersion.set(hit.versionId, hit);
-    matched = matched
-      .filter((row) => tokens.every((token) => normalizeSearchText([row.title, row.number, row.project, row.company, row.tags, row.type].join(" ")).includes(token)) || (row.currentVersionId ? byVersion.has(row.currentVersionId) : false))
-      .map((row) => {
-        const hit = row.currentVersionId ? byVersion.get(row.currentVersionId) : undefined;
-        return { ...row, matchPage: hit?.number ?? null, excerpt: hit ? hit.text.slice(0, 240) : null };
-      });
-  }
-  const total = matched.length;
-  const pageCount = Math.max(1, Math.ceil(total / pageSize));
-  const page = Math.min(Math.max(1, query.page), pageCount);
-  return {
-    documents: matched.slice((page - 1) * pageSize, page * pageSize).map(({ space, ...row }) => ({
-      ...row,
-      currentVersion: row.currentVersion ? { ...row.currentVersion, size: row.currentVersion.size.toString() } : null,
-      space: { id: space.id, name: space.name, kind: space.kind, department: space.department },
-      mine: row.assigneeId === userId,
-    })),
-    total,
-    page,
-    pages: pageCount,
-  };
-}
+export { listDocuments, documentStats } from "./document-search.js";
 
 /**
  * Belge Kabul kuyruğu için görünür kayıtlar. Alan üyeliği yalnız aday evreni belirler; her belge ayrıca merkezi
@@ -266,25 +207,6 @@ export async function listIntakeDocuments(userId: string, spaceId: string, take 
     orderBy: { createdAt: "asc" },
     take,
   });
-}
-
-export async function documentStats(userId: string) {
-  const { rows } = await visibleDocuments(userId, {}, 5000);
-  const today = new Date().toISOString().slice(0, 10);
-  const horizon = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
-  const active = rows.filter((row) => row.status !== "ARCHIVED" && row.status !== "CANCELLED");
-  return {
-    total: active.length,
-    review: rows.filter((row) => (pendingStatuses as readonly string[]).includes(row.status)).length,
-    assigned: rows.filter((row) => row.assigneeId === userId && row.status !== "ARCHIVED" && row.status !== "CANCELLED" && row.status !== "APPROVED").length,
-    returned: rows.filter((row) => row.status === "RETURNED" || row.status === "REJECTED").length,
-    pages: rows.reduce((sum, row) => sum + (row.currentVersion?.pageCount ?? 0), 0),
-    bytes: rows.reduce((sum, row) => sum + (row.currentVersion?.size ?? 0n), 0n).toString(),
-    expiring: active.filter((row) => row.expiry && row.expiry >= today && row.expiry <= horizon).length,
-    pending: rows.filter((row) => row.currentVersion && row.currentVersion.processing !== "READY").length,
-    archived: rows.filter((row) => row.status === "ARCHIVED").length,
-    cancelled: rows.filter((row) => row.status === "CANCELLED").length,
-  };
 }
 
 export async function pendingJobs(userId: string) {

@@ -8,6 +8,7 @@ import type { AppConfig } from "./config.js";
 import { AppError } from "./lib/errors.js";
 import { UnsafePathError } from "./lib/path.js";
 import { prisma } from "./lib/prisma.js";
+import { serializeRequestForLog } from "./lib/request-log.js";
 import { NextcloudClient } from "./nextcloud/client.js";
 import { accessRoutes } from "./routes/access.js";
 import { authRoutes } from "./routes/auth.js";
@@ -31,6 +32,7 @@ export async function buildApp(config: AppConfig) {
   const app = Fastify({
     logger: {
       level: config.NODE_ENV === "development" ? "debug" : "info",
+      serializers: { req: serializeRequestForLog },
       redact: {
         paths: [
           "req.headers.authorization",

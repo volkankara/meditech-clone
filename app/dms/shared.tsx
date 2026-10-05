@@ -111,7 +111,7 @@ type DocumentRow = DocumentCore & {
   excerpt: string | null;
   mine?: boolean;
 };
-export type DocumentList = { documents: DocumentRow[]; total: number; page: number; pages: number };
+export type DocumentList = { documents: DocumentRow[]; total: number; page: number; pages: number; nextCursor: string | null };
 export type DocumentStats = { total: number; review: number; assigned?: number; returned?: number; pages: number; bytes: string; expiring: number; pending: number; archived: number; cancelled?: number };
 export type DecisionRow = {
   id: string;
@@ -387,14 +387,19 @@ export function MetadataFields({ data, onChange, types, definitions = [], codeDe
     <label className="span-two">Açıklama<textarea className="dms-textarea" name="notes" maxLength={4000} disabled={disabled} value={data.notes} onChange={(event) => change("notes", event.target.value)} placeholder="Belge hakkında notlar" /></label>
     {schema && <p className="span-two dms-muted">{data.type} alan şeması · sürüm {schema.version}{schema.id !== current?.schema.id ? " · Bu belgenin korunmuş şeması" : ""}</p>}
     {current && data.typeSchemaId && current.schema.id !== data.typeSchemaId && <button type="button" className="secondary-button span-two" disabled={disabled} onClick={() => onChange({ ...data, typeSchemaId: current.schema.id, dynamicMetadata: Object.fromEntries(Object.entries(values).filter(([key]) => current.schema.fields.some((field) => field.key === key))) }, "type")}>Güncel alan şemasına geç</button>}
-    {schema?.fields.map((field) => <label key={`${schema.id}:${field.key}`} className={field.kind === "LONG_TEXT" ? "span-two" : undefined}>{field.label}{field.required ? " *" : ""}
+    <DynamicMetadataFields fields={schema?.fields ?? []} values={values} onChange={setDynamic} disabled={disabled} />
+  </div>;
+}
+
+/** Shared typed controls for document metadata and optional exact-match search filters. */
+export function DynamicMetadataFields({ fields, values, onChange: setDynamic, disabled }: { fields: FieldDefinition[]; values: DynamicValues; onChange: (key: string, value: DynamicValues[string] | undefined) => void; disabled?: boolean }) {
+  return <>{fields.map((field) => <label key={field.key} className={field.kind === "LONG_TEXT" ? "span-two" : undefined}>{field.label}{field.required ? " *" : ""}
       {field.kind === "LONG_TEXT" ? <textarea className="dms-textarea" name={`dynamicMetadata.${field.key}`} value={String(values[field.key] ?? "")} maxLength={field.maxLength} required={field.required} disabled={disabled} onChange={(event) => setDynamic(field.key, event.target.value)} />
         : field.kind === "BOOLEAN" ? <select className="dms-select" name={`dynamicMetadata.${field.key}`} value={values[field.key] === undefined ? "" : String(values[field.key])} required={field.required} disabled={disabled} onChange={(event) => setDynamic(field.key, event.target.value === "" ? undefined : event.target.value === "true")}><option value="">Seçin</option><option value="true">Evet</option><option value="false">Hayır</option></select>
           : field.kind === "SELECT" || field.kind === "MULTI_SELECT" ? <select className="dms-select" name={`dynamicMetadata.${field.key}`} multiple={field.kind === "MULTI_SELECT"} value={field.kind === "MULTI_SELECT" ? (Array.isArray(values[field.key]) ? values[field.key] as string[] : []) : String(values[field.key] ?? "")} required={field.required} disabled={disabled} onChange={(event) => setDynamic(field.key, field.kind === "MULTI_SELECT" ? Array.from(event.target.selectedOptions, (option) => option.value) : event.target.value)}>{field.kind === "SELECT" && <option value="">Seçin</option>}{field.options.map((option) => <option key={option}>{option}</option>)}</select>
             : <input className="dms-input" name={`dynamicMetadata.${field.key}`} type={field.kind === "NUMBER" ? "number" : field.kind === "DATE" ? "date" : "text"} value={String(values[field.key] ?? "")} min={field.kind === "NUMBER" ? field.min : undefined} max={field.kind === "NUMBER" ? field.max : undefined} step={field.kind === "NUMBER" ? "any" : undefined} maxLength={field.maxLength} required={field.required} disabled={disabled} onChange={(event) => setDynamic(field.key, field.kind === "NUMBER" ? (event.target.value === "" ? undefined : Number(event.target.value)) : event.target.value)} />}
       {field.sensitive && <small>Hassas bilgi; denetim izinde değer gizlenir.</small>}
-    </label>)}
-  </div>;
+    </label>)}</>;
 }
 
 export function InlineNotice({ kind, children }: { kind: "info" | "error" | "success"; children: React.ReactNode }) {

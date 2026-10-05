@@ -10,6 +10,8 @@ import { DocumentCodeManager } from "./document-code-manager";
 import {
   applySuggestions,
   DocumentStatusPill,
+  DynamicMetadataFields,
+  confidentialityLabels,
   emptyMetadata,
   fallbackAccept,
   fallbackDocumentTypes,
@@ -32,13 +34,14 @@ import {
   type ProcessingResponse,
   type RoutingResult,
   type SpaceOption,
+  type DynamicValues,
 } from "./shared";
 
 export type Notify = (kind: NoticeKind, message: string) => void;
 type CenterTab = "all" | "review" | "mine" | "jobs" | "archive";
 type LoadedCenter = { key: string; list: DocumentList; stats: DocumentStats; jobs: JobRow[] };
 
-const emptyList: DocumentList = { documents: [], total: 0, page: 1, pages: 1 };
+const emptyList: DocumentList = { documents: [], total: 0, page: 1, pages: 1, nextCursor: null };
 
 /** Server mode only queues work; legacy development mode can persist browser extraction. */
 export function useDocumentProcessor(api: ApiClient, notify: Notify, settings?: DmsSettings | null) {
@@ -93,6 +96,11 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
   const [typeFilter, setTypeFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [page, setPage] = useState(1);
+  const [cursorPages, setCursorPages] = useState<Record<number, string>>({});
+  const [filterDraft, setFilterDraft] = useState<Record<string, string>>({});
+  const [metadataDraft, setMetadataDraft] = useState<DynamicValues>({});
+  const [extraFilters, setExtraFilters] = useState<Record<string, string>>({});
+  const after = page > 1 ? cursorPages[page] : undefined;
   const [query, setQuery] = useState("");
   const [tick, setTick] = useState(0);
   const [loaded, setLoaded] = useState<LoadedCenter | null>(null);
@@ -109,7 +117,8 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
     return base.filter((space) => !spaceId || space.id === spaceId);
   }, [roleTargets, spaces, spaceId]);
   const effectiveSpace = spaceId ?? spaceFilter;
-  const loadKey = JSON.stringify({ tab, effectiveSpace, typeFilter, statusFilter, page, query, tick });
+  const loadKey = JSON.stringify({ tab, effectiveSpace, typeFilter, statusFilter, extraFilters, page, after, query, tick });
+  const filterSchema = settings?.typeDefinitions?.find((definition) => definition.name === typeFilter)?.schema;
   useEffect(() => {
     if (!settings?.serverProcessing) return;
     const timer = window.setInterval(() => setTick((value) => value + 1), 5000);
@@ -129,17 +138,20 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
   }, [api, spaces]);
 
   useEffect(() => {
+    if (search.trim() === query) return;
     const timer = window.setTimeout(() => {
       setQuery(search.trim());
       setPage(1);
+      setCursorPages({});
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [search]);
+  }, [search, query]);
 
   // Liste, istatistik ve iş kuyruğu; filtre anahtarı değişince yeniden alınır, gecikmiş yanıtlar yok sayılır.
   useEffect(() => {
     let ignore = false;
     const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(extraFilters)) if (value) params.set(key, value);
     if (effectiveSpace) params.set("space", effectiveSpace);
     if (query) params.set("q", query);
     if (typeFilter) params.set("type", typeFilter);
@@ -148,6 +160,7 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
     else if (tab === "mine") params.set("queue", "mine");
     else if (statusFilter) params.set("status", statusFilter);
     params.set("page", String(page));
+    if (after) params.set("after", after);
     Promise.all([
       api<DocumentList>(`/api/dms/documents?${params}`),
       api<DocumentStats>("/api/dms/stats"),
@@ -156,12 +169,13 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
       if (ignore) return;
       setLoaded({ key: loadKey, list, stats, jobs: spaceId ? jobs.filter((job) => job.spaceId === spaceId) : jobs });
     }).catch((error) => {
+      if (!ignore && after) { setPage(1); setCursorPages({}); }
       if (!ignore) notify("error", errorMessage(error, "Belgeler alınamadı."));
     });
     return () => {
       ignore = true;
     };
-  }, [api, notify, loadKey, effectiveSpace, query, typeFilter, statusFilter, tab, page, spaceId]);
+  }, [api, notify, loadKey, effectiveSpace, query, typeFilter, statusFilter, extraFilters, tab, page, after, spaceId]);
 
   const loading = loaded?.key !== loadKey;
   const list = loaded?.list ?? emptyList;
@@ -234,13 +248,24 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
     </div> : <div className="management-card">
       <div className="management-filters dms-filters">
         {!embedded && <label>Ortak alan<select value={spaceFilter} onChange={(event) => { setSpaceFilter(event.target.value); setPage(1); }}><option value="">Tüm alanlar</option>{spaces.map((space) => <option key={space.id} value={space.id}>{space.name}</option>)}</select></label>}
-        <label>Belge türü<select value={typeFilter} onChange={(event) => { setTypeFilter(event.target.value); setPage(1); }}><option value="">Tüm türler</option>{types.map((type) => <option key={type} value={type}>{type}</option>)}</select></label>
+        <label>Belge türü<select value={typeFilter} onChange={(event) => { setTypeFilter(event.target.value); setPage(1); setCursorPages({}); setMetadataDraft({}); setExtraFilters((values) => Object.fromEntries(Object.entries(values).filter(([key]) => key !== "metadata" && key !== "typeSchema"))); }}><option value="">Tüm türler</option>{types.map((type) => <option key={type} value={type}>{type}</option>)}</select></label>
         {tab === "all" && <label>Durum<select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setPage(1); }}><option value="">Arşiv ve iptal dışı tüm durumlar</option>{Object.entries(statusLabels).filter(([key]) => key !== "ARCHIVED").map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>}
         <span>{loading ? "Belgeler alınıyor…" : query ? `“${query}” için ${list.total} sonuç` : `${list.total} belge`}</span>
       </div>
+      <details className="dms-search-options">
+        <summary>Gelişmiş arama filtreleri{Object.keys(extraFilters).length ? " · etkin" : ""}</summary>
+        <form onSubmit={(event) => { event.preventDefault(); setExtraFilters({ ...Object.fromEntries(Object.entries(filterDraft).map(([key, value]) => [key, value.trim()]).filter(([, value]) => value)), ...(filterSchema && Object.keys(metadataDraft).length ? { typeSchema: filterSchema.id, metadata: JSON.stringify(metadataDraft) } : {}) }); setPage(1); setCursorPages({}); }}>
+          <div className="dms-form-grid">
+            {([['owner', 'Belge sahibi'], ['department', 'Departman'], ['project', 'Proje filtresi'], ['company', 'Firma filtresi'], ['tags', 'Etiket filtresi'], ['dateFrom', 'Belge tarihi başlangıç'], ['dateTo', 'Belge tarihi bitiş'], ['expiryFrom', 'Geçerlilik başlangıç'], ['expiryTo', 'Geçerlilik bitiş']] as const).map(([key, label]) => <label key={key}>{label}<input className="dms-input" name={`filter.${key}`} type={key.includes('From') || key.includes('To') ? 'date' : 'text'} maxLength={250} value={filterDraft[key] ?? ''} onChange={(event) => setFilterDraft((values) => ({ ...values, [key]: event.target.value }))} /></label>)}
+            <label>Gizlilik filtresi<select className="dms-select" value={filterDraft.confidentiality ?? ''} onChange={(event) => setFilterDraft((values) => ({ ...values, confidentiality: event.target.value }))}><option value="">Tüm seviyeler</option>{Object.entries(confidentialityLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+            {filterSchema?.fields.length ? <><p className="span-two dms-muted">{typeFilter} · alan şeması v{filterSchema.version}. Dinamik alanlar tam değerle eşleşir; bu filtre yalnız bu şemaya bağlı belgeleri kapsar. Boş alanlar filtrelenmez.</p><DynamicMetadataFields fields={filterSchema.fields.map((field) => ({ ...field, required: false }))} values={metadataDraft} onChange={(key, value) => setMetadataDraft((values) => { const next = { ...values }; if (value === undefined || value === '' || (Array.isArray(value) && !value.length)) delete next[key]; else next[key] = value; return next; })} /></> : <p className="span-two dms-muted">Dinamik alan filtresi için alan tanımları bulunan bir belge türü seçin.</p>}
+          </div>
+          <div className="dms-inline-actions start"><button className="primary-button" type="submit">Filtreleri uygula</button><button className="secondary-button" type="button" onClick={() => { setFilterDraft({}); setMetadataDraft({}); setExtraFilters({}); setCursorPages({}); setPage(1); }}>Gelişmiş filtreleri temizle</button></div>
+        </form>
+      </details>
       <div className="management-table-scroll"><table className="management-table dms-table"><thead><tr><th>Belge</th><th>Tür / Proje</th><th>Durum</th><th>Güncelleme</th><th>Sayfa / Boyut</th></tr></thead><tbody>{list.documents.map((row) => <tr key={row.id}><td><button type="button" className="dms-doc-link" onClick={() => setDetail({ id: row.id, page: row.matchPage ?? 1 })}><span className={`file-icon ${row.currentVersion?.mime.startsWith("image/") ? "image" : ""}`}><FileText size={19} /></span><span><strong>{row.title}</strong><small>{row.number}{embedded ? "" : ` · ${row.space.name}`}{row.mine ? " · size atandı" : row.assignee ? ` · ${row.assignee.displayName}` : ""}</small>{row.excerpt && <small className="dms-search-excerpt">Sayfa {row.matchPage}: {row.excerpt}</small>}</span></button></td><td><div>{row.type}</div><small className="dms-muted">{row.project || "—"}</small></td><td><DocumentStatusPill status={row.status} />{row.currentVersion && <small className="dms-muted block">{processingLabels[row.currentVersion.processing]}</small>}</td><td>{formatDate(row.updatedAt)}{row.expiry && <small className="dms-muted block">Geçerlilik: {formatDate(row.expiry)}</small>}</td><td>{row.currentVersion?.pageCount || "—"}<small className="dms-muted block">{row.currentVersion ? formatBytes(Number(row.currentVersion.size)) : ""}</small></td></tr>)}</tbody></table></div>
-      {!list.documents.length && !loading && <EmptyPanel icon={tab === "review" || tab === "mine" ? <CheckCircle2 size={28} /> : <FileText size={28} />} title={query || typeFilter || statusFilter ? "Aramanıza uygun belge bulunamadı" : tab === "review" ? "İş akışında bekleyen belge yok" : tab === "mine" ? "Size atanmış belge yok" : tab === "archive" ? "Arşivde henüz belge yok" : "İlk belgenizle başlayın"} text={query ? "Farklı bir kelime veya belge numarası deneyin." : uploadTargets.length ? "PDF, Word, metin ve görsel belgelerinizi yükleyin; metin çıkarımı tarayıcınızda çalışır." : "Belge yüklemek için yükleme yetkiniz veya belge oluşturma rolünüz olan bir ortak alan gerekir."} />}
-      <div className="management-pagination"><span>{list.total ? `${list.total} belge · Sayfa ${list.page} / ${list.pages}` : "0 sonuç"}</span><div><button type="button" className="secondary-button" disabled={list.page <= 1 || loading} onClick={() => setPage((value) => Math.max(1, value - 1))}><ChevronLeft size={15} />Önceki</button><b>{list.page} / {list.pages}</b><button type="button" className="secondary-button" disabled={list.page >= list.pages || loading} onClick={() => setPage((value) => value + 1)}>Sonraki<ChevronRight size={15} /></button></div></div>
+      {!list.documents.length && !loading && <EmptyPanel icon={tab === "review" || tab === "mine" ? <CheckCircle2 size={28} /> : <FileText size={28} />} title={query || typeFilter || statusFilter || Object.keys(extraFilters).length ? "Aramanıza uygun belge bulunamadı" : tab === "review" ? "İş akışında bekleyen belge yok" : tab === "mine" ? "Size atanmış belge yok" : tab === "archive" ? "Arşivde henüz belge yok" : "İlk belgenizle başlayın"} text={query || Object.keys(extraFilters).length ? "Farklı bir kelime veya filtre deneyin." : uploadTargets.length ? "PDF, Word, metin ve görsel belgelerinizi yükleyin; metin çıkarımı tarayıcınızda çalışır." : "Belge yüklemek için yükleme yetkiniz veya belge oluşturma rolünüz olan bir ortak alan gerekir."} />}
+      <div className="management-pagination"><span>{list.total ? `${list.total} belge · Sayfa ${list.page} / ${list.pages}` : "0 sonuç"}</span><div><button type="button" className="secondary-button" disabled={list.page <= 1 || loading} onClick={() => setPage((value) => Math.max(1, value - 1))}><ChevronLeft size={15} />Önceki</button><b>{list.page} / {list.pages}</b><button type="button" className="secondary-button" disabled={!list.nextCursor || loading} onClick={() => { if (list.nextCursor) { setCursorPages((values) => ({ ...values, [page + 1]: list.nextCursor! })); setPage((value) => value + 1); } }}>Sonraki<ChevronRight size={15} /></button></div></div>
     </div>}
     <ProcessingBanner progress={progress} />
     {uploadOpen && <UploadDocumentModal api={api} spaces={uploadTargets} defaultSpaceId={spaceId ?? spaceFilter} settings={settings} onClose={() => setUploadOpen(false)} onSubmit={submitUpload} />}

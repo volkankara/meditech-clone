@@ -3,7 +3,7 @@ import type { MultipartFile, MultipartValue } from "@fastify/multipart";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { assigneeCandidates } from "../access/assignees.js";
-import { assignablePermissionKeys, confidentialityLabels, confidentialityLevels, confidentialityRank, documentStatuses, isPermissionKey, type PermissionKey } from "../access/catalog.js";
+import { assignablePermissionKeys, confidentialityLabels, confidentialityLevels, confidentialityRank, isPermissionKey, type PermissionKey } from "../access/catalog.js";
 import { documentContext, loadDocumentAccess, type DocumentAccess } from "../access/guard.js";
 import { canSee, findGrant } from "../access/policy.js";
 import { describeGrant, legacyGrants, loadSubject, subjectForSpace } from "../access/subject.js";
@@ -46,18 +46,10 @@ import {
 import { classifyAndRoute, gmailConfigFrom, type RoutingResult } from "../services/intake.js";
 import { transferDocument, transferTargets } from "../services/transfer.js";
 import { getEffectiveSystemSettings } from "../services/settings.js";
+import { documentListQuery } from "../dms/search-query.js";
 
 const documentParams = z.object({ id: z.string().uuid() });
 const grantParams = z.object({ id: z.string().uuid(), grantId: z.string().uuid() });
-const statusList = z.string().max(200).optional().refine((value) => !value || value.split(",").every((entry) => (documentStatuses as readonly string[]).includes(entry.trim())), "Geçersiz belge durumu.");
-const listQuery = z.object({
-  space: z.string().uuid().optional(),
-  status: statusList,
-  queue: z.enum(["pending", "mine"]).optional(),
-  type: z.string().trim().max(80).optional(),
-  q: z.string().max(200).optional(),
-  page: z.coerce.number().int().min(1).max(10_000).default(1),
-});
 const versionQuery = z.object({ version: z.string().uuid().optional() });
 const fileQuery = z.object({ version: z.string().uuid().optional(), disposition: z.enum(["attachment", "inline"]).default("attachment") });
 const createFields = z.object({ spaceId: z.string().uuid(), metadata: z.string().min(2).max(20_000), uploadId: z.string().uuid().optional() });
@@ -169,7 +161,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
   });
 
   app.get("/api/dms/documents", { preHandler: [requireAuth] }, async (request) => {
-    const query = listQuery.parse(request.query);
+    const query = documentListQuery.parse(request.query);
     return listDocuments(request.auth!.userId, query, config);
   });
 
