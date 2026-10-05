@@ -82,6 +82,8 @@ export type DocumentCore = DocumentMetadata & {
   status: DocumentStatus;
   currentVersionId: string | null;
   releasedVersionId: string | null;
+  receivedAt?: string | null;
+  publishedAt?: string | null;
   revision: number;
   hold: boolean;
   createdById: string;

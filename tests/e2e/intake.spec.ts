@@ -55,5 +55,13 @@ test.describe.serial("Belge Kabul", () => {
     await expect(page.locator(".dms-table tbody tr", { hasText: "fatura" })).toContainText("Fatura");
     await page.getByLabel("Ortak alan").selectOption({ label: `Hukuk ${suffix}` });
     await expect(page.locator(".dms-table tbody tr", { hasText: "not" })).toContainText("Yazışma");
+    await page.locator(".dms-doc-link", { hasText: "not" }).click();
+    const detail = page.getByRole("dialog");
+    await detail.getByRole("tab", { name: "Belge bilgileri" }).click();
+    const lifecycle = detail.getByRole("group", { name: "Belge yaşam döngüsü tarihleri" });
+    await expect(lifecycle).toContainText("Belge kabul tarihi:");
+    await expect(lifecycle).not.toContainText("Kabul alanından gelmedi");
+    await expect(lifecycle).toContainText("Henüz yayımlanmadı");
+    await expect(lifecycle.locator("time")).toHaveCount(1);
   });
 });

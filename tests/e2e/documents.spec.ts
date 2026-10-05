@@ -105,6 +105,7 @@ test.describe.serial("Belge Merkezi", () => {
     await page.locator(".dms-doc-link", { hasText: title }).click();
     const detail = page.getByRole("dialog", { name: title });
     await detail.getByRole("tab", { name: "Belge bilgileri" }).click();
+    await expect(detail.getByRole("group", { name: "Belge yaşam döngüsü tarihleri" })).toContainText("Henüz yayımlanmadı");
     await detail.locator("input[name=company]").fill("Örnek Tedarikçi A.Ş.");
     await detail.getByRole("button", { name: "Metinden öner" }).click();
     await expect(detail.locator("input[name=number]")).toHaveValue("TEST-500");
@@ -138,6 +139,11 @@ test.describe.serial("Belge Merkezi", () => {
     await detail.getByRole("button", { name: "Onayla" }).click();
     await expect(page.locator(".toast")).toContainText("Belge durumu güncellendi.");
     await expect(detail.locator(".dms-pill")).toContainText("Onaylı");
+    await detail.getByRole("tab", { name: "Belge bilgileri" }).click();
+    const lifecycle = detail.getByRole("group", { name: "Belge yaşam döngüsü tarihleri" });
+    await expect(lifecycle).toContainText("Son yayın tarihi:");
+    await expect(lifecycle).not.toContainText("Henüz yayımlanmadı");
+    await expect(lifecycle.locator("time")).toHaveCount(1);
     await detail.getByRole("tab", { name: "Onay geçmişi" }).click();
     await expect(detail.locator(".dms-decision-row")).toHaveCount(2);
     await expect(detail.locator(".dms-decision-row").first()).toContainText("Onaylandı");

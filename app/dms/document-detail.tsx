@@ -496,6 +496,10 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
             {pages.length > 0 && <details className="dms-extracted"><summary>Çıkarılan metni göster · {pages.length} {version?.mime.includes("wordprocessing") ? "metin bölümü" : "sayfa"}</summary>{pages.map((page) => <div key={page.number}><strong>Sayfa / bölüm {page.number}</strong><pre>{page.text || "Bu sayfada metin bulunamadı."}</pre>{page.confidence != null && <span className="dms-muted">OCR güven puanı: %{page.confidence}</span>}</div>)}</details>}
           </>}
           {tab === "metadata" && <form onSubmit={saveMetadata} className="dms-metadata-form">
+            <div className="dms-inline-actions start" role="group" aria-label="Belge yaşam döngüsü tarihleri">
+              <p className="dms-muted">Belge kabul tarihi: {document.receivedAt ? <time dateTime={document.receivedAt}>{formatDateTime(document.receivedAt)}</time> : "Kabul alanından gelmedi"}</p>
+              <p className="dms-muted">Son yayın tarihi: {document.publishedAt ? <time dateTime={document.publishedAt}>{formatDateTime(document.publishedAt)}</time> : "Henüz yayımlanmadı"}</p>
+            </div>
             <fieldset disabled={!canEdit || busy} className="dms-fieldset">
               <MetadataFields data={edit} onChange={setEdit} types={types} definitions={settings?.typeDefinitions} codeDefinitions={settings?.codeDefinitions} systemAdmin={settings?.canManageDocumentTypes} originalNumber={document.number} pinnedSchema={document.typeSchema} disabled={!canEdit || busy} />
               <div className="dms-inline-actions start"><button type="submit" className="primary-button" disabled={!canEdit || busy}>Bilgileri kaydet</button><button type="button" className="secondary-button" disabled={!canEdit || busy} onClick={() => void suggest()}><Sparkles size={15} />Metinden öner</button></div>
