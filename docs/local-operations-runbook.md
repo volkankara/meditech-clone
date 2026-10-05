@@ -39,6 +39,8 @@ git diff --check
 
 ## PostgreSQL yedek ve geri yükleme tatbikatı
 
+6 Ekim 2026 kullanıcı kararıyla gerçek sağlayıcı sunucu imajının ayrı ortamda geri yüklenmesi tatbikatı bu sürümde zorunlu değildir. Aşağıdaki geri yükleme adımları ihtiyaç halinde kullanılacak operasyon referansıdır; yapılmış test veya doğrulanmış geri dönüş garantisi değildir. Yedek koruma, migration öncesi veri güvenliği ve depolama kurtarma kontrolleri devam eder.
+
 Portal veritabanı için custom-format `pg_dump` kullanılır. Tatbikat üretim veritabanının üzerine dönmez; ayrı, açıkça adlandırılmış geçici veritabanına restore edilir. Tablo ve kritik satır sayıları karşılaştırıldıktan sonra geçici veritabanı kaldırılır.
 
 Minimum karşılaştırma: migration tablosu, kullanıcı, ortak alan, üyelik, upload, public share, archive ve `ActivityLog` satır sayıları. DMS için `Document`, `DocumentVersion`, `DocumentPage`, `DocumentJob`, `DmsOutbox`, belge türü/dinamik alan şemaları, kod tahsisleri, ilişkiler, rol/yetki/vekalet ve workflow kararları, saklama politikaları ve bildirim kayıtları ayrıca karşılaştırılır. Release'te bulunan depolama journal'ı ve saklama inceleme/karar/kanıt tabloları da kapsama alınır. Append-only/immutable trigger'ların restore edilen şemada bulunduğu ve UPDATE/DELETE girişimlerini reddettiği ayrıca kontrol edilir.
@@ -60,9 +62,9 @@ Kopya tamamlanınca bakım modu kapatılır. Restore tatbikatında dump ayrı ge
 
 ## Sağlayıcı tam sunucu imajı kabulü
 
-Mevcut günlük tam sunucu imajı yedeği kullanılacaktır. Sağlayıcıyla gerçek snapshot zamanı, saklama süresi, PostgreSQL ve Nextcloud volume kapsamı, uygulamadan bağımsız yedek erişimi ve geri yükleme yöntemi teyit edilir. Canlı sunucuya dokunmadan izole bir örneğe geri dönüş tatbikatı yapılır. Geri yüklenen örnekte dış entegrasyonlar, e-posta/bildirim gönderimi ve production işçileri doğrulama tamamlanana kadar kapalı tutulur.
+Mevcut günlük tam sunucu imajı yedeği kullanılacaktır. Sağlayıcıyla gerçek snapshot zamanı, saklama süresi, PostgreSQL ve Nextcloud volume kapsamı, uygulamadan bağımsız yedek erişimi ve geri yükleme yöntemi teyit edilir. Kullanıcı 6 Ekim 2026 tarihinde ayrı ortamda gerçek yedekten geri dönüş tatbikatını kapsamdan çıkarmıştır; bu test için ortam bilgisi beklenmez. İleride tatbikat yapılırsa canlı sunucuya dokunmadan izole bir örnek kullanılmalı; dış entegrasyonlar, e-posta/bildirim gönderimi ve production işçileri doğrulama tamamlanana kadar kapalı tutulmalıdır.
 
-İmajın alınması, veritabanı ile dosyaların aynı tutarlı anda kaydedildiğini tek başına kanıtlamaz. Snapshot/maintenance yöntemi ve gerekiyorsa koordineli servis durdurma adımları sağlayıcıyla netleştirilir; yalnız crash-consistent imaj varsa PostgreSQL/Nextcloud kurtarma sonuçları ve yukarıdaki DMS bağ/checksum kontrolleri özellikle kaydedilir. ZIP arşiv, metadata/yetki/kuyruk yedeğinin veya bu tatbikatın yerine geçmez. Sunucu bilgileri ve izole restore kanıtı olmadan bu yayın kapısı kapatılmaz.
+İmajın alınması, veritabanı ile dosyaların aynı tutarlı anda kaydedildiğini tek başına kanıtlamaz. Snapshot/maintenance yöntemi ve gerekiyorsa koordineli servis durdurma adımları sağlayıcıyla netleştirilir. ZIP arşiv metadata/yetki/kuyruk yedeğinin yerine geçmez. Restore tatbikatı yapılmadığı için geri yüklenebilirlik, snapshot tutarlılığı, RPO ve RTO doğrulanmamıştır; yalnız bu belirsizlikler kabul edilmiş operasyon riski olarak kaydedilir, zorunlu yayın engeli sayılmaz. Bu karar diğer gerçek servis, migration veya depolama kurtarma kabulünü kaldırmaz.
 
 ## Arıza senaryoları
 
