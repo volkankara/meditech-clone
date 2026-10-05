@@ -8,6 +8,8 @@ import { assertTransition } from "../dms/domain.js";
 import { AppError } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
 import { auditEntry } from "../services/audit.js";
+import { enqueueDocumentNotification } from "../services/notifications.js";
+import { workflowTaskNotification } from "../dms/notifications.js";
 import { documentStatusLabels, isPermissionKey, type DocumentStatusValue } from "./catalog.js";
 import type { DocumentAccess } from "./guard.js";
 import { findGrant } from "./policy.js";
@@ -266,6 +268,18 @@ export async function applyWorkflowTransition(input: TransitionInput): Promise<T
         onBehalfOfUserId,
       }),
     });
+    const task = workflowTaskNotification(nextStatus);
+    if (task && ["submit", "forward", "control"].includes(action)) {
+      await enqueueDocumentNotification(tx, `workflow:${document.id}:${expectedRevision + 1}`, {
+        documentId: document.id, ...task, actorId: subject.userId,
+        ...(assigneeId ? { recipientIds: [assigneeId] } : {}),
+      });
+    } else if (action === "approve" || action === "reject" || action === "return") {
+      await enqueueDocumentNotification(tx, `workflow:${document.id}:${expectedRevision + 1}`, {
+        documentId: document.id, kind: action === "approve" ? "APPROVED" : action === "reject" ? "REJECTED" : "RETURNED",
+        recipientIds: [document.createdById], actorId: subject.userId,
+      });
+    }
   });
   return { status: nextStatus, assigneeId, workflowStep };
 }
@@ -285,6 +299,7 @@ export async function assignDocument(request: FastifyRequest, access: DocumentAc
     if (document.currentVersionId) {
       await tx.documentDecision.create({ data: { documentId: document.id, versionId: document.currentVersionId, action: "ASSIGN", reason: note.trim(), actorId: subject.userId, targetUserId: target.id, onBehalfOfUserId, fromStatus: document.status, toStatus: document.status } });
     }
+    await enqueueDocumentNotification(tx, `assign:${document.id}:${expectedRevision + 1}`, { documentId: document.id, kind: "ASSIGNED", recipientIds: [target.id], actorId: subject.userId });
     await tx.activityLog.create({
       data: auditEntry(request, {
         action: "DOCUMENT_ASSIGNED",

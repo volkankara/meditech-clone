@@ -16,6 +16,7 @@ import { prisma } from "../lib/prisma.js";
 import { auditEntry } from "./audit.js";
 import { assertMetadataSchemaCurrent, resolveDocumentMetadata } from "./document-types.js";
 import { issueDocumentNumber } from "./document-codes.js";
+import { enqueueProcessingFailureNotification } from "./notifications.js";
 
 export { auditEntry } from "./audit.js";
 export type { DocumentAccess, DocumentWithVersion } from "../access/guard.js";
@@ -602,6 +603,7 @@ export async function recordProcessing(request: FastifyRequest, userId: string, 
       processing: failed ? "FAILED" : "READY", error, ...(!failed ? { pageCount: rows.length, processor } : {}),
     } });
     await tx.documentJob.update({ where: { id: job.id }, data: { status: failed ? "FAILED" : "READY", error, attempts: { increment: 1 }, leaseToken: null, leaseUntil: null } });
+    if (failed) await enqueueProcessingFailureNotification(tx, job.id, version.id, job.attempts + 1);
     await tx.activityLog.create({ data: auditEntry(request, {
       action: failed ? "DOCUMENT_PROCESSING_FAILED" : "DOCUMENT_PROCESSED", objectId: access.document.id,
       objectName: access.document.title, spaceId: access.document.spaceId, userId, outcome: failed ? "FAILED" : "SUCCESS",

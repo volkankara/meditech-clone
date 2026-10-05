@@ -202,6 +202,8 @@ model User {
   createdDelegations AccessDelegation[] @relation("DelegationCreator")
   documentGrants    DocumentAccessGrant[] @relation("DocumentGrants")
   createdDocumentGrants DocumentAccessGrant[] @relation("DocumentGrantCreator")
+  notifications       Notification[]
+  notificationPreference NotificationPreference?
 }
 
 model Session {
@@ -450,6 +452,7 @@ model Document {
   typeSchema        DocumentTypeSchema?      @relation("DocumentTypeSnapshot", fields: [typeSchemaId], references: [id], onDelete: Restrict)
   outgoingRelations DocumentRelation[]      @relation("DocumentRelationSource")
   incomingRelations DocumentRelation[]      @relation("DocumentRelationTarget")
+  notifications     Notification[]
 
   @@unique([spaceId, number])
   @@index([number])
@@ -638,8 +641,39 @@ model DmsOutbox {
   error         String           @default("") @db.VarChar(400)
   createdAt     DateTime         @default(dbgenerated("timezone('utc'::text, now())"))
   completedAt   DateTime?
+  // Notification fan-out advances in bounded, atomic transactions; routing events leave this null.
+  deliveryCursor String?         @db.Uuid
+  notifications Notification[]
 
   @@index([status, nextAttemptAt, leaseUntil])
+}
+
+// Content is resolved through current document permissions; no title, reason or extracted text is copied here.
+model Notification {
+  id         String   @id @default(uuid()) @db.Uuid
+  eventId    String   @db.Uuid
+  userId     String   @db.Uuid
+  documentId String   @db.Uuid
+  kind       String   @db.VarChar(40)
+  readAt     DateTime?
+  createdAt  DateTime @default(dbgenerated("timezone('utc'::text, now())"))
+  event      DmsOutbox @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, userId])
+  @@index([userId, createdAt, id])
+  @@index([userId, readAt])
+  @@index([documentId])
+}
+
+model NotificationPreference {
+  userId            String  @id @db.Uuid
+  workflowEnabled   Boolean @default(true)
+  processingEnabled Boolean @default(true)
+  remindersEnabled  Boolean @default(true)
+  updatedAt         DateTime @updatedAt
+  user              User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model DocumentDecision {

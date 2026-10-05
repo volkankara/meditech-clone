@@ -10,6 +10,7 @@ import type { DocumentStorage } from "../dms/storage.js";
 import { AppError } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
 import { classifyAndRoute } from "./intake.js";
+import { enqueueProcessingFailureNotification } from "./notifications.js";
 
 export type ClaimedDocumentJob = { id: string; versionId: string; leaseToken: string; attempts: number };
 const leaseMs = 60_000;
@@ -19,15 +20,18 @@ export async function claimDocumentJob(maxAttempts: number): Promise<ClaimedDocu
   const token = randomUUID();
   return prisma.$transaction(async (tx) => {
     // Expired final attempts have no retry left and must not remain PROCESSING forever.
-    const expired = await tx.$queryRaw<Array<{ versionId: string }>>(Prisma.sql`
+    const expired = await tx.$queryRaw<Array<{ id: string; versionId: string; attempts: number }>>(Prisma.sql`
       UPDATE "DocumentJob" SET "status" = 'FAILED', "deadLetterAt" = timezone('utc', now()),
         "leaseToken" = NULL, "leaseUntil" = NULL, "error" = 'Worker lease expired after final attempt'
-      WHERE "status" = 'PROCESSING' AND "leaseUntil" < timezone('utc', now()) AND "attempts" >= ${maxAttempts}
-      RETURNING "versionId"
+      WHERE "id" IN (SELECT "id" FROM "DocumentJob"
+        WHERE "status" = 'PROCESSING' AND "leaseUntil" < timezone('utc', now()) AND "attempts" >= ${maxAttempts}
+        ORDER BY "leaseUntil", "id" LIMIT 50 FOR UPDATE SKIP LOCKED)
+      RETURNING "id", "versionId", "attempts"
     `);
     if (expired.length) {
       await tx.documentVersion.updateMany({ where: { id: { in: expired.map((job) => job.versionId) } }, data: { processing: "FAILED", error: "Worker lease expired after final attempt" } });
       await tx.documentVersion.updateMany({ where: { id: { in: expired.map((job) => job.versionId) }, malwareScan: "SCANNING" }, data: { malwareScan: "ERROR" } });
+      for (const job of expired) await enqueueProcessingFailureNotification(tx, job.id, job.versionId, job.attempts);
     }
     const jobs = await tx.$queryRaw<ClaimedDocumentJob[]>(Prisma.sql`
       UPDATE "DocumentJob" AS job
@@ -115,6 +119,7 @@ export async function failDocumentJob(job: ClaimedDocumentJob, maxAttempts: numb
     await tx.documentVersion.update({ where: { id: job.versionId }, data: {
       processing: dead ? "FAILED" : "QUEUED", error: error.slice(0, 300), ...(malwareScan ? { malwareScan, scanEngine: "", scannedAt: null } : {}),
     } });
+    if (dead) await enqueueProcessingFailureNotification(tx, job.id, job.versionId, job.attempts);
     return true;
   });
 }

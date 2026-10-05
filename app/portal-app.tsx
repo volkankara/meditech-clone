@@ -6,7 +6,6 @@ import {
   Activity,
   Archive,
   ArrowDownToLine,
-  Bell,
   Building2,
   CalendarDays,
   Check,
@@ -58,6 +57,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "re
 import { AccessAdmin, MyDelegationsCard } from "./access/access-admin";
 import { DocumentCenter } from "./dms/documents-view";
 import { IntakeCenter } from "./dms/intake-view";
+import { NotificationBell } from "./dms/notifications";
 import type { DmsSettings } from "./dms/shared";
 import { EmptyPanel, PageTitle, StatusBadge, errorMessage, focusFormError, formatBytes, formatDate, formatDateTime, formatter, initials, parseResponse, setFormPending, useModalFocus, type ApiClient } from "./portal-ui";
 
@@ -1160,7 +1160,7 @@ export function PortalApp() {
         <header className="topbar">
           <button className="icon-button mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="Menüyü aç"><Menu size={20} /></button>
           <div className="global-search"><Search size={18} /><input ref={searchInputRef} value={search} onChange={(event) => setSearch(event.target.value)} placeholder={selectedSpace ? (spaceTab === "documents" ? "Bu alanın belgelerinde ara" : "Bu alanda dosya ara") : activeView === "documents" ? "Belge adı, numarası veya içerikte ara" : "Ekranda ara"} aria-label="Ara"/><kbd>⌘ K</kbd></div>
-          <div className="top-actions"><button className="icon-button" aria-label="Yardım" onClick={() => setHelpOpen(true)}><CircleHelp size={19} /></button><button className="icon-button notification" aria-label="Bildirimler" onClick={() => navigate("activity")}><Bell size={19} /><i /></button><span className="top-divider"/><button className="compact-user" onClick={() => navigate("settings")}><span className="avatar light">{initials(user.displayName)}</span><span>{user.displayName}</span><ChevronDown size={15} /></button></div>
+          <div className="top-actions"><button className="icon-button" aria-label="Yardım" onClick={() => setHelpOpen(true)}><CircleHelp size={19} /></button><NotificationBell key={user.id} api={api} settings={dmsSettings} notify={showNotice} /><span className="top-divider"/><button className="compact-user" onClick={() => navigate("settings")}><span className="avatar light">{initials(user.displayName)}</span><span>{user.displayName}</span><ChevronDown size={15} /></button></div>
         </header>
 
         {contentLoading && <div className="content-progress" role="status"><LoaderCircle className="spin" size={16}/> İçerik güncelleniyor</div>}

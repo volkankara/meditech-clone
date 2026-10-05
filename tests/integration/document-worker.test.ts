@@ -97,6 +97,7 @@ test("server worker: concurrent claim, crash recovery, token fencing, retry, che
   assert.equal(corrupt.job?.status, "FAILED");
   assert.ok(corrupt.job?.deadLetterAt);
   assert.equal(corrupt.pages.length, 0);
+  assert.ok(await prisma.dmsOutbox.findUnique({ where: { uniqueKey: `notification:processing-failed:${mismatch.job.id}:1` } }), "Permanent checksum failure commits a durable notification");
 
   const infected = await fixture("EICAR-STANDARD-ANTIVIRUS-TEST-FILE");
   await worker.runOnce();
@@ -113,6 +114,7 @@ test("server worker: concurrent claim, crash recovery, token fencing, retry, che
   const retry = await prisma.documentJob.findUniqueOrThrow({ where: { id: stalled.job.id } });
   assert.equal(retry.status, "QUEUED");
   assert.equal(retry.deadLetterAt, null);
+  assert.equal(await prisma.dmsOutbox.count({ where: { uniqueKey: { startsWith: `notification:processing-failed:${stalled.job.id}` } } }), 0, "Transient failures do not spam notifications");
   assert.ok(retry.nextAttemptAt.getTime() > Date.now() + 1000, "A transient failure uses bounded backoff");
   await prisma.documentJob.update({ where: { id: retry.id }, data: { nextAttemptAt: new Date(0) } });
   await worker.runOnce();
@@ -123,6 +125,7 @@ test("server worker: concurrent claim, crash recovery, token fencing, retry, che
   await claimDocumentJob(3);
   assert.ok((await prisma.documentJob.findUniqueOrThrow({ where: { id: lastAttempt.job.id } })).deadLetterAt, "Final crashed attempt cannot stay PROCESSING forever");
   assert.equal((await prisma.documentVersion.findUniqueOrThrow({ where: { id: lastAttempt.version.id } })).processing, "FAILED");
+  assert.ok(await prisma.dmsOutbox.findUnique({ where: { uniqueKey: `notification:processing-failed:${lastAttempt.job.id}:3` } }), "A crashed final attempt leaves a durable failure notification");
 
   // Extraction commits a durable intake event; a separate delivery cycle handles it without a browser request.
   const intake = await fixture("Belirsiz belge, kullanıcı doğrulaması gerekli");

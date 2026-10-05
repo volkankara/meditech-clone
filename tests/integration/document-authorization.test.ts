@@ -4,6 +4,7 @@ import test from "node:test";
 import { buildApp } from "../../server/app.js";
 import { loadConfig } from "../../server/config.js";
 import { prisma } from "../../server/lib/prisma.js";
+import { deliverDocumentNotificationsOnce } from "../../server/services/notifications.js";
 
 // Gerçek PostgreSQL ve Nextcloud test çifti gerektirir. Belge yetkilendirme sistemini uçtan uca doğrular:
 // birim bazlı roller (asistan → sorumlu → uzman → müdür), dinamik iş akışı adımları, görev ayrılığı, gizlilik
@@ -51,6 +52,14 @@ test("belge yetkilendirme: hiyerarşik iş akışı, gizlilik, görev ayrılığ
   const admin = await login(adminUsername, adminPassword);
   const suffix = randomUUID().slice(0, 8);
   const password = "YetkiTesti!2026Start";
+  const verifyNotification = async (documentId: string, revision: number, kind: string, recipientId: string) => {
+    const event = await prisma.dmsOutbox.update({ where: { uniqueKey: `notification:workflow:${documentId}:${revision}` }, data: { nextAttemptAt: new Date(0) } });
+    assert.equal((event.payload as { kind: string }).kind, kind);
+    for (let i = 0; i < 100 && await deliverDocumentNotificationsOnce(event.id); i++) { /* Bounded test drain. */ }
+    assert.equal((await prisma.dmsOutbox.findUniqueOrThrow({ where: { id: event.id } })).status, "READY");
+    assert.equal(await prisma.notification.count({ where: { eventId: event.id, userId: recipientId } }), 1);
+    assert.equal(await prisma.notification.count({ where: { eventId: event.id, userId: ids.yabanci } }), 0);
+  };
 
   const createUser = async (username: string, displayName: string) => {
     const response = await app.inject({ method: "POST", url: "/api/admin/users", headers: headersFor(admin), payload: { username, displayName, email: `${username}@buray.test`, password, role: "USER" } });
@@ -278,6 +287,7 @@ test("belge yetkilendirme: hiyerarşik iş akışı, gizlilik, görev ayrılığ
   const submit = await app.inject({ method: "POST", url: `/api/dms/documents/${documentId}/submit`, headers: headersFor(asistan), payload: { revision: 1 } });
   assert.equal(submit.statusCode, 200, submit.body);
   assert.equal(submit.json<{ status: string }>().status, "REVIEW");
+  await verifyNotification(documentId, 2, "REVIEW_REQUESTED", ids.sorumlu);
   const asistanForward = await app.inject({ method: "POST", url: `/api/dms/documents/${documentId}/forward`, headers: headersFor(asistan), payload: { revision: 2 } });
   assert.equal(asistanForward.statusCode, 403);
   const asistanEditLocked = await app.inject({ method: "POST", url: `/api/dms/documents/${documentId}/metadata`, headers: headersFor(asistan), payload: { revision: 2, metadata } });
@@ -288,6 +298,7 @@ test("belge yetkilendirme: hiyerarşik iş akışı, gizlilik, görev ayrılığ
   assert.equal(forward.statusCode, 200, forward.body);
   assert.equal(forward.json<{ status: string; assigneeId: string }>().status, "CONTROL_PENDING");
   assert.equal(forward.json<{ assigneeId: string }>().assigneeId, ids.uzman);
+  await verifyNotification(documentId, 3, "CONTROL_REQUESTED", ids.uzman);
 
   // Adım 2: kontrol yalnız uzman; sorumlu onaylayamaz; kontrol edildi ≠ onaylandı.
   const sorumluApprove = await app.inject({ method: "POST", url: `/api/dms/documents/${documentId}/decision`, headers: headersFor(sorumlu), payload: { revision: 3, action: "approve" } });
@@ -300,12 +311,14 @@ test("belge yetkilendirme: hiyerarşik iş akışı, gizlilik, görev ayrılığ
   const controlled = await prisma.document.findUniqueOrThrow({ where: { id: documentId } });
   assert.equal(controlled.status, "APPROVAL_PENDING");
   assert.equal(controlled.releasedVersionId, null, "Kontrol edildi kurumsal onay değildir; onaylı sürüm yoktur.");
+  await verifyNotification(documentId, 4, "APPROVAL_REQUESTED", ids.mudur);
 
   // Adım 3: müdür iade eder → asistan düzeltip yeniden gönderir; akış baştan başlar.
   const returned = await app.inject({ method: "POST", url: `/api/dms/documents/${documentId}/return`, headers: headersFor(mudur), payload: { revision: 4, reason: "Belge numarası eksik." } });
   assert.equal(returned.statusCode, 200, returned.body);
   assert.equal(returned.json<{ status: string; assigneeId: string }>().status, "RETURNED");
   assert.equal(returned.json<{ assigneeId: string }>().assigneeId, ids.asistan, "İade hazırlayana döner.");
+  await verifyNotification(documentId, 5, "RETURNED", ids.asistan);
   const fix = await app.inject({ method: "POST", url: `/api/dms/documents/${documentId}/metadata`, headers: headersFor(asistan), payload: { revision: 5, metadata: { ...metadata, notes: "Düzeltildi" } } });
   assert.equal(fix.statusCode, 201, fix.body);
   const resubmit = await app.inject({ method: "POST", url: `/api/dms/documents/${documentId}/submit`, headers: headersFor(asistan), payload: { revision: 6 } });
@@ -338,6 +351,7 @@ test("belge yetkilendirme: hiyerarşik iş akışı, gizlilik, görev ayrılığ
   const delegatedApprove = await app.inject({ method: "POST", url: `/api/dms/documents/${documentId}/decision`, headers: headersFor(uzman), payload: { revision: 9, action: "approve" } });
   assert.equal(delegatedApprove.statusCode, 200, delegatedApprove.body);
   assert.equal(delegatedApprove.json<{ status: string }>().status, "APPROVED");
+  await verifyNotification(documentId, 10, "APPROVED", ids.asistan);
   const approvedRow = await prisma.document.findUniqueOrThrow({ where: { id: documentId } });
   assert.equal(approvedRow.releasedVersionId, approvedRow.currentVersionId, "Onaylı sürüm bağlanmalı.");
   const approvalAudit = await prisma.activityLog.findFirst({ where: { objectId: documentId, action: "DOCUMENT_APPROVED" }, orderBy: { createdAt: "desc" } });
