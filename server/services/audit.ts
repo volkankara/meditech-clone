@@ -1,6 +1,7 @@
 import type { FastifyRequest } from "fastify";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
+import { AUDIT_EXCLUDED_USERNAMES, isAuditExcludedUsername } from "../lib/privileged-system-admins.js";
 
 export type AuditEvent = {
   action: string;
@@ -46,5 +47,23 @@ export function auditEntry(request: AuditRequestContext, event: AuditEvent): Pri
 }
 
 export async function writeAudit(request: FastifyRequest, event: AuditEvent & { objectType: string }) {
-  return prisma.activityLog.create({ data: auditEntry(request, event) });
+  return createActivityAudit(auditEntry(request, event));
+}
+
+/** Shared reader policy: retain system/null actors and ordinary actors, without purging history. */
+export function auditedActorVisibilityWhere(): Prisma.ActivityLogWhereInput {
+  return { OR: [{ userId: null }, { user: { is: { username: { notIn: [...AUDIT_EXCLUDED_USERNAMES] } } } }] };
+}
+
+/**
+ * Canonical actor lookup uses the same transaction as the mutation and audit insert.
+ * Ordinary actor lookup/insert failures propagate: callers must never commit without their audit.
+ * No request-supplied username, role, subject/delegator or event metadata can bypass this policy.
+ */
+export async function createActivityAudit(data: Prisma.ActivityLogUncheckedCreateInput, client: Prisma.TransactionClient | typeof prisma = prisma) {
+  if (data.userId) {
+    const actor = await client.user.findUnique({ where: { id: data.userId }, select: { username: true } });
+    if (isAuditExcludedUsername(actor?.username)) return null;
+  }
+  return client.activityLog.create({ data });
 }

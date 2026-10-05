@@ -5,7 +5,7 @@ import { describeGrant } from "../access/subject.js";
 import { relationEndpoints, relationKindSchema, type RelationKind } from "../dms/document-relations.js";
 import { AppError, notFound } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
-import { auditEntry } from "./audit.js";
+import { createActivityAudit, auditEntry } from "./audit.js";
 
 export { listDocumentRelations, relationCandidates } from "./document-relation-queries.js";
 function targetSummary(access: DocumentAccess) {
@@ -45,11 +45,11 @@ async function relationAudits(tx: Prisma.TransactionClient, request: FastifyRequ
   for (const [access, direction] of [[source, kind === "RELATED" ? "UNDIRECTED" : "OUTGOING"], [target, kind === "RELATED" ? "UNDIRECTED" : "INCOMING"]] as const) {
     // Each endpoint's audit intentionally omits the other endpoint's id/title/number and edge id.
     // A later loss of target access must not leak its metadata through the visible document's activity.
-    await tx.activityLog.create({ data: auditEntry(request, {
+    await createActivityAudit(auditEntry(request, {
       action, objectId: access.document.id, spaceId: access.space.id, actorRole: describeGrant(access.grant),
       documentVersion: access.document.currentVersion?.sequence, onBehalfOfUserId: access.grant?.onBehalfOf?.userId,
       metadata: { kind, direction },
-    }) });
+    }), tx);
   }
 }
 

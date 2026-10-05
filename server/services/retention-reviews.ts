@@ -8,7 +8,7 @@ import { documentCursor, parseDocumentCursor } from "../dms/search-query.js";
 import { activeStorageOperationStatuses } from "../dms/storage-operations.js";
 import { AppError, notFound } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
-import { auditEntry } from "./audit.js";
+import { createActivityAudit, auditEntry } from "./audit.js";
 import { policySchemaView } from "./retention.js";
 
 type Tx = Prisma.TransactionClient;
@@ -120,8 +120,8 @@ export async function requestRetentionReview(request: FastifyRequest, id: string
     const actor = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { displayName: true } });
     const review = await tx.retentionReviewRequest.create({ data: { clientKey: input.clientKey, documentId: id, requesterId: userId, requesterName: actor.displayName,
       schemaId: evaluation.schema!.id, snapshotHash: evaluation.hash, snapshot: evaluation.snapshot as Prisma.InputJsonObject, requiredApprovals: evaluation.schema!.requiredApprovals, reason: input.reason }, include: reviewInclude });
-    await tx.activityLog.create({ data: auditEntry(request, { action: "RETENTION_REVIEW_REQUESTED", objectId: id, spaceId: access.space.id, actorRole: "Alan sahibi", reason: input.reason,
-      metadata: { reviewId: review.id, snapshotHash: review.snapshotHash, schemaId: review.schemaId, requiredApprovals: review.requiredApprovals, physicalDestructionEnabled: false } }) });
+    await createActivityAudit(auditEntry(request, { action: "RETENTION_REVIEW_REQUESTED", objectId: id, spaceId: access.space.id, actorRole: "Alan sahibi", reason: input.reason,
+      metadata: { reviewId: review.id, snapshotHash: review.snapshotHash, schemaId: review.schemaId, requiredApprovals: review.requiredApprovals, physicalDestructionEnabled: false } }), tx);
     return reviewView(review, userId, true, Boolean(approvalGrant(access)));
   });
 }
@@ -147,8 +147,8 @@ export async function decideRetentionReview(request: FastifyRequest, id: string,
     if (retentionReviewState(review.decisions, Boolean(review.evidence), true) !== "OPEN") throw new AppError(409, "RETENTION_REVIEW_CLOSED", "Bu inceleme talebi karara bağlandı veya geri çekildi.");
     const actor = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { displayName: true } });
     await tx.retentionReviewDecision.create({ data: { requestId: review.id, actorId: userId, actorName: actor.displayName, decision: input.decision, reason: input.reason } });
-    await tx.activityLog.create({ data: auditEntry(request, { action: `RETENTION_REVIEW_${input.decision}`, objectId: id, spaceId: access.space.id, actorRole: input.decision === "CANCEL" ? "Talep sahibi" : grant?.roleName, reason: input.reason,
-      metadata: { reviewId, snapshotHash: review.snapshotHash, physicalDestructionEnabled: false } }) });
+    await createActivityAudit(auditEntry(request, { action: `RETENTION_REVIEW_${input.decision}`, objectId: id, spaceId: access.space.id, actorRole: input.decision === "CANCEL" ? "Talep sahibi" : grant?.roleName, reason: input.reason,
+      metadata: { reviewId, snapshotHash: review.snapshotHash, physicalDestructionEnabled: false } }), tx);
     review = await tx.retentionReviewRequest.findUniqueOrThrow({ where: { id: review.id }, include: reviewInclude });
     if (input.decision === "APPROVE" && review.decisions.filter((row) => row.decision === "APPROVE").length >= review.requiredApprovals) {
       // Recheck every distinct approver at the final boundary; stored approval alone never grants authority.
@@ -160,8 +160,8 @@ export async function decideRetentionReview(request: FastifyRequest, id: string,
         requiredApprovals: review.requiredApprovals, approvals: review.decisions.filter((row) => row.decision === "APPROVE").map((row) => ({ decisionId: row.id, decidedAt: row.createdAt.toISOString() })),
         physicalDestructionEnabled: false, destructionPerformed: false, backupDeletionPerformed: false };
       const evidence = await tx.retentionReviewEvidence.create({ data: { requestId: reviewId, manifest, sha256: retentionFingerprint(manifest) } });
-      await tx.activityLog.create({ data: auditEntry(request, { action: "RETENTION_REVIEW_EVIDENCE_CREATED", objectId: id, spaceId: access.space.id,
-        metadata: { reviewId, evidenceId: evidence.id, sha256: evidence.sha256, physicalDestructionEnabled: false, destructionPerformed: false } }) });
+      await createActivityAudit(auditEntry(request, { action: "RETENTION_REVIEW_EVIDENCE_CREATED", objectId: id, spaceId: access.space.id,
+        metadata: { reviewId, evidenceId: evidence.id, sha256: evidence.sha256, physicalDestructionEnabled: false, destructionPerformed: false } }), tx);
       review = await tx.retentionReviewRequest.findUniqueOrThrow({ where: { id: reviewId }, include: reviewInclude });
     }
     return reviewView(review, userId, true, Boolean(grant));

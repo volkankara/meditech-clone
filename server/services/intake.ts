@@ -1,3 +1,4 @@
+import { createActivityAudit } from "./audit.js";
 import { createHash } from "node:crypto";
 import { Prisma, type SharedSpace } from "@prisma/client";
 import type { FastifyRequest } from "fastify";
@@ -60,9 +61,7 @@ export async function ensurePersonalSpace(
   }
   const allowance = await getSpaceAllowance(config, userId);
   if (allowance.spaceCount >= allowance.maxSpaces || allowance.remainingQuota < personalSpaceMinimumQuota) {
-    await prisma.activityLog.create({
-      data: auditEntry(request, { action: "PERSONAL_SPACE_SKIPPED", objectType: "space", objectId: userId, objectName: `${department} · Kişisel alan`, outcome: "FAILED", metadata: { reason: allowance.spaceCount >= allowance.maxSpaces ? "SPACE_LIMIT_REACHED" : "QUOTA_EXCEEDED", targetUserId: userId } }),
-    });
+    await createActivityAudit(auditEntry(request, { action: "PERSONAL_SPACE_SKIPPED", objectType: "space", objectId: userId, objectName: `${department} · Kişisel alan`, outcome: "FAILED", metadata: { reason: allowance.spaceCount >= allowance.maxSpaces ? "SPACE_LIMIT_REACHED" : "QUOTA_EXCEEDED", targetUserId: userId } }));
     return null;
   }
   const quotaBytes = allowance.remainingQuota < personalSpaceQuotaBytes ? allowance.remainingQuota : personalSpaceQuotaBytes;
@@ -75,8 +74,7 @@ export async function ensurePersonalSpace(
     department,
     quotaBytes,
   });
-  await prisma.activityLog.create({
-    data: auditEntry(request, {
+  await createActivityAudit(auditEntry(request, {
       action: result.ok ? "PERSONAL_SPACE_CREATED" : "SPACE_PROVISIONING_FAILED",
       objectType: "space",
       objectId: result.space.id,
@@ -84,8 +82,7 @@ export async function ensurePersonalSpace(
       spaceId: result.space.id,
       outcome: result.ok ? "SUCCESS" : "FAILED",
       metadata: { department, ownerId: userId, quotaBytes: quotaBytes.toString(), ...(result.ok ? {} : { errorCode: result.errorCode }) },
-    }),
-  });
+    }));
   if (!result.ok) throw result.error;
   await ensurePersonalSpaceInspector(request, result.space.id, department, userId);
   return { id: result.space.id, created: true };
@@ -106,9 +103,7 @@ async function ensurePersonalSpaceInspector(request: AuditRequestContext, spaceI
   const existing = await prisma.spaceMember.findUnique({ where: { spaceId_userId: { spaceId, userId: inspectorId } }, select: { userId: true } });
   if (existing) return;
   await prisma.spaceMember.create({ data: { spaceId, userId: inspectorId, role: "VIEWER", permissions: RolePermissions.VIEWER } });
-  await prisma.activityLog.create({
-    data: auditEntry(request, { action: "PERSONAL_SPACE_INSPECTOR_ADDED", objectType: "user", objectId: inspectorId, objectName: `${department} · Kişisel alan`, spaceId, metadata: { department, ownerId, inspectorId, role: "VIEWER" } }),
-  });
+  await createActivityAudit(auditEntry(request, { action: "PERSONAL_SPACE_INSPECTOR_ADDED", objectType: "user", objectId: inspectorId, objectName: `${department} · Kişisel alan`, spaceId, metadata: { department, ownerId, inspectorId, role: "VIEWER" } }));
 }
 
 type DepartmentSetupResult = {
@@ -144,8 +139,7 @@ export async function setupDepartments(
       department,
       quotaBytes,
     });
-    await prisma.activityLog.create({
-      data: auditEntry(request, {
+    await createActivityAudit(auditEntry(request, {
         action: result.ok ? "SPACE_CREATED" : "SPACE_PROVISIONING_FAILED",
         objectType: "space",
         objectId: result.space.id,
@@ -153,8 +147,7 @@ export async function setupDepartments(
         spaceId: result.space.id,
         outcome: result.ok ? "SUCCESS" : "FAILED",
         metadata: { kind: "SHARED", department, quotaBytes: quotaBytes.toString(), source: "department-setup", ...(result.ok ? {} : { errorCode: result.errorCode }) },
-      }),
-    });
+      }));
     if (!result.ok) throw result.error;
     departments.push({ id: result.space.id, name: result.space.name, department, created: true });
   }
@@ -171,8 +164,7 @@ export async function setupDepartments(
       kind: "INTAKE",
       quotaBytes,
     });
-    await prisma.activityLog.create({
-      data: auditEntry(request, {
+    await createActivityAudit(auditEntry(request, {
         action: result.ok ? "SPACE_CREATED" : "SPACE_PROVISIONING_FAILED",
         objectType: "space",
         objectId: result.space.id,
@@ -180,8 +172,7 @@ export async function setupDepartments(
         spaceId: result.space.id,
         outcome: result.ok ? "SUCCESS" : "FAILED",
         metadata: { kind: "INTAKE", quotaBytes: quotaBytes.toString(), source: "department-setup", ...(result.ok ? {} : { errorCode: result.errorCode }) },
-      }),
-    });
+      }));
     if (!result.ok) throw result.error;
     intake = { id: result.space.id, name: result.space.name };
     intakeCreated = true;
@@ -196,9 +187,7 @@ export async function setupDepartments(
     await prisma.routingRule.create({ data: { intakeSpaceId: intake.id, documentType: type, targetSpaceId: target.id, automatic: true } });
     rules += 1;
   }
-  await prisma.activityLog.create({
-    data: auditEntry(request, { action: "DEPARTMENTS_CONFIGURED", objectType: "space", objectId: intake.id, objectName: intake.name, spaceId: intake.id, metadata: { departments: departments.map((item) => item.department), created: departments.filter((item) => item.created).length, rulesCreated: rules } }),
-  });
+  await createActivityAudit(auditEntry(request, { action: "DEPARTMENTS_CONFIGURED", objectType: "space", objectId: intake.id, objectName: intake.name, spaceId: intake.id, metadata: { departments: departments.map((item) => item.department), created: departments.filter((item) => item.created).length, rulesCreated: rules } }));
   return { departments, intake: { ...intake, created: intakeCreated }, rules };
 }
 
@@ -352,9 +341,7 @@ export async function classifyAndRoute(storage: DocumentStorage, config: AppConf
         await assertRoutingLease(tx, context);
         await tx.intakeRecord.update({ where: { documentId }, data: { status: "ROUTED", targetSpaceId: targetSpace.id } });
         await transferSpaceUsage(tx, space.id, targetSpace.id, totalBytes);
-        await tx.activityLog.create({
-          data: auditEntry(request, { action: "INTAKE_DOCUMENT_ROUTED", objectId: document.id, objectName: document.title, spaceId: space.id, userId, metadata: { toSpaceId: targetSpace.id, number: document.number, type } }),
-        });
+        await createActivityAudit(auditEntry(request, { action: "INTAKE_DOCUMENT_ROUTED", objectId: document.id, objectName: document.title, spaceId: space.id, userId, metadata: { toSpaceId: targetSpace.id, number: document.number, type } }), tx);
       },
     });
     return { status: "routed", type, targetSpaceId: targetSpace.id, versionId: result.versionId };
@@ -418,8 +405,6 @@ export async function importGmailAttachments(
     create: { spaceId: intakeSpaceId, cursor: page.cursor },
     update: { cursor: page.cursor },
   });
-  await prisma.activityLog.create({
-    data: auditEntry(request, { action: "GMAIL_ATTACHMENTS_IMPORTED", objectType: "space", objectId: intakeSpaceId, spaceId: intakeSpaceId, metadata: { imported: imported.length, skipped: skipped.length, more: Boolean(page.cursor) } }),
-  });
+  await createActivityAudit(auditEntry(request, { action: "GMAIL_ATTACHMENTS_IMPORTED", objectType: "space", objectId: intakeSpaceId, spaceId: intakeSpaceId, metadata: { imported: imported.length, skipped: skipped.length, more: Boolean(page.cursor) } }));
   return { imported, skipped, more: Boolean(page.cursor) };
 }

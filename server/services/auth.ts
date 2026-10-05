@@ -1,3 +1,4 @@
+import { createActivityAudit } from "./audit.js";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { Prisma } from "@prisma/client";
 import type { AppConfig } from "../config.js";
@@ -38,9 +39,7 @@ export async function authenticateUser(username: string, password: string, ipAdd
         lockedUntil: failedLoginCount >= MAX_FAILED_LOGINS ? new Date(Date.now() + LOCK_MINUTES * 60_000) : null,
       },
     });
-    await prisma.activityLog.create({
-      data: { userId: user.id, action: "USER_LOGIN_FAILED", objectType: "user", objectId: user.id, outcome: "DENIED", ipAddress },
-    });
+    await createActivityAudit({ userId: user.id, action: "USER_LOGIN_FAILED", objectType: "user", objectId: user.id, outcome: "DENIED", ipAddress });
     throw new AppError(401, "INVALID_CREDENTIALS", "Kullanıcı adı veya parola hatalı.");
   }
 

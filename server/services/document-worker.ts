@@ -1,3 +1,4 @@
+import { createActivityAudit } from "./audit.js";
 import { fork } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { Prisma, type MalwareScanStatus } from "@prisma/client";
@@ -100,11 +101,11 @@ export async function finishDocumentJob(job: ClaimedDocumentJob, pages: Validate
         create: { eventName: "INTAKE_PROCESSING_COMPLETED", uniqueKey: `intake-process:${version.id}`, payload: { documentId: version.documentId, versionId: version.id, actorId: version.document.createdById } },
       });
     }
-    await tx.activityLog.create({ data: {
+    await createActivityAudit({
       action: "DOCUMENT_PROCESSED", objectType: "document", objectId: version.documentId,
       objectName: version.document.title, spaceId: version.document.spaceId, documentVersion: version.sequence,
       metadata: { versionId: job.versionId, processor, pages: pages.length, serverWorker: true },
-    } });
+    }, tx);
     return true;
   });
 }

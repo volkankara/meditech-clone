@@ -13,7 +13,7 @@ import { documentStoragePath, type DocumentStorage } from "../dms/storage.js";
 import { AppError, forbidden } from "../lib/errors.js";
 import { Permission } from "../lib/permissions.js";
 import { prisma } from "../lib/prisma.js";
-import { auditEntry } from "./audit.js";
+import { createActivityAudit, auditEntry } from "./audit.js";
 import { assertMetadataSchemaCurrent, resolveDocumentMetadata } from "./document-types.js";
 import { issueDocumentNumber } from "./document-codes.js";
 import { enqueueProcessingFailureNotification } from "./notifications.js";
@@ -249,8 +249,7 @@ export async function createDocument(storage: DocumentStorage, input: CreateDocu
       if (space.kind === "INTAKE") {
         await tx.intakeRecord.create({ data: { documentId, sourceSpaceId: space.id, source: input.source ?? "UPLOAD", status: "PENDING" } });
       }
-      await tx.activityLog.create({
-        data: auditEntry(request, {
+      await createActivityAudit(auditEntry(request, {
           action: "DOCUMENT_CREATED",
           objectId: documentId,
           objectName: metadata.title,
@@ -261,8 +260,7 @@ export async function createDocument(storage: DocumentStorage, input: CreateDocu
           actorRole: input.actorRole ?? null,
           documentVersion: 1,
           nextStatus: "DRAFT",
-        }),
-      });
+        }), tx);
     });
   } catch (error) {
     await requestStorageRecovery(operation, error).catch((recoveryError) => request.log.error({ err: recoveryError, operationId: operation.id }, "storage recovery intent remains pending after journal update failure"));
@@ -418,8 +416,7 @@ export async function appendVersion(storage: DocumentStorage, input: AppendVersi
       if (uploaded) {
         await adjustSpaceUsage(tx, space.id, BigInt(uploaded.bytes.length));
       }
-      await tx.activityLog.create({
-        data: auditEntry(request, {
+      await createActivityAudit(auditEntry(request, {
           action: input.audit.action,
           objectId: document.id,
           objectName: metadata.title,
@@ -432,8 +429,7 @@ export async function appendVersion(storage: DocumentStorage, input: AppendVersi
           nextStatus,
           reason: input.audit.reason ?? (issued.reason || null),
           onBehalfOfUserId: input.audit.onBehalfOfUserId ?? null,
-        }),
-      });
+        }), tx);
       if (input.extend) await input.extend(tx, versionId);
       return nextSequence;
     });
@@ -487,8 +483,7 @@ export async function deleteDraft(request: FastifyRequest, access: DocumentAcces
   await prisma.$transaction(async (tx) => {
     const updated = await tx.document.updateMany({ where: { id: document.id, revision: expectedRevision, deletedAt: null }, data: { deletedAt: new Date(), revision: { increment: 1 } } });
     if (!updated.count) throw new AppError(409, "DOCUMENT_CHANGED", "Belge başka bir işlemle değişti.");
-    await tx.activityLog.create({
-      data: auditEntry(request, {
+    await createActivityAudit(auditEntry(request, {
         action: "DOCUMENT_DELETED",
         objectId: document.id,
         objectName: document.title,
@@ -499,8 +494,7 @@ export async function deleteDraft(request: FastifyRequest, access: DocumentAcces
         documentVersion: document.currentVersion?.sequence ?? null,
         previousStatus: document.status,
         nextStatus: "DELETED",
-      }),
-    });
+      }), tx);
   });
 }
 
@@ -512,8 +506,7 @@ export async function addComment(request: FastifyRequest, access: DocumentAccess
   if (!trimmed) throw new AppError(400, "COMMENT_EMPTY", "Görüş metni boş olamaz.");
   const comment = await prisma.$transaction(async (tx) => {
     const created = await tx.documentComment.create({ data: { documentId: document.id, versionId: document.currentVersionId, authorId: subject.userId, kind, body: trimmed.slice(0, 4000) } });
-    await tx.activityLog.create({
-      data: auditEntry(request, {
+    await createActivityAudit(auditEntry(request, {
         action: kind === "OPINION" ? "DOCUMENT_OPINION_ADDED" : "DOCUMENT_COMMENT_ADDED",
         objectId: document.id,
         objectName: document.title,
@@ -525,8 +518,7 @@ export async function addComment(request: FastifyRequest, access: DocumentAccess
         previousStatus: document.status,
         nextStatus: document.status,
         reason: trimmed.slice(0, 1000),
-      }),
-    });
+      }), tx);
     return created;
   });
   return { id: comment.id };
@@ -558,8 +550,7 @@ export async function addGrant(request: FastifyRequest, access: DocumentAccess, 
   return prisma.$transaction(async (tx) => {
     await tx.documentAccessGrant.updateMany({ where: { documentId: document.id, userId: target.id, revokedAt: null }, data: { revokedAt: new Date() } });
     const created = await tx.documentAccessGrant.create({ data: { documentId: document.id, userId: target.id, permissions: input.permissions, clearance: input.clearance, expiresAt: input.expiresAt, reason: input.reason, grantedById: subject.userId } });
-    await tx.activityLog.create({
-      data: auditEntry(request, {
+    await createActivityAudit(auditEntry(request, {
         action: "DOCUMENT_ACCESS_GRANTED",
         objectId: document.id,
         objectName: document.title,
@@ -569,8 +560,7 @@ export async function addGrant(request: FastifyRequest, access: DocumentAccess, 
         actorRole: describeGrant(access.grant),
         documentVersion: document.currentVersion?.sequence ?? null,
         reason: input.reason,
-      }),
-    });
+      }), tx);
     return created;
   });
 }
@@ -579,10 +569,9 @@ export async function revokeGrant(request: FastifyRequest, access: DocumentAcces
   const { document, subject } = access;
   const grant = await prisma.documentAccessGrant.findFirst({ where: { id: grantId, documentId: document.id, revokedAt: null }, include: { user: { select: { id: true, displayName: true } } } });
   if (!grant) throw new AppError(404, "GRANT_NOT_FOUND", "Erişim kaydı bulunamadı.");
-  await prisma.$transaction([
-    prisma.documentAccessGrant.update({ where: { id: grant.id }, data: { revokedAt: new Date() } }),
-    prisma.activityLog.create({
-      data: auditEntry(request, {
+  await prisma.$transaction(async (tx) => {
+    await tx.documentAccessGrant.update({ where: { id: grant.id }, data: { revokedAt: new Date() } });
+    await createActivityAudit(auditEntry(request, {
         action: "DOCUMENT_ACCESS_REVOKED",
         objectId: document.id,
         objectName: document.title,
@@ -591,9 +580,8 @@ export async function revokeGrant(request: FastifyRequest, access: DocumentAcces
         metadata: { grantId: grant.id, targetUserId: grant.user.id, targetUserName: grant.user.displayName },
         actorRole: describeGrant(access.grant),
         documentVersion: document.currentVersion?.sequence ?? null,
-      }),
-    }),
-  ]);
+      }), tx);
+  });
 }
 
 type ProcessingInput = { pages: ValidatedPage[]; processor: string } | { error: string };
@@ -624,11 +612,11 @@ export async function recordProcessing(request: FastifyRequest, userId: string, 
     } });
     await tx.documentJob.update({ where: { id: job.id }, data: { status: failed ? "FAILED" : "READY", error, attempts: { increment: 1 }, leaseToken: null, leaseUntil: null } });
     if (failed) await enqueueProcessingFailureNotification(tx, job.id, version.id, job.attempts + 1);
-    await tx.activityLog.create({ data: auditEntry(request, {
+    await createActivityAudit(auditEntry(request, {
       action: failed ? "DOCUMENT_PROCESSING_FAILED" : "DOCUMENT_PROCESSED", objectId: access.document.id,
       objectName: access.document.title, spaceId: access.document.spaceId, userId, outcome: failed ? "FAILED" : "SUCCESS",
       metadata: failed ? { versionId: version.id, error } : { versionId: version.id, pages: rows.length, processor }, documentVersion: fresh.sequence,
-    }) });
+    }), tx);
     return { alreadyProcessed: false, pages: rows.length };
   });
 }

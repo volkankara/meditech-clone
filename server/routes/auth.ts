@@ -7,7 +7,7 @@ import { securePasswordSchema } from "../lib/validation.js";
 import { prisma } from "../lib/prisma.js";
 import { authenticateUser, clearSessionCookie, createSession, requireAuth, requireCsrf, requireSession, setSessionCookie } from "../services/auth.js";
 import { verifyErpSsoToken } from "../services/erp-identity.js";
-import { writeAudit } from "../services/audit.js";
+import { createActivityAudit, writeAudit } from "../services/audit.js";
 import { getEffectiveSystemSettings } from "../services/settings.js";
 
 const loginSchema = z.object({
@@ -38,7 +38,7 @@ export async function authRoutes(app: FastifyInstance, config: AppConfig) {
         throw new AppError(401, "INVALID_CREDENTIALS", "Kimlik bilgileri değişti; yeniden giriş yapın.");
       }
       const session = await createSession(user.id, request, { ...config, SESSION_TTL_HOURS: settings.sessionTtlHours }, body.remember, transaction);
-      await transaction.activityLog.create({ data: { userId: user.id, action: "USER_LOGIN", objectType: "session", objectId: session.session.id, ipAddress: request.ip, requestId: request.id } });
+      await createActivityAudit({ userId: user.id, action: "USER_LOGIN", objectType: "session", objectId: session.session.id, ipAddress: request.ip, requestId: request.id }, transaction);
       return session;
     });
     setSessionCookie(reply, config, token, expiresAt);
@@ -66,7 +66,7 @@ export async function authRoutes(app: FastifyInstance, config: AppConfig) {
         await transaction.erpSsoGrant.create({ data: { jti: claims.jti, userId: user.id, expiresAt: new Date(claims.exp * 1000), ipAddress: request.ip } });
         const updated = await transaction.user.update({ where: { id: user.id }, data: { email: claims.email.toLowerCase(), displayName: claims.name, failedLoginCount: 0, lockedUntil: null, mustChangePassword: false, passwordResetPending: false } });
         const session = await createSession(user.id, request, { ...config, SESSION_TTL_HOURS: settings.sessionTtlHours }, false, transaction);
-        await transaction.activityLog.create({ data: { userId: user.id, action: "USER_LOGIN", objectType: "session", objectId: session.session.id, ipAddress: request.ip, requestId: request.id, metadata: { provider: "ERP_SSO", tenantId: claims.tenantId } } });
+        await createActivityAudit({ userId: user.id, action: "USER_LOGIN", objectType: "session", objectId: session.session.id, ipAddress: request.ip, requestId: request.id, metadata: { provider: "ERP_SSO", tenantId: claims.tenantId } }, transaction);
         return { user: updated, ...session };
       }, { isolationLevel: "Serializable" });
     } catch (error) {
@@ -99,7 +99,7 @@ export async function authRoutes(app: FastifyInstance, config: AppConfig) {
       }
       const updated = await transaction.session.updateMany({ where: { id: request.auth!.sessionId, userId: verified.id, revokedAt: null, expiresAt: { gt: now } }, data: { reauthenticatedAt: now } });
       if (updated.count !== 1) throw new AppError(401, "SESSION_INVALID", "Oturum geçerli değil.");
-      await transaction.activityLog.create({ data: { userId: verified.id, action: "USER_REAUTHENTICATED", objectType: "session", objectId: request.auth!.sessionId, ipAddress: request.ip, requestId: request.id } });
+      await createActivityAudit({ userId: verified.id, action: "USER_REAUTHENTICATED", objectType: "session", objectId: request.auth!.sessionId, ipAddress: request.ip, requestId: request.id }, transaction);
     });
     request.auth!.reauthenticatedAt = now;
     return { verified: true, expiresAt: new Date(now.getTime() + config.STEP_UP_TTL_MINUTES * 60_000).toISOString() };
@@ -142,7 +142,7 @@ export async function authRoutes(app: FastifyInstance, config: AppConfig) {
       await transaction.user.update({ where: { id: user.id }, data: { passwordHash, mustChangePassword: false, passwordChangedAt: now } });
       await transaction.session.updateMany({ where: { userId: user.id, id: { not: request.auth!.sessionId }, revokedAt: null }, data: { revokedAt: now } });
       await transaction.session.update({ where: { id: request.auth!.sessionId }, data: { reauthenticatedAt: null } });
-      await transaction.activityLog.create({ data: { userId: user.id, action: "USER_PASSWORD_CHANGED", objectType: "user", objectId: user.id, objectName: user.displayName, ipAddress: request.ip, requestId: request.id } });
+      await createActivityAudit({ userId: user.id, action: "USER_PASSWORD_CHANGED", objectType: "user", objectId: user.id, objectName: user.displayName, ipAddress: request.ip, requestId: request.id }, transaction);
     });
     request.auth!.mustChangePassword = false;
     return { changed: true };
@@ -186,8 +186,7 @@ export async function authRoutes(app: FastifyInstance, config: AppConfig) {
         where: { userId: reset.userId, id: { not: reset.id }, usedAt: null, revokedAt: null },
         data: { revokedAt: now },
       });
-      await transaction.activityLog.create({
-        data: {
+      await createActivityAudit({
           userId: reset.userId,
           action: "USER_PASSWORD_RESET_COMPLETED",
           objectType: "user",
@@ -196,8 +195,7 @@ export async function authRoutes(app: FastifyInstance, config: AppConfig) {
           ipAddress: request.ip,
           requestId: request.id,
           metadata: { tokenId: reset.id, sessionsRevoked: true },
-        },
-      });
+        }, transaction);
     });
     return { changed: true };
   });

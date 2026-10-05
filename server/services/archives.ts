@@ -1,3 +1,4 @@
+import { createActivityAudit } from "./audit.js";
 import { ZipArchive } from "archiver";
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
@@ -131,9 +132,7 @@ export class ArchiveWorker {
 
     try {
       await mkdir(contentsRoot, { recursive: true });
-      await prisma.activityLog.create({
-        data: { userId: job.requestedById, spaceId: job.spaceId, action: "ARCHIVE_PROCESSING", objectType: "archive", objectId: job.id, objectName: job.space.name, metadata: { provider: job.provider } },
-      });
+      await createActivityAudit({ userId: job.requestedById, spaceId: job.spaceId, action: "ARCHIVE_PROCESSING", objectType: "archive", objectId: job.id, objectName: job.space.name, metadata: { provider: job.provider } });
       const collected = await this.collectEntries(job.space.nextcloudMountPoint);
       const manifest = await prepareArchiveManifest(collected.filter((entry) => !entry.isDirectory).map((entry) => entry.path), job.spaceId, job.requestedById, this.config);
       const dmsFiles = new Map(manifest.entries.map((entry) => [entry.path, entry]));
@@ -209,9 +208,7 @@ export class ArchiveWorker {
           where: { id: job.id, status: "PROCESSING" },
           data: { status: "READY", progress: 100, resultRef, sizeBytes: BigInt(archiveStat.size), dmsManifest: manifest, completedAt, expiresAt: new Date(completedAt.getTime() + archiveLifetimeMs), errorCode: null },
         });
-        if (changed.count) await tx.activityLog.create({
-          data: { userId: job.requestedById, spaceId: job.spaceId, action: "ARCHIVE_READY", objectType: "archive", objectId: job.id, objectName: job.space.name, metadata: { sizeBytes: archiveStat.size, expiresAt: new Date(completedAt.getTime() + archiveLifetimeMs).toISOString() } },
-        });
+        if (changed.count) await createActivityAudit({ userId: job.requestedById, spaceId: job.spaceId, action: "ARCHIVE_READY", objectType: "archive", objectId: job.id, objectName: job.space.name, metadata: { sizeBytes: archiveStat.size, expiresAt: new Date(completedAt.getTime() + archiveLifetimeMs).toISOString() } }, tx);
         return changed;
       });
       if (!ready.count) {
@@ -221,18 +218,14 @@ export class ArchiveWorker {
     } catch (error) {
       if (uploaded) await this.nextcloud.deleteServiceFile(resultRef).catch(() => this.logger.warn({ jobId }, "unpublished archive cleanup failed"));
       if (error instanceof ArchiveCancelledError) {
-        await prisma.activityLog.create({
-          data: { userId: job.requestedById, spaceId: job.spaceId, action: "ARCHIVE_CANCELLED", objectType: "archive", objectId: job.id, objectName: job.space.name },
-        }).catch(() => undefined);
+        await createActivityAudit({ userId: job.requestedById, spaceId: job.spaceId, action: "ARCHIVE_CANCELLED", objectType: "archive", objectId: job.id, objectName: job.space.name }).catch(() => undefined);
       } else {
         const code = archiveErrorCode(error);
         await prisma.archiveJob.updateMany({
           where: { id: job.id, status: "PROCESSING" },
           data: { status: "FAILED", completedAt: new Date(), errorCode: code },
         });
-        await prisma.activityLog.create({
-          data: { userId: job.requestedById, spaceId: job.spaceId, action: "ARCHIVE_FAILED", objectType: "archive", objectId: job.id, objectName: job.space.name, outcome: "FAILED", metadata: { code } },
-        }).catch(() => undefined);
+        await createActivityAudit({ userId: job.requestedById, spaceId: job.spaceId, action: "ARCHIVE_FAILED", objectType: "archive", objectId: job.id, objectName: job.space.name, outcome: "FAILED", metadata: { code } }).catch(() => undefined);
         this.logger.error({ error: { code, name: error instanceof Error ? error.name : "UnknownError" }, jobId }, "archive job failed");
       }
     } finally {
@@ -249,10 +242,10 @@ export class ArchiveWorker {
     for (const job of expired) {
       try {
         await this.nextcloud.deleteServiceFile(job.resultRef!);
-        await prisma.$transaction([
-          prisma.archiveJob.update({ where: { id: job.id }, data: { status: "EXPIRED", resultRef: null, completedAt: new Date() } }),
-          prisma.activityLog.create({ data: { userId: job.requestedById, spaceId: job.spaceId, action: "ARCHIVE_EXPIRED", objectType: "archive", objectId: job.id, objectName: job.space.name } }),
-        ]);
+        await prisma.$transaction(async (tx) => {
+          await tx.archiveJob.update({ where: { id: job.id }, data: { status: "EXPIRED", resultRef: null, completedAt: new Date() } });
+          await createActivityAudit({ userId: job.requestedById, spaceId: job.spaceId, action: "ARCHIVE_EXPIRED", objectType: "archive", objectId: job.id, objectName: job.space.name }, tx);
+        });
       } catch (error) {
         this.logger.warn({ err: error, jobId: job.id }, "expired archive cleanup failed");
       }

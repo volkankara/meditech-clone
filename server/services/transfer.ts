@@ -8,7 +8,7 @@ import { describeGrant } from "../access/subject.js";
 import type { DocumentStorage } from "../dms/storage.js";
 import { AppError } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
-import { auditEntry } from "./audit.js";
+import { createActivityAudit, auditEntry } from "./audit.js";
 import { physicalDocumentBytes, requireMountPoint, transferSpaceUsage } from "./documents.js";
 import { assertMoveStorageManifest, assertStorageOperationLease, beginStorageOperation, completeStorageOperation, markStorageWritten, requestStorageRecovery } from "./storage-operations.js";
 
@@ -69,8 +69,8 @@ export async function transferDocument(storage: DocumentStorage, request: Fastif
       await completeStorageOperation(tx, operation);
       await transferSpaceUsage(tx, space.id, target.id, totalBytes);
       await tx.intakeRecord.updateMany({ where: { documentId: document.id }, data: { targetSpaceId: target.id } });
-      await tx.activityLog.create({ data: auditEntry(request, { action: "DOCUMENT_TRANSFERRED", spaceId: space.id, ...auditFields, metadata: { ...metadata, storageOperationId: operation.id } }) });
-      await tx.activityLog.create({ data: auditEntry(request, { action: "DOCUMENT_TRANSFER_RECEIVED", spaceId: target.id, ...auditFields, metadata: { ...metadata, storageOperationId: operation.id } }) });
+      await createActivityAudit(auditEntry(request, { action: "DOCUMENT_TRANSFERRED", spaceId: space.id, ...auditFields, metadata: { ...metadata, storageOperationId: operation.id } }), tx);
+      await createActivityAudit(auditEntry(request, { action: "DOCUMENT_TRANSFER_RECEIVED", spaceId: target.id, ...auditFields, metadata: { ...metadata, storageOperationId: operation.id } }), tx);
     });
   } catch (error) {
     await requestStorageRecovery(operation, error).catch((recoveryError) => request.log.error({ err: recoveryError, operationId: operation.id }, "transfer recovery intent remains pending after journal update failure"));

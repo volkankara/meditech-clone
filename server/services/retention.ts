@@ -8,7 +8,7 @@ import { assessRetention, retentionAssignment, retentionRule, retentionStart } f
 import { documentCursor, parseDocumentCursor } from "../dms/search-query.js";
 import { AppError, notFound } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
-import { auditEntry } from "./audit.js";
+import { createActivityAudit, auditEntry } from "./audit.js";
 
 export function policySchemaView(schema: RetentionPolicySchema) {
   return { id: schema.id, version: schema.version, rule: retentionRule.parse({ basis: schema.basis, disposition: schema.disposition, retentionDays: schema.retentionDays, requiredApprovals: schema.requiredApprovals }) };
@@ -39,8 +39,8 @@ export async function assignRetention(request: FastifyRequest, id: string, raw: 
     const startAt = retentionStart(rule.basis, access.document);
     const updated = await tx.document.updateMany({ where: { id, revision: input.revision }, data: { retentionSchemaId: schema.id, retentionStartAt: startAt, revision: { increment: 1 } } });
     if (!updated.count) throw new AppError(409, "DOCUMENT_CHANGED", "Belge değişti. Yenileyin.");
-    await tx.activityLog.create({ data: auditEntry(request, { action: "DOCUMENT_RETENTION_ASSIGNED", objectId: id, spaceId: access.space.id, actorRole: "Alan sahibi", documentVersion: access.document.currentVersion?.sequence, reason: input.reason,
-      metadata: { previousSchemaId: access.document.retentionSchemaId, schemaId: schema.id, policyVersion: schema.version, startAt: startAt?.toISOString() ?? null, physicalDestructionEnabled: false } }) });
+    await createActivityAudit(auditEntry(request, { action: "DOCUMENT_RETENTION_ASSIGNED", objectId: id, spaceId: access.space.id, actorRole: "Alan sahibi", documentVersion: access.document.currentVersion?.sequence, reason: input.reason,
+      metadata: { previousSchemaId: access.document.retentionSchemaId, schemaId: schema.id, policyVersion: schema.version, startAt: startAt?.toISOString() ?? null, physicalDestructionEnabled: false } }), tx);
     return { schemaId: schema.id, startAt, revision: input.revision + 1, physicalDestructionEnabled: false };
   });
 }
