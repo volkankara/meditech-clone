@@ -71,7 +71,7 @@ export async function resolveStorageReceipt(storage: DocumentStorage, nextcloud:
     const locked = await lockStorageSpaces(tx, ids);
     if (locked.some((space) => space.updatedAt.getTime() !== spaces.find((before) => before.id === space.id)!.updatedAt.getTime())) throw new AppError(409, "STORAGE_RECEIPT_UNPROVEN", "Doğrulama sırasında alan kullanımı değişti.");
     const other = await tx.storageOperation.count({ where: { id: { not: operationId }, status: { in: activeStorageOperationStatuses }, OR: [{ sourceSpaceId: { in: ids } }, { targetSpaceId: { in: ids } }] } });
-    const uploads = await tx.uploadSession.count({ where: { spaceId: { in: ids }, status: { in: ["PENDING", "UPLOADING", "PAUSED"] } } });
+    const uploads = await tx.uploadSession.count({ where: { spaceId: { in: ids }, status: { in: ["PENDING", "UPLOADING", "PAUSED", "FINALIZING"] } } });
     if (other || uploads) throw new AppError(409, "SPACE_STORAGE_BUSY", "Diğer dosya işlemleri tamamlanmadan makbuz doğrulanamaz.");
     const currentDocument = await tx.document.findUnique({ where: { id: document.id }, select: { revision: true, spaceId: true } });
     if (!currentDocument || currentDocument.spaceId !== operation.targetSpaceId || currentDocument.revision !== document.revision) throw new AppError(409, "DOCUMENT_CHANGED", "Belge doğrulama sırasında değişti.");

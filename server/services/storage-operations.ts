@@ -31,7 +31,7 @@ export async function reservedStorageBytes(tx: Prisma.TransactionClient, spaceId
 export async function assertStorageCapacity(tx: Prisma.TransactionClient, space: SharedSpace, bytes: bigint, excludedUploadId?: string): Promise<void> {
   const [reserved, uploads] = await Promise.all([
     reservedStorageBytes(tx, space.id),
-    tx.uploadSession.aggregate({ where: { spaceId: space.id, status: { in: ["PENDING", "UPLOADING", "PAUSED"] }, ...(excludedUploadId ? { id: { not: excludedUploadId } } : {}) }, _sum: { fileSize: true } }),
+    tx.uploadSession.aggregate({ where: { spaceId: space.id, status: { in: ["PENDING", "UPLOADING", "PAUSED", "FINALIZING"] }, ...(excludedUploadId ? { id: { not: excludedUploadId } } : {}) }, _sum: { fileSize: true } }),
   ]);
   if (space.usedBytes + reserved + (uploads._sum.fileSize ?? 0n) + bytes > space.quotaBytes) throw new AppError(422, "SPACE_QUOTA_EXCEEDED", "Ortak alanın kullanılabilir alanı yetersiz.");
 }

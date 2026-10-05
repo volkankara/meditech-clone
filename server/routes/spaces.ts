@@ -136,7 +136,7 @@ export async function spaceRoutes(app: FastifyInstance, config: AppConfig, nextc
       const [locked] = await lockStorageSpaces(tx, [id]);
       if (!locked || locked.deletedAt || locked.closedAt) throw new AppError(409, "SPACE_CLOSED", "Ortak alan kapalıdır.");
       if (body.quotaBytes !== undefined && body.quotaBytes !== locked.quotaBytes) {
-        if (await hasActiveSpaceStorage(tx, id) || await tx.uploadSession.count({ where: { spaceId: id, status: { in: ["PENDING", "UPLOADING", "PAUSED"] } } })) throw new AppError(409, "SPACE_STORAGE_BUSY", "Dosya işlemi veya kurtarma sürerken alan kotası değiştirilemez.");
+        if (await hasActiveSpaceStorage(tx, id) || await tx.uploadSession.count({ where: { spaceId: id, status: { in: ["PENDING", "UPLOADING", "PAUSED", "FINALIZING"] } } })) throw new AppError(409, "SPACE_STORAGE_BUSY", "Dosya işlemi veya kurtarma sürerken alan kotası değiştirilemez.");
         if (body.quotaBytes < locked.usedBytes) throw new AppError(422, "QUOTA_BELOW_USAGE", "Kota, kullanılan alan miktarından düşük olamaz.");
         if (locked.nextcloudFolderId === null) throw new AppError(409, "SPACE_NOT_PROVISIONED", "Ortak alan dosya servisine henüz bağlanmadı.");
         await nextcloud.updateGroupFolderQuota(locked.nextcloudFolderId, body.quotaBytes, AbortSignal.timeout(30_000));
@@ -160,6 +160,7 @@ export async function spaceRoutes(app: FastifyInstance, config: AppConfig, nextc
   app.post("/api/spaces/:id/close", { preHandler: [requireAuth, requireCsrf] }, async (request) => {
     const { id } = spaceParams.parse(request.params);
     const space = await requireSpaceOwner(id, request.auth!.userId);
+    if (await prisma.uploadSession.count({ where: { spaceId: id, status: "FINALIZING" } })) throw new AppError(409, "SPACE_STORAGE_BUSY", "Sonucu belirsiz dosya aktarımı doğrulanmadan alan kapatılamaz.");
     const [shares, uploads] = await Promise.all([
       prisma.publicShare.findMany({ where: { spaceId: id, status: "ACTIVE" }, select: { id: true, nextcloudShareId: true } }),
       prisma.uploadSession.findMany({ where: { spaceId: id, status: { in: ["PENDING", "UPLOADING", "PAUSED", "FAILED"] } }, select: { id: true, nextcloudUploadId: true } }),

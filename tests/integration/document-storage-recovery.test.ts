@@ -60,6 +60,27 @@ test("durable storage: atomic receipts, cross-FileHub quota reservations, unknow
     return prisma.sharedSpace.findUniqueOrThrow({ where: { id: response.json<{ id: string }>().id } });
   };
   const source = await createSpace("Storage source"), target = await createSpace("Storage target");
+  // Legacy finalization has an unknown external result. Even an expired session
+  // must retain its reservation and may not be silently replayed or cancelled.
+  const legacyFinalizing = await prisma.uploadSession.create({ data: {
+    userId: owner.id, spaceId: source.id, targetPath: "legacy-finalizing.txt", filename: "legacy-finalizing.txt",
+    fileSize: 200n, uploadedBytes: 200n, lastModified: 0n, fingerprint: "f".repeat(64), nextcloudUploadId: `legacy-${randomUUID()}`,
+    chunkSize: 200, nextChunk: 1, status: "FINALIZING", conflictStrategy: "REPLACE", expiresAt: new Date(0),
+  } });
+  const blockedCore = await app.inject({ method: "POST", url: "/api/uploads", headers, payload: { spaceId: source.id, filename: "reserved.txt", fileSize: "100", lastModified: "0", fingerprint: "a".repeat(64) } });
+  assert.equal(blockedCore.statusCode, 422, blockedCore.body);
+  assert.equal(blockedCore.json<{ error: { code: string } }>().error.code, "SPACE_QUOTA_EXCEEDED");
+  for (const [method, url] of [["POST", `/api/uploads/${legacyFinalizing.id}/complete`], ["DELETE", `/api/uploads/${legacyFinalizing.id}`]] as const) {
+    const response = await app.inject({ method, url, headers });
+    assert.equal(response.statusCode, 409, response.body);
+    assert.equal(response.json<{ error: { code: string } }>().error.code, "UPLOAD_FINALIZING_REVIEW_REQUIRED");
+  }
+  assert.equal((await app.inject({ method: "PATCH", url: `/api/spaces/${source.id}`, headers, payload: { quotaBytes: "512" } })).statusCode, 409);
+  assert.equal((await app.inject({ method: "POST", url: `/api/spaces/${source.id}/close`, headers })).statusCode, 409);
+  assert.equal((await prisma.uploadSession.findUniqueOrThrow({ where: { id: legacyFinalizing.id } })).status, "FINALIZING");
+  assert.equal((await prisma.sharedSpace.findUniqueOrThrow({ where: { id: source.id } })).closedAt, null);
+  // Explicitly retire only this synthetic fixture so the following recovery tests are independent.
+  await prisma.uploadSession.update({ where: { id: legacyFinalizing.id }, data: { status: "CANCELLED" } });
   const upload = async (bytes: Buffer, uploadId = randomUUID()) => {
     const boundary = randomUUID();
     return app.inject({ method: "POST", url: "/api/dms/documents", headers: { ...headers, "content-type": `multipart/form-data; boundary=${boundary}` }, payload: Buffer.concat([Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="spaceId"\r\n\r\n${source.id}\r\n--${boundary}\r\nContent-Disposition: form-data; name="uploadId"\r\n\r\n${uploadId}\r\n--${boundary}\r\nContent-Disposition: form-data; name="metadata"\r\n\r\n${JSON.stringify({ title: `Journal ${uploadId}`, type: "Diğer" })}\r\n--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="journal.txt"\r\nContent-Type: text/plain\r\n\r\n`), bytes, Buffer.from(`\r\n--${boundary}--\r\n`)]) });
