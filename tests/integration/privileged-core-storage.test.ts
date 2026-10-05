@@ -17,6 +17,7 @@ import { effectivePermissions, getSpaceAccess, requireSpaceOwner, requireSpacePe
 import { Permission, RolePermissions } from "../../server/lib/permissions.js";
 import { recoverStorageOperations } from "../../server/services/storage-recovery.js";
 import { resolveStorageReceipt } from "../../server/services/storage-resolution.js";
+import { createActivityAudit } from "../../server/services/audit.js";
 import { startFakeNextcloud } from "../support/fake-nextcloud.js";
 
 test("technical receipt migration rejects TRUNCATE and retains UTC defaults in an owned isolated schema", async () => {
@@ -107,6 +108,26 @@ test("privileged FileHub ownership stays separate from DMS policy; actor-free re
   assert.equal(await prisma.activityLog.count({ where: { userId: actors[0].id, objectId: documentId } }), 0, "No synthetic activity log substitutes for the exemption");
   await assert.rejects(prisma.storageCommitReceipt.update({ where: { operationId: operation.id }, data: { sha256: "b".repeat(64) } }));
   await assert.rejects(prisma.storageCommitReceipt.delete({ where: { operationId: operation.id } }));
+
+  // Emulate pre-migration commit evidence without deleting immutable new receipts.
+  const legacy = await prisma.storageOperation.create({ data: { ...operation, id: randomUUID(), actorId: owner.id, status: "REVIEW_REQUIRED", leaseToken: randomUUID(), completedAt: null } });
+  const legacyAudit = await createActivityAudit({ userId: owner.id, spaceId: source.id, action: "DOCUMENT_CREATED", objectType: "document", objectId: documentId, metadata: { storageOperationId: legacy.id, migrationFixture: true } });
+  assert.ok(legacyAudit, "Ordinary legacy actor retains its original atomic audit proof");
+  await resolveStorageReceipt(storage, nextcloud, legacy.id, actors[0].id, "Eski atomik audit makbuzu geriye uyumlu doğrulandı");
+  assert.equal((await prisma.storageOperation.findUniqueOrThrow({ where: { id: legacy.id } })).status, "COMMITTED");
+  assert.equal(await prisma.storageCommitReceipt.findUnique({ where: { operationId: legacy.id } }), null, "Resolver never fabricates a historical technical receipt");
+
+  const missing = await prisma.storageOperation.create({ data: { ...operation, id: randomUUID(), status: "REVIEW_REQUIRED", leaseToken: randomUUID(), completedAt: null } });
+  await assert.rejects(resolveStorageReceipt(storage, nextcloud, missing.id, actors[0].id, "Eksik makbuz kanıtı reddedilmeli"), (error: unknown) => error instanceof AppError && error.code === "STORAGE_RECEIPT_UNPROVEN");
+  assert.equal((await prisma.storageOperation.findUniqueOrThrow({ where: { id: missing.id } })).status, "REVIEW_REQUIRED");
+  await prisma.storageOperation.update({ where: { id: missing.id }, data: { status: "ROLLED_BACK", nextAttemptAt: new Date(Date.now() + 60_000) } }); // Retire only this synthetic, no-write intent.
+
+  const mismatched = await prisma.storageOperation.create({ data: { ...operation, id: randomUUID(), actorId: owner.id, status: "REVIEW_REQUIRED", leaseToken: randomUUID(), completedAt: null } });
+  await createActivityAudit({ userId: owner.id, spaceId: source.id, action: "DOCUMENT_CREATED", objectType: "document", objectId: documentId, metadata: { storageOperationId: mismatched.id, migrationFixture: true } });
+  await prisma.storageCommitReceipt.create({ data: { ...receipt, operationId: mismatched.id, snapshot: receipt.snapshot as Prisma.InputJsonValue } });
+  await assert.rejects(resolveStorageReceipt(storage, nextcloud, mismatched.id, actors[0].id, "Başka intentten kopyalanmış teknik makbuz reddedilmeli"), (error: unknown) => error instanceof AppError && error.code === "STORAGE_RECEIPT_UNPROVEN");
+  assert.equal((await prisma.storageOperation.findUniqueOrThrow({ where: { id: mismatched.id } })).status, "REVIEW_REQUIRED", "Corrupt technical evidence cannot silently downgrade to a valid-looking old audit");
+  await prisma.storageOperation.update({ where: { id: mismatched.id }, data: { status: "ROLLED_BACK", nextAttemptAt: new Date(Date.now() + 60_000) } });
   await prisma.storageOperation.update({ where: { id: operation.id }, data: { status: "RECOVERING", leaseExpiresAt: new Date(0), nextAttemptAt: new Date(0) } });
   assert.equal((await recoverStorageOperations(storage, { operationId: operation.id })).reviewRequired, 1);
   await resolveStorageReceipt(storage, nextcloud, operation.id, actors[0].id, "Teknik makbuz ve fiziksel hash doğrulaması");
