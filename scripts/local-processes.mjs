@@ -19,24 +19,39 @@ export function stopOwnedProcess(child, { graceMs = 8000, group = false } = {}) 
     const wholeGroup = group && process.platform !== "win32";
     let exited = false;
     let forced = false;
+    let finished = false;
+    let lastPermissionError;
     let poll;
     const finish = (error) => {
+      if (finished) return;
+      finished = true;
       clearTimeout(timer);
       clearInterval(poll);
       child.off("exit", onExit);
       if (error) reject(error); else resolve(undefined);
     };
     const send = (signal) => {
+      if (finished) return;
       try { if (wholeGroup) process.kill(-child.pid, signal); else child.kill(signal); }
-      catch (error) { if (error.code !== "ESRCH") finish(error); }
+      catch (error) {
+        if (error.code === "ESRCH") return;
+        // Darwin can retain a zombie-only group briefly after its leader exits.
+        // EPERM is not success: require a later ESRCH or reject at the deadline.
+        if (wholeGroup && exited && error.code === "EPERM") lastPermissionError = error;
+        else finish(error);
+      }
     };
     const check = () => {
-      if (!exited) return;
+      if (finished || !exited) return;
       if (!wholeGroup) return finish();
       // A group leader can exit while an owned grandchild still ignores SIGTERM.
       // Do not cancel escalation merely because the direct child has exited.
       try { process.kill(-child.pid, 0); }
-      catch (error) { if (error.code === "ESRCH") finish(); else finish(error); }
+      catch (error) {
+        if (error.code === "ESRCH") finish();
+        else if (error.code === "EPERM") lastPermissionError = error;
+        else finish(error);
+      }
     };
     const onExit = () => { exited = true; check(); };
     const timer = setTimeout(() => { forced = true; send("SIGKILL"); }, graceMs);
@@ -44,7 +59,7 @@ export function stopOwnedProcess(child, { graceMs = 8000, group = false } = {}) 
     const deadline = Date.now() + graceMs + 2000;
     poll = setInterval(() => {
       check();
-      if (forced && Date.now() > deadline) finish(new Error(`Owned process group ${child.pid} did not stop after SIGKILL`));
+      if (forced && Date.now() > deadline) finish(lastPermissionError ?? new Error(`Owned process group ${child.pid} did not stop after SIGKILL`));
     }, 25);
     send("SIGTERM");
   });
