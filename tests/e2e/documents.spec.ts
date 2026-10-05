@@ -57,6 +57,11 @@ test.describe.serial("Belge Merkezi", () => {
     await detail.getByRole("tab", { name: /Sürümler/ }).click();
     await expect(detail.locator(".dms-version-card")).toHaveCount(1);
     await expect(detail.locator(".dms-version-card").first()).toContainText("Aranabilir");
+    await detail.getByRole("tab", { name: "AI sözleşme incelemesi" }).click();
+    await expect(detail.getByText("AI sözleşme incelemesi bu ortamda kapalıdır.", { exact: false })).toBeVisible();
+    await expect(detail.getByRole("button", { name: "Sözleşmeyi incele", exact: true })).toBeHidden();
+    await expect(detail.getByLabel("OpenAI API anahtarı")).toBeHidden();
+    await expect(detail.getByText("Henüz inceleme yok.", { exact: false })).toBeVisible();
     await detail.getByRole("button", { name: "Kapat", exact: true }).click();
     await expect(detail).toBeHidden();
 

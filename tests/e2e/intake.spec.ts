@@ -26,6 +26,7 @@ test.describe.serial("Belge Kabul", () => {
     // Varsayılan eşleştirmeler yalnız adı birebir eşleşen departmanlar için yazılır; bu kurulumda özel adlar var.
     await expect(page.getByText("Henüz kural tanımlanmadı.")).toBeVisible();
     await expect(page.getByRole("button", { name: "Gmail eklerini al ve işle" })).toBeDisabled();
+    await expect(page.getByText("Gmail belge kabul bu ortamda kapalıdır.", { exact: false })).toBeVisible();
 
     await page.getByLabel("Belge türü").selectOption("Fatura");
     await page.getByLabel("Hedef departman ortak alanı").selectOption({ label: `Finans ${suffix}` });

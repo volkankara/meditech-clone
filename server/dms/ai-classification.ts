@@ -2,7 +2,7 @@
 // katı JSON şemasıyla belge türü, önerilen departman, güven puanı ve gerekçe alınır. Belge metni güvenilmeyen kanıttır;
 // yanıt doğrulanmadan kabul edilmez (tür listesi, departman adı, puan aralığı). Anahtar yoksa, ayar kapalıysa ya da
 // sağlayıcı hata verirse kural tabanlı sınıflandırıcıya (classification.ts) geri dönülür; sonuç `classifier` ile ayırt edilir.
-// Metin store:false ile gönderilir, sağlayıcıda saklanmaz.
+// store:false response nesnesinin saklanmasını kapatır; abuse logları/ZDR için sağlayıcı veri politikası ayrıca geçerlidir.
 import { AppError } from "../lib/errors.js";
 import { classifyDocument, type Classification } from "./classification.js";
 import { documentTypes, type DocumentType } from "./domain.js";

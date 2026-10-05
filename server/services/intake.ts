@@ -6,7 +6,8 @@ import type { AppConfig } from "../config.js";
 import { classifyIntakeText, type IntakeClassification } from "../dms/ai-classification.js";
 import { metadataFromDocument, parseDocumentMetadata } from "../dms/domain.js";
 import { validateDocumentFile } from "../dms/files.js";
-import { fetchGmailAttachments, gmailConfigured, type GmailConfig } from "../dms/gmail.js";
+import { fetchGmailAttachments, gmailConfigured } from "../dms/gmail.js";
+import { externalServicePolicy, gmailConfigFrom } from "../dms/external-services.js";
 import { assertScannedVersion, MalwareScanner } from "../dms/malware.js";
 import type { DocumentStorage } from "../dms/storage.js";
 import { AppError } from "../lib/errors.js";
@@ -35,16 +36,7 @@ const defaultRoutingTargets: Record<string, string> = {
   "Prosedür": "Kalite",
 };
 
-export function gmailConfigFrom(config: AppConfig): GmailConfig {
-  return {
-    clientId: config.GOOGLE_CLIENT_ID,
-    clientSecret: config.GOOGLE_CLIENT_SECRET,
-    refreshToken: config.GOOGLE_REFRESH_TOKEN,
-    labelId: config.GMAIL_LABEL_ID,
-    mailbox: config.GMAIL_MAILBOX,
-    intakeSpaceId: config.GMAIL_INTAKE_SPACE_ID,
-  };
-}
+export { gmailConfigFrom } from "../dms/external-services.js";
 
 /**
  * Departman ortak alanına eklenen çalışan için yalnız kendisinin eriştiği kişisel alan açar. Alan çalışanın
@@ -241,10 +233,11 @@ export async function classifyAndRoute(storage: DocumentStorage, config: AppConf
   });
   // Elle yönlendirmede tür kullanıcı seçimidir, model çağrılmaz; otomatik akışta ayar ve anahtar varsa model kullanılır.
   const settings = await getEffectiveSystemSettings(config);
+  const policy = externalServicePolicy(config, settings.aiClassification);
   const types = (await documentTypeCatalogue()).map((type) => type.name);
   const prediction = await classifyIntakeText(pages.map((page) => page.text).join("\n"), { filename: version.filename, departments: departmentSpaces.map((entry) => entry.department!), types }, {
-    enabled: !choice && settings.aiClassification,
-    apiKey: config.OPENAI_API_KEY,
+    enabled: !choice && policy.aiClassification.enabled,
+    apiKey: policy.aiClassification.enabled ? config.OPENAI_API_KEY : undefined,
     model: config.OPENAI_CLASSIFICATION_MODEL,
     log: (message, error) => request.log.warn({ err: error, documentId }, message),
   });
@@ -370,6 +363,7 @@ export async function importGmailAttachments(
   intakeSpaceId: string,
   fetcher: typeof fetch = fetch,
 ): Promise<GmailImportResult> {
+  if (!config.DMS_GMAIL_INTAKE_ENABLED) throw new AppError(503, "GMAIL_INTAKE_DISABLED", "Gmail belge kabul bu ortamda kapalıdır.");
   const gmail = gmailConfigFrom(config);
   if (!gmailConfigured(gmail) || gmail.intakeSpaceId !== intakeSpaceId) {
     throw new AppError(503, "GMAIL_NOT_CONFIGURED", "Gmail bağlantısı bu alan için yapılandırılmadı.");

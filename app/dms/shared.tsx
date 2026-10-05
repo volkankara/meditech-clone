@@ -22,8 +22,11 @@ export type DmsSettings = {
   canManageDocumentTypes?: boolean;
   accept: string;
   contractReviewConfigured: boolean;
+  contractReviewEnabled: boolean;
+  contractUserKeyAllowed: boolean;
   contractModel: string;
   gmailIntakeSpaceId: string | null;
+  gmailIntakeEnabled: boolean;
   confidentialityLevels?: Array<{ value: Confidentiality; label: string; rank: number }>;
   separationOfDuties?: boolean;
   /** Belge kabul yapay zekâ sınıflandırması: anahtar tanımlı mı, ayar açık mı, hangi model. */

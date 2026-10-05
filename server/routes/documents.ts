@@ -50,6 +50,7 @@ import { getEffectiveSystemSettings } from "../services/settings.js";
 import { documentListQuery } from "../dms/search-query.js";
 import { queueQuery } from "../dms/queue-query.js";
 import { documentUploadAdmission } from "../dms/upload-admission.js";
+import { externalServicePolicy } from "../dms/external-services.js";
 
 const documentParams = z.object({ id: z.string().uuid() });
 const grantParams = z.object({ id: z.string().uuid(), grantId: z.string().uuid() });
@@ -152,6 +153,8 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
   app.get("/api/dms/settings", { preHandler: [requireAuth] }, async (request) => {
     const typeDefinitions = await documentTypeCatalogue();
     const codeDefinitions = await documentCodeCatalogue();
+    const settings = await getEffectiveSystemSettings(config);
+    const policy = externalServicePolicy(config, settings.aiClassification);
     return {
       maxDocumentBytes: config.DMS_MAX_DOCUMENT_BYTES,
       serverProcessing: config.DMS_SERVER_PROCESSING_ENABLED,
@@ -160,12 +163,15 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
       codeDefinitions,
       canManageDocumentTypes: request.auth!.role === "SYSTEM_ADMIN",
       accept: documentAccept,
-      contractReviewConfigured: Boolean(config.OPENAI_API_KEY),
+      contractReviewEnabled: policy.contractReview.enabled,
+      contractReviewConfigured: policy.contractReview.configured,
+      contractUserKeyAllowed: policy.contractReview.userKeyAllowed,
       contractModel: config.OPENAI_CONTRACT_MODEL,
       gmailIntakeSpaceId: gmailConfigured(gmailConfigFrom(config)) ? config.GMAIL_INTAKE_SPACE_ID ?? null : null,
+      gmailIntakeEnabled: policy.gmail.enabled,
       confidentialityLevels: confidentialityLevels.map((value) => ({ value, label: confidentialityLabels[value], rank: confidentialityRank[value] })),
       separationOfDuties: await separationOfDuties(),
-      aiClassification: { configured: Boolean(config.OPENAI_API_KEY), enabled: (await getEffectiveSystemSettings(config)).aiClassification, model: config.OPENAI_CLASSIFICATION_MODEL },
+      aiClassification: { ...policy.aiClassification, model: config.OPENAI_CLASSIFICATION_MODEL },
     };
   });
 

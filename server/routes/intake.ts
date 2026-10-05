@@ -60,6 +60,7 @@ export async function intakeRoutes(app: FastifyInstance, config: AppConfig, next
       canWrite: !access.space.closedAt && hasPermission(access.permissions, Permission.EDIT),
       canUpload: !access.space.closedAt && hasPermission(access.permissions, Permission.UPLOAD),
       gmailConfigured: gmailConfigured(gmail) && gmail.intakeSpaceId === id,
+      gmailEnabled: config.DMS_GMAIL_INTAKE_ENABLED,
       rules: rules.map((rule) => ({ id: rule.id, documentType: rule.documentType, automatic: rule.automatic, target: rule.targetSpace })),
       total: page.total, page: page.page, pages: page.pages, nextCursor: page.nextCursor,
       documents: page.documents.map(({ currentVersion, intakeRecord, ...document }) => ({

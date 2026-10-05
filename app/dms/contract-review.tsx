@@ -24,7 +24,7 @@ type Finding = {
 type Report = { summary: string; warnings: string[]; missing_terms: string[]; findings: Finding[]; coverage: { pages: number; characters: number; empty_pages: number[]; low_confidence_pages: number[] } };
 type Profile = { company: string; role: string; law: string; priorities: string };
 type Review = { id: string; versionId: string; status: "RUNNING" | "COMPLETED" | "FAILED"; profile: Profile; model: string; result: Report | null; error: string; draftVersionId: string | null; createdAt: string; updatedAt: string; runningStale: boolean };
-type ReviewList = { configured: boolean; model: string; reviews: Array<Omit<Review, "runningStale">> };
+type ReviewList = { enabled: boolean; configured: boolean; userKeyAllowed: boolean; model: string; reviews: Array<Omit<Review, "runningStale">> };
 type Selection = { id: string; replacement: string };
 
 const positionLabels: Record<Position, string> = { favorable: "Şirket lehine", adverse: "Şirket aleyhine", neutral: "Nötr", uncertain: "Belirsiz" };
@@ -47,6 +47,8 @@ export function ContractReviewPanel({ api, document, canWrite, ready, onRefresh,
   const [reviews, setReviews] = useState<Review[]>([]);
   const [selected, setSelected] = useState("");
   const [configured, setConfigured] = useState(false);
+  const [enabled, setEnabled] = useState(false);
+  const [userKeyAllowed, setUserKeyAllowed] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [model, setModel] = useState("");
   const [apiKey, setApiKey] = useState("");
@@ -65,6 +67,9 @@ export function ContractReviewPanel({ api, document, canWrite, ready, onRefresh,
     const annotated = result.reviews.map(annotate);
     setReviews(annotated);
     setConfigured(result.configured);
+    setEnabled(result.enabled);
+    setUserKeyAllowed(result.userKeyAllowed);
+    if (!result.userKeyAllowed) setApiKey("");
     setModel(result.model);
     setLoaded(true);
     return annotated;
@@ -77,6 +82,9 @@ export function ContractReviewPanel({ api, document, canWrite, ready, onRefresh,
         if (!live) return;
         setReviews(result.reviews.map(annotate));
         setConfigured(result.configured);
+        setEnabled(result.enabled);
+        setUserKeyAllowed(result.userKeyAllowed);
+        if (!result.userKeyAllowed) setApiKey("");
         setModel(result.model);
         setLoaded(true);
       })
@@ -99,6 +107,7 @@ export function ContractReviewPanel({ api, document, canWrite, ready, onRefresh,
   const field = (name: keyof Profile, value: string) => setProfile((current) => ({ ...current, [name]: value }));
 
   const start = async () => {
+    if (!enabled || !loaded) return;
     setBusy(true);
     setError("");
     setNotice("Sözleşme inceleniyor. Sonucun gelmesi birkaç dakika sürebilir.");
@@ -109,7 +118,7 @@ export function ContractReviewPanel({ api, document, canWrite, ready, onRefresh,
         requestId: crypto.randomUUID(),
         versionId: document.currentVersionId,
         profile,
-        ...(!configured && key ? { apiKey: key } : {}),
+        ...(userKeyAllowed && !configured && key ? { apiKey: key } : {}),
       });
       await load();
       setSelected(result.id);
@@ -143,7 +152,8 @@ export function ContractReviewPanel({ api, document, canWrite, ready, onRefresh,
     {error && <InlineNotice kind="error">{error}</InlineNotice>}
     {notice && <InlineNotice kind="info">{busy && <LoaderCircle className="spin" size={15} />} {notice}</InlineNotice>}
 
-    {canWrite ? <form className="dms-contract-form" onSubmit={(event) => { event.preventDefault(); void start(); }}>
+    {loaded && !enabled && <InlineNotice kind="info">AI sözleşme incelemesi bu ortamda kapalıdır. Yeni inceleme başlatılamaz ve kullanıcı API anahtarı kabul edilmez. Kayıtlı incelemeleri görüntüleyebilirsiniz.</InlineNotice>}
+    {canWrite && enabled ? <form className="dms-contract-form" onSubmit={(event) => { event.preventDefault(); void start(); }}>
       <fieldset disabled={busy} className="dms-fieldset">
         <div className="dms-form-grid">
           <label>Şirketimizin sözleşmedeki tam adı *<input className="dms-input" required maxLength={250} value={profile.company} onChange={(event) => field("company", event.target.value)} /></label>
@@ -151,12 +161,12 @@ export function ContractReviewPanel({ api, document, canWrite, ready, onRefresh,
           <label className="span-two">Uygulanacak hukuk / değerlendirme varsayımı *<input className="dms-input" required maxLength={250} placeholder="Örn. Türk hukuku; sözleşmede belirlenmemişse bunu yazın" value={profile.law} onChange={(event) => field("law", event.target.value)} /></label>
           <label className="span-two">Ticari öncelikler ve kabul edilemez koşullar<textarea className="dms-textarea" maxLength={4000} rows={3} placeholder="Örn. ödeme en geç 30 gün; sorumluluk üst sınırı; tek taraflı fesihte tazminat. Belirtilmeyen koşullar şirket politikası sayılmaz." value={profile.priorities} onChange={(event) => field("priorities", event.target.value)} /></label>
         </div>
-        {loaded && !configured && <div className="dms-contract-connection"><label>OpenAI API anahtarı<input className="dms-input" required type="password" autoComplete="off" spellCheck={false} maxLength={1024} value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder="sk-…" /></label><p className="dms-muted">Anahtar yalnızca bu inceleme isteğinde kullanılır; veritabanına, denetim izine veya tarayıcı depolamasına kaydedilmez. Kalıcı bağlantı sunucu yapılandırmasından yapılır.</p></div>}
+        {loaded && userKeyAllowed && !configured && <div className="dms-contract-connection"><label>OpenAI API anahtarı<input className="dms-input" required type="password" autoComplete="off" spellCheck={false} maxLength={1024} value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder="sk-…" /></label><p className="dms-muted">Anahtar yalnızca bu inceleme isteğinde kullanılır; veritabanına, denetim izine veya tarayıcı depolamasına kaydedilmez. Kalıcı bağlantı sunucu yapılandırmasından yapılır.</p></div>}
         <p className="dms-muted">İncelemeyi başlatınca sözleşmenin çıkarılan metni ve yukarıdaki bilgiler OpenAI’a gönderilir. API hesabınızda kullanım oluşur. {model && <>Model: {model}.</>} Tek inceleme sınırı 160.000 karakterdir; belge sessizce kısaltılmaz.</p>
         {!ready && <InlineNotice kind="info">İnceleme için önce belgenin metin çıkarımı / OCR işlemini tamamlayın.</InlineNotice>}
         <button type="submit" className="primary-button" disabled={busy || !ready || !loaded || document.status === "ARCHIVED"}>{busy ? <LoaderCircle className="spin" size={16} /> : <Sparkles size={16} />}Sözleşmeyi incele</button>
       </fieldset>
-    </form> : <InlineNotice kind="info">Kayıtlı incelemeleri görüntüleyebilirsiniz. Yeni inceleme ve taslak oluşturmak için düzenleme yetkisi gerekir.</InlineNotice>}
+    </form> : !canWrite && <InlineNotice kind="info">Kayıtlı incelemeleri görüntüleyebilirsiniz. Yeni inceleme ve taslak oluşturmak için düzenleme yetkisi gerekir.</InlineNotice>}
 
     <div className="dms-contract-history"><h3>İnceleme geçmişi</h3><button type="button" className="secondary-button" disabled={busy} onClick={() => void load().catch((loadError) => setError(errorMessage(loadError)))}><RefreshCw size={14} />Yenile</button></div>
     {!reviews.length ? <p className="dms-muted">Henüz inceleme yok. Sonuçlar bu belgeye ve incelenen sürüme bağlı olarak saklanır.</p> : <label className="dms-inline-label">İnceleme seç<select className="dms-select" value={review?.id ?? ""} onChange={(event) => setSelected(event.target.value)}>{reviews.map((item) => <option key={item.id} value={item.id}>{formatDate(item.createdAt)} · {item.profile.company} · {item.status === "COMPLETED" ? "Tamamlandı" : item.status === "FAILED" ? "Başarısız" : "İşleniyor"} · {item.id.slice(0, 6)}</option>)}</select></label>}

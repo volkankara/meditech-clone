@@ -46,9 +46,13 @@ const envSchema = z.object({
   DMS_PROCESSING_TIMEOUT_MS: z.coerce.number().int().min(1000).max(1_800_000).default(300_000),
   DMS_PROCESSING_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(3),
   DMS_OCR_LANGUAGE_PATH: z.string().min(1).default("public/processors/lang"),
+  // Deployment opt-in is separate from credentials and editable UI policy; unused services stay closed.
+  DMS_CONTRACT_REVIEW_ENABLED: booleanString.default(false),
+  DMS_AI_CLASSIFICATION_ENABLED: booleanString.default(false),
+  DMS_GMAIL_INTAKE_ENABLED: booleanString.default(false),
   OPENAI_API_KEY: optionalSecret,
   OPENAI_CONTRACT_MODEL: z.string().min(1).default("gpt-5.4"),
-  // Belge kabul sınıflandırması (tür + departman önerisi); OPENAI_API_KEY ve sistem ayarı aiClassification ile etkinleşir.
+  // Sınıflandırma için deployment bayrağı, OPENAI_API_KEY ve sistem ayarı aiClassification birlikte gerekir.
   OPENAI_CLASSIFICATION_MODEL: z.string().min(1).default("gpt-5.4"),
   GOOGLE_CLIENT_ID: optionalSecret,
   GOOGLE_CLIENT_SECRET: optionalSecret,
@@ -76,6 +80,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (!(parsed.data.STORAGE_WARNING_PERCENT < parsed.data.STORAGE_CRITICAL_PERCENT &&
         parsed.data.STORAGE_CRITICAL_PERCENT < parsed.data.STORAGE_BLOCK_PERCENT)) {
     throw new Error("Storage eşikleri warning < critical < block sırasını izlemelidir.");
+  }
+
+  const data = parsed.data;
+  if (data.DMS_AI_CLASSIFICATION_ENABLED || (data.NODE_ENV === "production" && data.DMS_CONTRACT_REVIEW_ENABLED)) {
+    if (!data.OPENAI_API_KEY || data.OPENAI_API_KEY.length > 1024 || /\s/.test(data.OPENAI_API_KEY)) {
+      throw new Error("Geçersiz ortam ayarı: etkin OpenAI özelliği için geçerli sunucu OPENAI_API_KEY gerekli.");
+    }
+  }
+  if (data.DMS_GMAIL_INTAKE_ENABLED) {
+    for (const key of ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN", "GMAIL_LABEL_ID", "GMAIL_MAILBOX", "GMAIL_INTAKE_SPACE_ID"] as const) {
+      if (!data[key]) throw new Error(`Geçersiz ortam ayarı: DMS_GMAIL_INTAKE_ENABLED için ${key} gerekli.`);
+    }
+    if (!z.email().safeParse(data.GMAIL_MAILBOX).success) throw new Error("Geçersiz ortam ayarı: GMAIL_MAILBOX geçerli bir e-posta adresi olmalı.");
   }
 
   if (parsed.data.NODE_ENV === "production") {

@@ -13,7 +13,7 @@ export type EffectiveSystemSettings = {
   storageCriticalPercent: number;
   /** Görev ayrılığı: iş akışına bağlı belgede hazırlayan kişi nihai onayı veremez. */
   separationOfDuties: boolean;
-  /** Belge kabulde yapay zekâ sınıflandırması; OPENAI_API_KEY tanımlı değilse kurallar kullanılır. */
+  /** Sınıflandırma tercihi; deployment bayrağı ve sunucu anahtarı yoksa kurallar kullanılır. */
   aiClassification: boolean;
 };
 

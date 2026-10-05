@@ -7,6 +7,7 @@ import { assertScannedVersion, MalwareScanner } from "../dms/malware.js";
 import { applyContractChanges, parseContractProfile, validateContractPages, type ContractPage, type ContractReport } from "../dms/contract-domain.js";
 import { buildContractDocx } from "../dms/contract-docx.js";
 import { reviewWithOpenAI } from "../dms/contract-provider.js";
+import { externalServicePolicy } from "../dms/external-services.js";
 import { metadataFromDocument, pageLimits, type ValidatedPage } from "../dms/domain.js";
 import { DocumentStorage } from "../dms/storage.js";
 import { AppError, notFound } from "../lib/errors.js";
@@ -68,7 +69,7 @@ export async function contractReviewRoutes(app: FastifyInstance, config: AppConf
     const { id } = documentParams.parse(request.params);
     await getDocumentAccess(id, request.auth!.userId);
     const reviews = await prisma.contractReview.findMany({ where: { documentId: id }, orderBy: { createdAt: "desc" }, take: 30 });
-    return { configured: Boolean(config.OPENAI_API_KEY), model: config.OPENAI_CONTRACT_MODEL, reviews: reviews.map(serializeReview) };
+    return { ...externalServicePolicy(config).contractReview, model: config.OPENAI_CONTRACT_MODEL, reviews: reviews.map(serializeReview) };
   });
 
   app.post("/api/dms/documents/:id/contract-reviews", {
@@ -79,6 +80,9 @@ export async function contractReviewRoutes(app: FastifyInstance, config: AppConf
     const body = startSchema.parse(request.body);
     const auth = request.auth!;
     const access = await getDocumentAccess(id, auth.userId, Permission.EDIT);
+    const capability = externalServicePolicy(config).contractReview;
+    if (!capability.enabled) throw new AppError(503, "CONTRACT_REVIEW_DISABLED", "AI sözleşme incelemesi bu ortamda kapalıdır.");
+    if (body.apiKey !== undefined && !capability.userKeyAllowed) throw new AppError(403, "CONTRACT_USER_KEY_DISABLED", "Bu ortamda kullanıcı API anahtarı kabul edilmez.");
     const { document } = access;
     if (document.status === "ARCHIVED") throw new AppError(409, "DOCUMENT_ARCHIVED", "Arşivdeki belgeyi önce geri yükleyin.");
     const profile = parseContractProfile(body.profile);
@@ -86,7 +90,9 @@ export async function contractReviewRoutes(app: FastifyInstance, config: AppConf
 
     const previous = await prisma.contractReview.findFirst({ where: { id: body.requestId, documentId: id } });
     if (previous) {
-      if (previous.versionId !== body.versionId || JSON.stringify(previous.profile) !== JSON.stringify(profile)) {
+      // PostgreSQL JSONB does not preserve object key order; replay compares the normalized fields.
+      const previousProfile = parseContractProfile(previous.profile);
+      if (previous.versionId !== body.versionId || !(["company", "role", "law", "priorities"] as const).every((field) => previousProfile[field] === profile[field])) {
         throw new AppError(409, "CONTRACT_REQUEST_MISMATCH", "İstek kimliği başka bir incelemeye ait.");
       }
       if (previous.status === "COMPLETED") return serializeReview(previous);
