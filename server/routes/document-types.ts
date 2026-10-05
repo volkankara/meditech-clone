@@ -5,7 +5,7 @@ import { requireSystemAdmin } from "../access/guard.js";
 import { fieldDefinitionsSchema } from "../dms/dynamic-metadata.js";
 import { AppError, notFound } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
-import { auditEntry } from "../services/audit.js";
+import { auditEntry, createActivityAudit } from "../services/audit.js";
 import { requireAuth, requireCsrf } from "../services/auth.js";
 import { documentTypeCatalogue } from "../services/document-types.js";
 
@@ -22,7 +22,7 @@ export async function documentTypeRoutes(app: FastifyInstance) {
       const result = await prisma.$transaction(async (tx) => {
         const definition = await tx.documentTypeDefinition.create({ data: { name: body.name, active: body.active } });
         const schema = await tx.documentTypeSchema.create({ data: { typeId: definition.id, version: 1, fields: body.fields, createdById: request.auth!.userId } });
-        await tx.activityLog.create({ data: auditEntry(request, { action: "DOCUMENT_TYPE_CREATED", objectType: "document_type", objectId: definition.id, objectName: definition.name, metadata: { schemaId: schema.id, version: 1, fields: body.fields } }) });
+        await createActivityAudit(auditEntry(request, { action: "DOCUMENT_TYPE_CREATED", objectType: "document_type", objectId: definition.id, objectName: definition.name, metadata: { schemaId: schema.id, version: 1, fields: body.fields } }), tx);
         return { ...definition, schema };
       });
       return reply.code(201).send(result);
@@ -44,7 +44,7 @@ export async function documentTypeRoutes(app: FastifyInstance) {
       const version = previous.currentVersion + 1;
       const schema = await tx.documentTypeSchema.create({ data: { typeId: id, version, fields: body.fields, createdById: request.auth!.userId } });
       const definition = await tx.documentTypeDefinition.update({ where: { id }, data: { currentVersion: version, active: body.active } });
-      await tx.activityLog.create({ data: auditEntry(request, { action: "DOCUMENT_TYPE_REVISED", objectType: "document_type", objectId: id, objectName: previous.name, metadata: { previousVersion: previous.currentVersion, schemaId: schema.id, version, active: body.active, fields: body.fields } }) });
+      await createActivityAudit(auditEntry(request, { action: "DOCUMENT_TYPE_REVISED", objectType: "document_type", objectId: id, objectName: previous.name, metadata: { previousVersion: previous.currentVersion, schemaId: schema.id, version, active: body.active, fields: body.fields } }), tx);
       return { ...definition, schema };
     });
   });

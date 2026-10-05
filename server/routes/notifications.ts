@@ -3,7 +3,7 @@ import { z } from "zod";
 import { defaultNotificationPreferences, notificationPreferences, notificationQuery } from "../dms/notifications.js";
 import { prisma } from "../lib/prisma.js";
 import { requireAuth, requireCsrf } from "../services/auth.js";
-import { auditEntry } from "../services/audit.js";
+import { auditEntry, createActivityAudit } from "../services/audit.js";
 import { listNotifications, markNotificationRead } from "../services/notifications.js";
 
 export async function notificationRoutes(app: FastifyInstance) {
@@ -24,7 +24,7 @@ export async function notificationRoutes(app: FastifyInstance) {
     const userId = request.auth!.userId;
     await prisma.$transaction(async (tx) => {
       await tx.notificationPreference.upsert({ where: { userId }, create: { userId, ...data }, update: data });
-      await tx.activityLog.create({ data: auditEntry(request, { action: "NOTIFICATION_PREFERENCES_UPDATED", objectType: "user", objectId: userId, metadata: data }) });
+      await createActivityAudit(auditEntry(request, { action: "NOTIFICATION_PREFERENCES_UPDATED", objectType: "user", objectId: userId, metadata: data }), tx);
     });
     return data;
   });

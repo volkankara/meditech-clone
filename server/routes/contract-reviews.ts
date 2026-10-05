@@ -14,7 +14,7 @@ import { AppError, notFound } from "../lib/errors.js";
 import { Permission } from "../lib/permissions.js";
 import { prisma } from "../lib/prisma.js";
 import type { NextcloudClient } from "../nextcloud/client.js";
-import { writeAudit } from "../services/audit.js";
+import { createActivityAudit, writeAudit } from "../services/audit.js";
 import { requireAuth, requireCsrf } from "../services/auth.js";
 import { isGoverned } from "../access/guard.js";
 import { appendVersion, getDocumentAccess } from "../services/documents.js";
@@ -129,22 +129,21 @@ export async function contractReviewRoutes(app: FastifyInstance, config: AppConf
     try {
       const result = await reviewWithOpenAI(key, model, profile, pages);
       await getDocumentAccess(id, auth.userId, Permission.EDIT); // Uzun süren model çağrısından sonra üyelik yeniden denetlenir.
-      const [completed] = await prisma.$transaction([
-        prisma.contractReview.update({ where: { id: body.requestId }, data: { status: "COMPLETED", result: result as unknown as Prisma.InputJsonValue, error: "" } }),
-        prisma.activityLog.create({
-          data: {
-            userId: auth.userId,
-            spaceId: document.spaceId,
-            action: "CONTRACT_REVIEW_COMPLETED",
-            objectType: "document",
-            objectId: id,
-            objectName: document.title,
-            ipAddress: request.ip,
-            requestId: request.id,
-            metadata: { reviewId: body.requestId, versionId: version.id, sequence: version.sequence, findings: result.findings.length, model },
-          },
-        }),
-      ]);
+      const completed = await prisma.$transaction(async (tx) => {
+        const updated = await tx.contractReview.update({ where: { id: body.requestId }, data: { status: "COMPLETED", result: result as unknown as Prisma.InputJsonValue, error: "" } });
+        await createActivityAudit({
+          userId: auth.userId,
+          spaceId: document.spaceId,
+          action: "CONTRACT_REVIEW_COMPLETED",
+          objectType: "document",
+          objectId: id,
+          objectName: document.title,
+          ipAddress: request.ip,
+          requestId: request.id,
+          metadata: { reviewId: body.requestId, versionId: version.id, sequence: version.sequence, findings: result.findings.length, model },
+        }, tx);
+        return updated;
+      });
       return serializeReview(completed);
     } catch (error) {
       const message = error instanceof AppError ? error.message : "İnceleme tamamlanamadı.";

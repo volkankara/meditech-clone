@@ -10,7 +10,7 @@ import { assertAllowedFilename, normalizeRelativePath } from "../lib/path.js";
 import { prisma } from "../lib/prisma.js";
 import type { NextcloudClient } from "../nextcloud/client.js";
 import { requireSpacePermission } from "../services/access.js";
-import { writeAudit } from "../services/audit.js";
+import { createActivityAudit, writeAudit } from "../services/audit.js";
 import { getEffectiveSystemSettings } from "../services/settings.js";
 import { requireAuth, requireCsrf } from "../services/auth.js";
 import { assertStorageCapacity, lockStorageSpaces } from "../services/storage-operations.js";
@@ -157,7 +157,7 @@ export async function uploadRoutes(app: FastifyInstance, config: AppConfig, next
       const completed = await tx.uploadSession.updateMany({ where: { id, status: { not: "COMPLETED" } }, data: { status: "COMPLETED", completedAt: new Date() } });
       if (!completed.count) return;
       await tx.sharedSpace.update({ where: { id: upload.spaceId }, data: { usedBytes: { increment: upload.fileSize } } });
-      await tx.activityLog.create({ data: { userId: auth.userId, spaceId: upload.spaceId, action: "FILE_UPLOADED", objectType: "file", objectId: upload.id, objectName: upload.filename, ipAddress: request.ip, requestId: request.id, metadata: { size: upload.fileSize.toString() } } });
+      await createActivityAudit({ userId: auth.userId, spaceId: upload.spaceId, action: "FILE_UPLOADED", objectType: "file", objectId: upload.id, objectName: upload.filename, ipAddress: request.ip, requestId: request.id, metadata: { size: upload.fileSize.toString() } }, tx);
     });
     return reply.code(204).send();
   });

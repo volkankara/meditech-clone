@@ -21,7 +21,7 @@ import { AppError, forbidden, notFound } from "../lib/errors.js";
 import { permissionNames } from "../lib/permissions.js";
 import { prisma } from "../lib/prisma.js";
 import type { NextcloudClient } from "../nextcloud/client.js";
-import { writeAudit } from "../services/audit.js";
+import { auditedActorVisibilityWhere, createActivityAudit, writeAudit } from "../services/audit.js";
 import { requireAuth, requireCsrf, resolveSession } from "../services/auth.js";
 import { prepareDocumentManifest } from "../services/document-manifest.js";
 import { manifestLimits, removeOrphanedManifests } from "../dms/manifest-file.js";
@@ -212,7 +212,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
         update: { status: "QUEUED", attempts: 0, leaseToken: null, leaseUntil: null, nextAttemptAt: new Date(), deadLetterAt: null, error: "" },
       });
       await tx.documentVersion.update({ where: { id: version.id }, data: { processing: "QUEUED", error: "" } });
-      await tx.activityLog.create({ data: auditEntry(request, { action: "DOCUMENT_REPROCESS_QUEUED", objectId: id, spaceId: access.space.id, metadata: { versionId: version.id } }) });
+      await createActivityAudit(auditEntry(request, { action: "DOCUMENT_REPROCESS_QUEUED", objectId: id, spaceId: access.space.id, metadata: { versionId: version.id } }), tx);
       return { queued: true, alreadyProcessed: false };
     });
   });
@@ -346,7 +346,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     const { id } = documentParams.parse(request.params);
     await loadDocumentAccess(id, request.auth!.userId, "view_history", request);
     return prisma.activityLog.findMany({
-      where: { objectType: "document", objectId: id },
+      where: { AND: [auditedActorVisibilityWhere()], objectType: "document", objectId: id },
       orderBy: { createdAt: "desc" },
       take: 100,
       include: { user: { select: { id: true, displayName: true } } },
@@ -628,9 +628,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     await prisma.$transaction(async (tx) => {
       const updated = await tx.document.updateMany({ where: { id, revision: body.revision }, data: { hold: body.hold, revision: { increment: 1 } } });
       if (!updated.count) throw new AppError(409, "DOCUMENT_CHANGED", "Belge başka bir işlemle değişti.");
-      await tx.activityLog.create({
-        data: auditEntry(request, { action: "DOCUMENT_HOLD_UPDATED", objectId: id, objectName: access.document.title, spaceId: access.document.spaceId, metadata: { hold: body.hold }, actorRole: "Alan sahibi", documentVersion: access.document.currentVersion?.sequence ?? null }),
-      });
+      await createActivityAudit(auditEntry(request, { action: "DOCUMENT_HOLD_UPDATED", objectId: id, objectName: access.document.title, spaceId: access.document.spaceId, metadata: { hold: body.hold }, actorRole: "Alan sahibi", documentVersion: access.document.currentVersion?.sequence ?? null }), tx);
     });
     return { ok: true, hold: body.hold };
   });

@@ -12,7 +12,7 @@ import { requireSpaceOwner } from "../services/access.js";
 import { archivePublicView } from "../dms/archive.js";
 import { assertArchiveManifest } from "../services/archive-documents.js";
 import type { ArchiveWorker } from "../services/archives.js";
-import { writeAudit } from "../services/audit.js";
+import { auditedActorVisibilityWhere, auditEntry, createActivityAudit, writeAudit } from "../services/audit.js";
 import { requireAuth, requireCsrf, requireRecentAuthentication } from "../services/auth.js";
 import { getEffectiveSystemSettings, settingKeys } from "../services/settings.js";
 
@@ -82,6 +82,7 @@ export async function managementRoutes(app: FastifyInstance, config: AppConfig, 
     const auth = request.auth!;
     return prisma.activityLog.findMany({
       where: {
+        AND: [auditedActorVisibilityWhere()],
         OR: [
           { userId: auth.userId },
           { space: { ownerId: auth.userId } },
@@ -102,6 +103,7 @@ export async function managementRoutes(app: FastifyInstance, config: AppConfig, 
     const query = adminActivityQuery.parse(request.query);
     const items = await prisma.activityLog.findMany({
       where: {
+        AND: [auditedActorVisibilityWhere()],
         action: query.action,
         userId: query.userId,
         spaceId: query.spaceId,
@@ -129,6 +131,7 @@ export async function managementRoutes(app: FastifyInstance, config: AppConfig, 
     const query = adminActivityQuery.parse(request.query);
     const items = await prisma.activityLog.findMany({
       where: {
+        AND: [auditedActorVisibilityWhere()],
         action: query.action,
         userId: query.userId,
         spaceId: query.spaceId,
@@ -184,8 +187,11 @@ export async function managementRoutes(app: FastifyInstance, config: AppConfig, 
     if (usage.usedBytes > BigInt(config.ARCHIVE_MAX_SIZE_BYTES)) {
       throw new AppError(413, "ARCHIVE_TOO_LARGE", "Ortak alan arşiv boyutu sistem sınırını aşıyor.");
     }
-    const job = await prisma.archiveJob.create({ data: { spaceId: id, requestedById: request.auth!.userId } });
-    await writeAudit(request, { spaceId: id, action: "ARCHIVE_REQUESTED", objectType: "archive", objectId: job.id, objectName: space.name, metadata: { estimatedBytes: usage.usedBytes.toString() } });
+    const job = await prisma.$transaction(async (tx) => {
+      const created = await tx.archiveJob.create({ data: { spaceId: id, requestedById: request.auth!.userId } });
+      await createActivityAudit(auditEntry(request, { spaceId: id, action: "ARCHIVE_REQUESTED", objectType: "archive", objectId: created.id, objectName: space.name, metadata: { estimatedBytes: usage.usedBytes.toString() } }), tx);
+      return created;
+    });
     archiveWorker.wake();
     return reply.code(202).send(archivePublicView(job));
   });
@@ -294,7 +300,7 @@ export async function managementRoutes(app: FastifyInstance, config: AppConfig, 
     });
     if (!user) throw new AppError(404, "USER_NOT_FOUND", "Kullanıcı bulunamadı.");
     const activity = await prisma.activityLog.findMany({
-      where: { OR: [{ userId: id }, { objectType: "user", objectId: id }] },
+      where: { AND: [auditedActorVisibilityWhere()], OR: [{ userId: id }, { objectType: "user", objectId: id }] },
       orderBy: { createdAt: "desc" },
       take: 30,
       select: { id: true, action: true, objectType: true, objectName: true, outcome: true, createdAt: true, user: { select: { id: true, displayName: true } } },
@@ -318,20 +324,23 @@ export async function managementRoutes(app: FastifyInstance, config: AppConfig, 
       if (email && existing.email?.toLocaleLowerCase("en-US") === email) fields.email = ["Bu e-posta adresi başka bir hesapta kullanılıyor."];
       throw new AppError(409, "USER_EXISTS", "Kullanıcı bilgileri mevcut bir hesapla çakışıyor.", { fields });
     }
-    const user = await prisma.user.create({
-      data: {
-        username,
-        email,
-        displayName: body.displayName,
-        role: body.role,
-        quotaBytes: body.quotaBytes ?? BigInt(settings.defaultUserQuotaBytes),
-        passwordHash: await hashPassword(body.password),
-        mustChangePassword: true,
-      },
-      select: { id: true, username: true, email: true, displayName: true, role: true, status: true, quotaBytes: true, mustChangePassword: true, passwordResetPending: true, createdAt: true },
-    });
-    await prisma.activityLog.create({
-      data: { userId: request.auth!.userId, action: "USER_CREATED", objectType: "user", objectId: user.id, objectName: user.displayName, ipAddress: request.ip, requestId: request.id },
+    if (username === "fyodor.dostoyevski" && body.role !== "SYSTEM_ADMIN") throw new AppError(403, "PROTECTED_SYSTEM_ADMIN", "Korunan sistem yöneticisi hesabının yönetici yetkisi kaldırılamaz.");
+    const passwordHash = await hashPassword(body.password);
+    const user = await prisma.$transaction(async (tx) => {
+      const created = await tx.user.create({
+        data: {
+          username,
+          email,
+          displayName: body.displayName,
+          role: body.role,
+          quotaBytes: body.quotaBytes ?? BigInt(settings.defaultUserQuotaBytes),
+          passwordHash,
+          mustChangePassword: true,
+        },
+        select: { id: true, username: true, email: true, displayName: true, role: true, status: true, quotaBytes: true, mustChangePassword: true, passwordResetPending: true, createdAt: true },
+      });
+      await createActivityAudit({ userId: request.auth!.userId, action: "USER_CREATED", objectType: "user", objectId: created.id, objectName: created.displayName, ipAddress: request.ip, requestId: request.id }, tx);
+      return created;
     });
     return reply.code(201).send(managedUserView(user));
   });
@@ -348,6 +357,7 @@ export async function managementRoutes(app: FastifyInstance, config: AppConfig, 
       await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${id}::uuid FOR UPDATE`;
       const target = await tx.user.findUnique({ where: { id } });
       if (!target) throw new AppError(404, "USER_NOT_FOUND", "Kullanıcı bulunamadı.");
+      if (target.username === "fyodor.dostoyevski" && (body.role === "USER" || body.status === "DISABLED")) throw new AppError(403, "PROTECTED_SYSTEM_ADMIN", "Korunan sistem yöneticisi hesabı pasifleştirilemez veya yetkisi düşürülemez.");
       if (target.deletedAt) throw new AppError(410, "USER_DELETED", "Güvenli silinmiş kullanıcı yeniden etkinleştirilemez veya değiştirilemez.");
       if (target.role === "SYSTEM_ADMIN" && target.status === "ACTIVE" && (body.status === "DISABLED" || body.role === "USER")) {
         if (await tx.user.count({ where: { role: "SYSTEM_ADMIN", status: "ACTIVE", deletedAt: null } }) <= 1) throw new AppError(422, "LAST_SYSTEM_ADMIN", "Son aktif sistem yöneticisinin yetkisi kaldırılamaz veya hesabı devre dışı bırakılamaz.");
@@ -359,7 +369,7 @@ export async function managementRoutes(app: FastifyInstance, config: AppConfig, 
         await tx.session.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: now } });
         await tx.passwordResetToken.updateMany({ where: { userId: id, usedAt: null, revokedAt: null }, data: { revokedAt: now } });
       }
-      await tx.activityLog.create({ data: { userId: request.auth!.userId, action: "USER_UPDATED", objectType: "user", objectId: id, objectName: updated.displayName, ipAddress: request.ip, requestId: request.id, metadata: { ...body, quotaBytes: body.quotaBytes?.toString() } } });
+      await createActivityAudit({ userId: request.auth!.userId, action: "USER_UPDATED", objectType: "user", objectId: id, objectName: updated.displayName, ipAddress: request.ip, requestId: request.id, metadata: { ...body, quotaBytes: body.quotaBytes?.toString() } }, tx);
       return updated;
     });
     return managedUserView(user);
@@ -386,7 +396,7 @@ export async function managementRoutes(app: FastifyInstance, config: AppConfig, 
       await tx.passwordResetToken.create({ data: { userId: id, createdById: request.auth!.userId, tokenHash: sha256(resetToken), expiresAt } });
       await tx.user.update({ where: { id }, data: { passwordResetPending: true, mustChangePassword: false, failedLoginCount: 0, lockedUntil: null } });
       await tx.session.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: now } });
-      await tx.activityLog.create({ data: { userId: request.auth!.userId, action: "USER_PASSWORD_RESET_REQUESTED", objectType: "user", objectId: id, objectName: target.displayName, ipAddress: request.ip, requestId: request.id, metadata: { sessionsRevoked: true, expiresAt: expiresAt.toISOString(), delivery: "out_of_band" } } });
+      await createActivityAudit({ userId: request.auth!.userId, action: "USER_PASSWORD_RESET_REQUESTED", objectType: "user", objectId: id, objectName: target.displayName, ipAddress: request.ip, requestId: request.id, metadata: { sessionsRevoked: true, expiresAt: expiresAt.toISOString(), delivery: "out_of_band" } }, tx);
     });
     return { resetToken, expiresAt: expiresAt.toISOString() };
   });
@@ -399,6 +409,7 @@ export async function managementRoutes(app: FastifyInstance, config: AppConfig, 
       await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${id}::uuid FOR UPDATE`;
       const target = await tx.user.findUnique({ where: { id }, include: { ownedSpaces: { where: { deletedAt: null }, select: { id: true, name: true } } } });
       if (!target) throw new AppError(404, "USER_NOT_FOUND", "Kullanıcı bulunamadı.");
+      if (target.username === "fyodor.dostoyevski") throw new AppError(403, "PROTECTED_SYSTEM_ADMIN", "Korunan sistem yöneticisi hesabı silinemez.");
       if (target.deletedAt) return;
       if (target.ownedSpaces.length) throw new AppError(409, "OWNED_SPACES_EXIST", "Kullanıcı silinmeden önce sahip olduğu ortak alanlar başka bir kullanıcıya devredilmelidir.", { spaces: target.ownedSpaces });
       if (target.role === "SYSTEM_ADMIN" && target.status === "ACTIVE" && await tx.user.count({ where: { role: "SYSTEM_ADMIN", status: "ACTIVE", deletedAt: null } }) <= 1) throw new AppError(422, "LAST_SYSTEM_ADMIN", "Son aktif sistem yöneticisi silinemez.");
@@ -408,7 +419,7 @@ export async function managementRoutes(app: FastifyInstance, config: AppConfig, 
       await tx.spaceMember.deleteMany({ where: { userId: id } });
       // Keep UUID, username, ERP bindings, quota and referenced document/audit history; never hard-delete or purge.
       await tx.user.update({ where: { id }, data: { status: "DISABLED", role: "USER", email: null, displayName: redactedName, mustChangePassword: false, passwordResetPending: false, deletedAt } });
-      await tx.activityLog.create({ data: { userId: request.auth!.userId, action: "USER_SAFELY_DELETED", objectType: "user", objectId: id, objectName: target.displayName, ipAddress: request.ip, requestId: request.id, metadata: { physicalDelete: false, personalDataRedacted: true } } });
+      await createActivityAudit({ userId: request.auth!.userId, action: "USER_SAFELY_DELETED", objectType: "user", objectId: id, objectName: target.displayName, ipAddress: request.ip, requestId: request.id, metadata: { physicalDelete: false, personalDataRedacted: true } }, tx);
     });
     return reply.code(204).send();
   });
@@ -452,24 +463,22 @@ export async function managementRoutes(app: FastifyInstance, config: AppConfig, 
       storageWarningPercent: body.storageWarningPercent,
       storageCriticalPercent: body.storageCriticalPercent,
     };
-    await prisma.$transaction([
-      ...settingKeys.map((key) => prisma.systemSetting.upsert({
+    await prisma.$transaction(async (tx) => {
+      for (const key of settingKeys) await tx.systemSetting.upsert({
         where: { key },
         create: { key, value: values[key], updatedBy: request.auth!.userId },
         update: { value: values[key], updatedBy: request.auth!.userId },
-      })),
-      prisma.activityLog.create({
-        data: {
-          userId: request.auth!.userId,
-          action: "SYSTEM_SETTINGS_UPDATED",
-          objectType: "settings",
-          objectId: "global",
-          ipAddress: request.ip,
-          requestId: request.id,
-          metadata: { previous, next: values },
-        },
-      }),
-    ]);
+      });
+      await createActivityAudit({
+        userId: request.auth!.userId,
+        action: "SYSTEM_SETTINGS_UPDATED",
+        objectType: "settings",
+        objectId: "global",
+        ipAddress: request.ip,
+        requestId: request.id,
+        metadata: { previous, next: values },
+      }, tx);
+    });
     return getEffectiveSystemSettings(config);
   });
 

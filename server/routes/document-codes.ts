@@ -5,7 +5,7 @@ import { requireSystemAdmin } from "../access/guard.js";
 import { codeConfigurationSchema } from "../dms/document-codes.js";
 import { AppError, notFound } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
-import { auditEntry } from "../services/audit.js";
+import { auditEntry, createActivityAudit } from "../services/audit.js";
 import { requireAuth, requireCsrf } from "../services/auth.js";
 import { documentCodeCatalogue } from "../services/document-codes.js";
 
@@ -22,7 +22,7 @@ export async function documentCodeRoutes(app: FastifyInstance) {
         if (!type?.active) throw new AppError(400, "DOCUMENT_TYPE_INVALID", "Açık bir belge türü seçin.");
         const definition = await tx.documentCodeDefinition.create({ data: { name: body.name, typeId: body.typeId } });
         const schema = await tx.documentCodeSchema.create({ data: { definitionId: definition.id, version: 1, configuration: body.configuration, createdById: request.auth!.userId } });
-        await tx.activityLog.create({ data: auditEntry(request, { action: "DOCUMENT_CODE_SCHEMA_CREATED", objectType: "document_code", objectId: definition.id, objectName: definition.name, metadata: { schemaId: schema.id, typeId: type.id, configuration: body.configuration } }) });
+        await createActivityAudit(auditEntry(request, { action: "DOCUMENT_CODE_SCHEMA_CREATED", objectType: "document_code", objectId: definition.id, objectName: definition.name, metadata: { schemaId: schema.id, typeId: type.id, configuration: body.configuration } }), tx);
         return { ...definition, type: { id: type.id, name: type.name }, schema };
       });
       return reply.code(201).send(result);
@@ -43,7 +43,7 @@ export async function documentCodeRoutes(app: FastifyInstance) {
       const version = previous.currentVersion + 1;
       const schema = await tx.documentCodeSchema.create({ data: { definitionId: id, version, configuration: body.configuration, createdById: request.auth!.userId } });
       const definition = await tx.documentCodeDefinition.update({ where: { id }, data: { currentVersion: version, active: body.active }, include: { type: { select: { id: true, name: true } } } });
-      await tx.activityLog.create({ data: auditEntry(request, { action: "DOCUMENT_CODE_SCHEMA_REVISED", objectType: "document_code", objectId: id, objectName: previous.name, metadata: { schemaId: schema.id, previousVersion: previous.currentVersion, version, active: body.active, configuration: body.configuration } }) });
+      await createActivityAudit(auditEntry(request, { action: "DOCUMENT_CODE_SCHEMA_REVISED", objectType: "document_code", objectId: id, objectName: previous.name, metadata: { schemaId: schema.id, previousVersion: previous.currentVersion, version, active: body.active, configuration: body.configuration } }), tx);
       return { ...definition, schema };
     });
   });

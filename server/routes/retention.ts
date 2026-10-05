@@ -5,7 +5,7 @@ import { requireSystemAdmin } from "../access/guard.js";
 import { retentionPolicyInput, retentionPolicyRevision, retentionReportQuery } from "../dms/retention.js";
 import { AppError, notFound } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
-import { auditEntry } from "../services/audit.js";
+import { auditEntry, createActivityAudit } from "../services/audit.js";
 import { requireAuth, requireCsrf } from "../services/auth.js";
 import { assignRetention, documentRetention, policySchemaView, retentionCatalogue, retentionDryRun } from "../services/retention.js";
 import { retentionReviewQuery } from "../dms/retention-review.js";
@@ -22,7 +22,7 @@ export async function retentionRoutes(app: FastifyInstance) {
         if (!type) throw notFound("Belge türü bulunamadı.");
         const policy = await tx.retentionPolicy.create({ data: { name: input.name, typeId: type.id, active: input.active } });
         const schema = await tx.retentionPolicySchema.create({ data: { policyId: policy.id, version: 1, ...input.rule, createdById: request.auth!.userId } });
-        await tx.activityLog.create({ data: auditEntry(request, { action: "RETENTION_POLICY_CREATED", objectType: "retention_policy", objectId: policy.id, objectName: policy.name, metadata: { schemaId: schema.id, version: 1, typeId: type.id, active: input.active, rule: input.rule, physicalDestructionEnabled: false } }) });
+        await createActivityAudit(auditEntry(request, { action: "RETENTION_POLICY_CREATED", objectType: "retention_policy", objectId: policy.id, objectName: policy.name, metadata: { schemaId: schema.id, version: 1, typeId: type.id, active: input.active, rule: input.rule, physicalDestructionEnabled: false } }), tx);
         return { ...policy, typeName: type.name, schema: policySchemaView(schema), physicalDestructionEnabled: false };
       });
       return reply.code(201).send(created);
@@ -41,7 +41,7 @@ export async function retentionRoutes(app: FastifyInstance) {
       const version = previous.currentVersion + 1;
       const schema = await tx.retentionPolicySchema.create({ data: { policyId: id, version, ...input.rule, createdById: request.auth!.userId } });
       const policy = await tx.retentionPolicy.update({ where: { id }, data: { currentVersion: version, active: input.active } });
-      await tx.activityLog.create({ data: auditEntry(request, { action: "RETENTION_POLICY_REVISED", objectType: "retention_policy", objectId: id, objectName: policy.name, metadata: { previousVersion: previous.currentVersion, schemaId: schema.id, version, active: input.active, rule: input.rule, physicalDestructionEnabled: false } }) });
+      await createActivityAudit(auditEntry(request, { action: "RETENTION_POLICY_REVISED", objectType: "retention_policy", objectId: id, objectName: policy.name, metadata: { previousVersion: previous.currentVersion, schemaId: schema.id, version, active: input.active, rule: input.rule, physicalDestructionEnabled: false } }), tx);
       return { ...policy, typeName: previous.type.name, schema: policySchemaView(schema), physicalDestructionEnabled: false };
     });
   });

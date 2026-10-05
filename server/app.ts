@@ -26,6 +26,7 @@ import { publicShareRoutes } from "./routes/public-shares.js";
 import { spaceRoutes } from "./routes/spaces.js";
 import { uploadRoutes } from "./routes/uploads.js";
 import { ArchiveWorker } from "./services/archives.js";
+import { createActivityAudit } from "./services/audit.js";
 import { resolveSession } from "./services/auth.js";
 
 z.config(z.locales.tr());
@@ -164,18 +165,16 @@ export async function buildApp(config: AppConfig) {
         const rawId = (request.params as { id?: unknown } | null)?.id;
         const possibleSpaceId = typeof rawId === "string" && /^[0-9a-f-]{36}$/i.test(rawId) ? rawId : null;
         const space = possibleSpaceId ? await prisma.sharedSpace.findUnique({ where: { id: possibleSpaceId }, select: { id: true } }) : null;
-        await prisma.activityLog.create({
-          data: {
-            userId: request.auth!.userId,
-            spaceId: space?.id,
-            action: reply.statusCode === 401 || reply.statusCode === 403 ? "REQUEST_DENIED" : "REQUEST_FAILED",
-            objectType: "http_request",
-            objectName: `${request.method} ${request.routeOptions.url}`.slice(0, 500),
-            outcome: reply.statusCode === 401 || reply.statusCode === 403 ? "DENIED" : "FAILED",
-            ipAddress: request.ip,
-            requestId: request.id,
-            metadata: { statusCode: reply.statusCode, ...(request.accessDenial ? { denial: request.accessDenial } : {}) },
-          },
+        await createActivityAudit({
+          userId: request.auth!.userId,
+          spaceId: space?.id,
+          action: reply.statusCode === 401 || reply.statusCode === 403 ? "REQUEST_DENIED" : "REQUEST_FAILED",
+          objectType: "http_request",
+          objectName: `${request.method} ${request.routeOptions.url}`.slice(0, 500),
+          outcome: reply.statusCode === 401 || reply.statusCode === 403 ? "DENIED" : "FAILED",
+          ipAddress: request.ip,
+          requestId: request.id,
+          metadata: { statusCode: reply.statusCode, ...(request.accessDenial ? { denial: request.accessDenial } : {}) },
         });
       } catch (error) {
         request.log.error({ err: error, requestId: request.id }, "failed to persist request audit event");
