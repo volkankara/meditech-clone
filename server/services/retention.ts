@@ -52,7 +52,7 @@ export async function documentRetention(userId: string, id: string) {
     const pending = await tx.documentJob.count({ where: { version: { documentId: id }, status: { in: ["QUEUED", "PROCESSING"] } } });
     return { schema: schema ? { ...policySchemaView(schema), policyName: schema.policy.name, typeName: schema.policy.type.name } : null, startAt: access.document.retentionStartAt,
       assessment: assessRetention({ rule: schema ? policySchemaView(schema).rule : null, startAt: access.document.retentionStartAt, hold: access.document.hold, typeMatches: !schema || schema.policy.type.name === access.document.type, status: access.document.status, closed: access.context.closedSpace, pending: pending > 0 }),
-      canAssign: access.isOwner && !access.context.closedSpace && !access.document.hold };
+      canAssign: access.isOwner && !access.context.closedSpace && !access.document.hold, canViewReviews: access.actions.includes("view_history") };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 }
 

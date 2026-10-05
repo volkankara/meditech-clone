@@ -8,6 +8,8 @@ import { prisma } from "../lib/prisma.js";
 import { auditEntry } from "../services/audit.js";
 import { requireAuth, requireCsrf } from "../services/auth.js";
 import { assignRetention, documentRetention, policySchemaView, retentionCatalogue, retentionDryRun } from "../services/retention.js";
+import { retentionReviewQuery } from "../dms/retention-review.js";
+import { decideRetentionReview, requestRetentionReview, retentionReviews } from "../services/retention-reviews.js";
 
 export async function retentionRoutes(app: FastifyInstance) {
   app.get("/api/dms/retention-policies", { preHandler: [requireAuth] }, async () => retentionCatalogue());
@@ -46,4 +48,10 @@ export async function retentionRoutes(app: FastifyInstance) {
   app.get("/api/dms/retention/dry-run", { preHandler: [requireAuth] }, async (request) => retentionDryRun(request.auth!.userId, retentionReportQuery.parse(request.query)));
   app.get("/api/dms/documents/:id/retention", { preHandler: [requireAuth] }, async (request) => documentRetention(request.auth!.userId, z.object({ id: z.string().uuid() }).parse(request.params).id));
   app.post("/api/dms/documents/:id/retention", { preHandler: [requireAuth, requireCsrf] }, async (request) => assignRetention(request, z.object({ id: z.string().uuid() }).parse(request.params).id, request.body));
+  app.get("/api/dms/documents/:id/retention/reviews", { preHandler: [requireAuth] }, async (request) => retentionReviews(request.auth!.userId, z.object({ id: z.string().uuid() }).parse(request.params).id, retentionReviewQuery.parse(request.query)));
+  app.post("/api/dms/documents/:id/retention/reviews", { preHandler: [requireAuth, requireCsrf] }, async (request) => requestRetentionReview(request, z.object({ id: z.string().uuid() }).parse(request.params).id, request.body));
+  app.post("/api/dms/documents/:id/retention/reviews/:reviewId/decisions", { preHandler: [requireAuth, requireCsrf] }, async (request) => {
+    const { id, reviewId } = z.object({ id: z.string().uuid(), reviewId: z.string().uuid() }).parse(request.params);
+    return decideRetentionReview(request, id, reviewId, request.body);
+  });
 }
