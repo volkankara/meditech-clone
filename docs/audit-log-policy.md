@@ -2,7 +2,11 @@
 
 ## Kapsam ve sahiplik
 
-`ActivityLog`, kullanıcı, güvenlik, ortak alan, dosya, yükleme, paylaşım, arşiv ve sistem ayarı işlemlerinin merkezi denetim izidir. Kayıtların operasyonel sahibi Bilgi İşlem; erişim onay sahibi Bilgi Güvenliği/şirket yönetimidir. Ortak alan kullanıcıları yalnız erişebildikleri alanın kayıtlarını, `SYSTEM_ADMIN` ise merkezi yönetim görünümünü okuyabilir. Sistem yöneticiliği özel alan içeriğine erişim vermez.
+`ActivityLog`, kullanıcı, güvenlik, ortak alan, dosya, yükleme, paylaşım, arşiv ve sistem ayarı işlemlerinin merkezi denetim izidir. Kayıtların operasyonel sahibi Bilgi İşlem; erişim onay sahibi Bilgi Güvenliği/şirket yönetimidir. Ortak alan kullanıcıları yalnız erişebildikleri alanın kayıtlarını, `SYSTEM_ADMIN` ise merkezi yönetim görünümünü okuyabilir. Sistem yöneticiliği tek başına özel alan içeriğine erişim vermez.
+
+Mevcut canlı sistemde `fyodor.dostoyevski` ve `bugra.korucu` kullanıcı adları için özel politika vardır. Hesap sahibi 6 Ekim 2026 tarihinde bu politikanın korunmasını istedi. Bu hesaplar etkin, silinmemiş ve `SYSTEM_ADMIN` rolünde olduklarında mevcut FileHub ortak alanlarında sahip düzeyinde erişim kullanır; gerçek alan sahibinin kimliği değiştirilmez. İki kullanıcı adına bağlı işlemler rol ve durumdan bağımsız olarak `ActivityLog` yazımı ve okumalarından muaftır. Diğer kullanıcılar ve aktörü olmayan sistem kayıtları normal audit kurallarına tabidir. Bu istisna geçmiş kayıtları silme yetkisi veya bütün sistemin eksiksiz aktör audit'i tuttuğu anlamına gelmez.
+
+Belgeye özgü açık erişim reddi, gizlilik, hukuki saklama, karantina ve farklı kişilerin onay verme kuralları bu core istisnasıyla devre dışı bırakılmaz. Belge sürümleri, kararlar ve saklama kanıtları kullanıcı işlem logundan ayrı alan kayıtlarıdır; audit muafiyeti bunları silmez veya üretimlerini durdurmaz. Hata sonrası dosya kurtarma için eklenen teknik commit makbuzu aktör kimliği içermez ve kullanıcı işlem logu yerine kullanılmaz.
 
 ## Değiştirilemezlik
 
@@ -37,4 +41,3 @@ Her release adayı aşağıdakileri kanıtlar:
 3. Cursor sayfalamasında kayıt atlanmaz ve tekrarlanmaz.
 4. PostgreSQL üzerinden doğrudan `UPDATE`/`DELETE` denemesi trigger tarafından reddedilir.
 5. CSV export olayı denetim izinde görünür ve hiçbir secret içermez.
-

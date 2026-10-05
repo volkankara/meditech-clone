@@ -33,7 +33,7 @@ Production-ready kararı ancak aşağıdaki kapıların tamamı kapandığında 
 
 ### Kod ve veri modeli
 
-- `prisma/schema.prisma` ve 30 yerel migration; canlıda uygulanmış 16 migration'ın salt okunur envanteri
+- `prisma/schema.prisma` ve son tam kapıda 31 yerel migration; canlıda uygulanmış 16 migration'ın salt okunur envanteri
 - `server/routes/documents.ts`, `server/routes/intake.ts`, `server/routes/contract-reviews.ts`
 - `server/services/documents.ts`, `server/services/intake.ts`, `server/services/transfer.ts`
 - `server/access/*`, `server/dms/*`, `server/services/audit.ts`
@@ -57,7 +57,9 @@ E2E sonucu uygulama davranışı hakkında bir başarısızlık kanıtı değild
 
 ### İyileştirme sonrası güncel kanıtlar
 
-5 Ekim 2026 tarihli son tamamen başarılı `npm run check:local` doğrulamasında 128 unit testi, native Node production build ve iki SSR testi; 31 üst seviye entegrasyon senaryosu; altı CLI alt senaryosu içeren bir operasyon testi; 26 tarayıcı regresyonu ve ayrı sunucu işleme modunda üç E2E senaryosu geçti. Ayrıca native Node HTTP/tarayıcı güvenlik testi hydration ve enjekte edilmiş inline script reddini doğruladı. TypeScript, lint ve Prisma validate geçti. Legacy paketteki iki worker ve bir bildirim testi ayrı worker moduna ayrılır; 29 farklı işlevsel tarayıcı senaryosu ve ayrı güvenlik testi doğrulanmıştır. Yeni kalıcı depolama kurtarması, farklı kişilerin saklama incelemesi ve mobil/klavye akışları tam pakete dahildir. Bu koşu ERP merge öncesindeki yerel sürüme aittir; ERP birleştirmesi sonrası tekrar gerekir.
+6 Ekim 2026 başında ERP birleştirmesi sonrası `npm run check:local` tamamen geçti. Unit paketi, native Node production build ve iki SSR testi; 35 üst seviye entegrasyon senaryosunda alt testlerle birlikte 42 test; altı CLI alt senaryosu içeren operasyon testi; 30 tarayıcı regresyonu ve ayrı sunucu işleme modunda üç E2E senaryosu başarılıdır. Ayrıca native Node HTTP/tarayıcı güvenlik testi hydration ve enjekte edilmiş inline script reddini doğruladı. TypeScript, lint ve Prisma validate geçti. Legacy paketteki iki worker ve bir bildirim testi ayrı worker moduna ayrılır; toplam 33 farklı işlevsel tarayıcı senaryosu ve ayrı güvenlik testi doğrulanmıştır. ERP tek kullanımlık giriş, yönetici yeniden doğrulama, kalıcı depolama kurtarması, farklı kişilerin saklama incelemesi ve mobil/klavye akışları tam pakete dahildir. İki özel hesabın eski log muafiyetini yeni bütün yazım yollarına taşıyan sonraki değişiklikler için tam paket yeniden çalıştırılacaktır.
+
+İzole yerel şemada gerçek Prisma CLI ile canlıdaki 16 migration'lık geçmişten 32 yerel migration'ı içeren sürüme yükseltme provası ayrıca geçti. Eski 16 uygulanmış migration satırı ve checksum'u, tüm mevcut kullanıcı/ERP eşlemeleri, oturumlar, alanlar, üyelikler, paylaşım bağlantıları, yüklemeler, ZIP arşiv referansları, ayarlar ve işlem kayıtları değişmeden kaldı. `FINALIZING` yükleme ve `REPLACE` politikası korundu; ikinci `migrate deploy` yeni değişiklik üretmedi. Mevcut özel hesap trigger/function/constraint tanımları aynı kaldı. Bu sentetik veriyle yerel uyumluluk kanıtıdır; gerçek sunucu yedeğinin geri dönüş tatbikatı veya canlı deploy değildir.
 
 `npm audit --omit=dev` sıfır bulgu verir; tam dependency audit ise `braces` kaynaklı yedi high zincir kaydı bildirir. API/worker `tsx`, portal `vinext` ile çalıştığı için dev etiketi tek başına runtime kapsamından çıkarma gerekçesi değildir. Vinext/RSC uyumlu çift ve düzeltilebilen transitive paketler güncellendi; yayımlanmış düzeltmesi olmayan glob açığı için erişilebilirlik analizi/risk kabulü açık kalır. Yerel test kapısının geçmesi tam dependency veya gerçek yayın kabulünün geçtiği anlamına gelmez.
 
