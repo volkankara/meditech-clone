@@ -41,7 +41,7 @@ git diff --check
 
 6 Ekim 2026 kullanıcı kararıyla gerçek sağlayıcı sunucu imajının ayrı ortamda geri yüklenmesi tatbikatı bu sürümde zorunlu değildir. Aşağıdaki geri yükleme adımları ihtiyaç halinde kullanılacak operasyon referansıdır; yapılmış test veya doğrulanmış geri dönüş garantisi değildir. Yedek koruma, migration öncesi veri güvenliği ve depolama kurtarma kontrolleri devam eder.
 
-Portal veritabanı için custom-format `pg_dump` kullanılır. Tatbikat üretim veritabanının üzerine dönmez; ayrı, açıkça adlandırılmış geçici veritabanına restore edilir. Tablo ve kritik satır sayıları karşılaştırıldıktan sonra geçici veritabanı kaldırılır.
+Kullanıcı 6 Ekim 2026 tarihinde canlı verilerin kopyalanmasını da reddetmiştir. Bu çalışma kapsamında canlı veritabanına `pg_dump`, clone veya export uygulanmaz; kabul veritabanları yalnız yerel sentetik kayıtlar içerir. Aşağıdaki restore referansı yeni bir yetkilendirme değildir. İleride ayrıca onaylanmış bir tatbikatta custom-format `pg_dump` kullanılabilir; üretim veritabanının üzerine değil ayrı, açıkça adlandırılmış geçici veritabanına restore edilir.
 
 Minimum karşılaştırma: migration tablosu, kullanıcı, ortak alan, üyelik, upload, public share, archive ve `ActivityLog` satır sayıları. DMS için `Document`, `DocumentVersion`, `DocumentPage`, `DocumentJob`, `DmsOutbox`, belge türü/dinamik alan şemaları, kod tahsisleri, ilişkiler, rol/yetki/vekalet ve workflow kararları, saklama politikaları ve bildirim kayıtları ayrıca karşılaştırılır. Release'te bulunan depolama journal'ı ve saklama inceleme/karar/kanıt tabloları da kapsama alınır. Append-only/immutable trigger'ların restore edilen şemada bulunduğu ve UPDATE/DELETE girişimlerini reddettiği ayrıca kontrol edilir.
 
