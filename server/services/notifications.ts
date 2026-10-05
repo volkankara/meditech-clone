@@ -93,7 +93,7 @@ export async function deliverDocumentNotificationsOnce(eventId?: string, maxAtte
     const workflowStep = payload.taskAction && document.workflowId
       ? await tx.workflowStep.findUnique({ where: { workflowId_order: { workflowId: document.workflowId, order: document.workflowStep } } }) : null;
     const users = await tx.user.findMany({ where: {
-      status: "ACTIVE", ...(payload.recipientIds ? { id: { in: payload.recipientIds, ...(event.deliveryCursor ? { gt: event.deliveryCursor } : {}) } } : event.deliveryCursor ? { id: { gt: event.deliveryCursor } } : {}),
+      status: "ACTIVE", deletedAt: null, ...(payload.recipientIds ? { id: { in: payload.recipientIds, ...(event.deliveryCursor ? { gt: event.deliveryCursor } : {}) } } : event.deliveryCursor ? { id: { gt: event.deliveryCursor } } : {}),
     }, orderBy: { id: "asc" }, take: 51, select: { id: true, notificationPreference: true } });
     for (const user of users.slice(0, 50)) {
       if (user.id === payload.actorId || !(user.notificationPreference ?? defaultNotificationPreferences)[notificationPreferenceKey(payload.kind)]) continue;

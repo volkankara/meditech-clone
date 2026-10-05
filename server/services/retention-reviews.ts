@@ -57,7 +57,7 @@ async function validateReview(tx: Tx, access: DocumentAccess, review: Review, ev
   if (!evaluation.valid || evaluation.hash !== review.snapshotHash || retentionFingerprint(review.snapshot) !== review.snapshotHash) return false;
   try {
     const participantIds = [...new Set([review.requesterId, ...review.decisions.map((row) => row.actorId)])];
-    if (await tx.user.count({ where: { id: { in: participantIds }, status: "ACTIVE" } }) !== participantIds.length) return false;
+    if (await tx.user.count({ where: { id: { in: participantIds }, status: "ACTIVE", deletedAt: null } }) !== participantIds.length) return false;
     const requester = await loadDocumentAccess(access.document.id, review.requesterId, "view_history", undefined, tx);
     if (!requester.isOwner) return false;
     for (const decision of review.decisions.filter((row) => row.decision !== "CANCEL")) {

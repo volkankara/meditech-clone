@@ -122,10 +122,11 @@ test("retention multi-person review binds snapshots, separates actors, preserves
     async () => prisma.sharedSpace.update({ where: { id: spaceId }, data: { closedAt: new Date() } }),
     async () => prisma.documentVersion.update({ where: { id: version.id }, data: { malwareScan: "INFECTED" } }),
     async () => prisma.user.update({ where: { id: first.id }, data: { status: "DISABLED" } }),
+    async () => prisma.user.update({ where: { id: first.id }, data: { status: "ACTIVE", deletedAt: new Date() } }),
   ]) {
     await mutate(); assert.equal((await get()).reviews[0].state, "INVALIDATED");
     await prisma.document.update({ where: { id }, data: { hold: false } }); await prisma.sharedSpace.update({ where: { id: spaceId }, data: { closedAt: null } });
-    await prisma.documentVersion.update({ where: { id: version.id }, data: { malwareScan: "CLEAN" } }); await prisma.user.update({ where: { id: first.id }, data: { status: "ACTIVE" } });
+    await prisma.documentVersion.update({ where: { id: version.id }, data: { malwareScan: "CLEAN" } }); await prisma.user.update({ where: { id: first.id }, data: { status: "ACTIVE", deletedAt: null } });
   }
   assert.equal((await get()).reviews[0].state, "REVIEW_APPROVED");
   const storage = await prisma.storageOperation.create({ data: { documentId: id, kind: "PUT", status: "REVIEW_REQUIRED", targetSpaceId: spaceId, targetMount: "/retention-review-fixture", storagePath: ".belge-merkezi/retention-review-fixture.txt", versionId: randomUUID(), bytes: 1n, leaseToken: randomUUID(), leaseExpiresAt: new Date(Date.now() + 60_000) } });

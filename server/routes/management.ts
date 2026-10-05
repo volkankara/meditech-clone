@@ -13,7 +13,7 @@ import { archivePublicView } from "../dms/archive.js";
 import { assertArchiveManifest } from "../services/archive-documents.js";
 import type { ArchiveWorker } from "../services/archives.js";
 import { writeAudit } from "../services/audit.js";
-import { requireAuth, requireCsrf } from "../services/auth.js";
+import { requireAuth, requireCsrf, requireRecentAuthentication } from "../services/auth.js";
 import { getEffectiveSystemSettings, settingKeys } from "../services/settings.js";
 
 const listQuery = z.object({ limit: z.coerce.number().int().min(1).max(200).default(80) });
@@ -70,7 +70,13 @@ function csvCell(value: unknown): string {
   return `"${safe.replaceAll('"', '""')}"`;
 }
 
+function managedUserView<T extends { quotaBytes: bigint; erpUserId?: string | null; erpTenantId?: string | null }>(user: T) {
+  const { erpUserId, erpTenantId, ...safe } = user;
+  return { ...safe, erpManaged: Boolean(erpUserId || erpTenantId), quotaBytes: user.quotaBytes.toString() };
+}
+
 export async function managementRoutes(app: FastifyInstance, config: AppConfig, nextcloud: NextcloudClient, archiveWorker: ArchiveWorker) {
+  const requireStepUp = (request: FastifyRequest) => requireRecentAuthentication(request, config);
   app.get("/api/activity", { preHandler: [requireAuth] }, async (request) => {
     const { limit } = listQuery.parse(request.query);
     const auth = request.auth!;
@@ -117,7 +123,7 @@ export async function managementRoutes(app: FastifyInstance, config: AppConfig, 
   });
 
   app.get("/api/admin/activity/export", {
-    preHandler: [requireAdmin],
+    preHandler: [requireAdmin, requireStepUp],
     config: { rateLimit: { max: 10, timeWindow: "1 hour" } },
   }, async (request, reply) => {
     const query = adminActivityQuery.parse(request.query);
@@ -228,6 +234,9 @@ export async function managementRoutes(app: FastifyInstance, config: AppConfig, 
         email: true,
         displayName: true,
         role: true,
+        erpUserId: true,
+        erpTenantId: true,
+        deletedAt: true,
         status: true,
         quotaBytes: true,
         mustChangePassword: true,
@@ -237,7 +246,7 @@ export async function managementRoutes(app: FastifyInstance, config: AppConfig, 
         _count: { select: { ownedSpaces: true, memberships: true } },
       },
     });
-    return users.map((user) => ({ ...user, quotaBytes: user.quotaBytes.toString() }));
+    return users.map(managedUserView);
   });
 
   app.get("/api/admin/users/:id", { preHandler: [requireAdmin] }, async (request) => {
@@ -250,6 +259,9 @@ export async function managementRoutes(app: FastifyInstance, config: AppConfig, 
         email: true,
         displayName: true,
         role: true,
+        erpUserId: true,
+        erpTenantId: true,
+        deletedAt: true,
         status: true,
         quotaBytes: true,
         mustChangePassword: true,
@@ -288,14 +300,13 @@ export async function managementRoutes(app: FastifyInstance, config: AppConfig, 
       select: { id: true, action: true, objectType: true, objectName: true, outcome: true, createdAt: true, user: { select: { id: true, displayName: true } } },
     });
     return {
-      ...user,
-      quotaBytes: user.quotaBytes.toString(),
+      ...managedUserView(user),
       ownedSpaces: user.ownedSpaces.map((space) => ({ ...space, quotaBytes: space.quotaBytes.toString(), usedBytes: space.usedBytes.toString() })),
       activity,
     };
   });
 
-  app.post("/api/admin/users", { preHandler: [requireAdmin, requireCsrf], config: { rateLimit: { max: 30, timeWindow: "1 hour" } } }, async (request, reply) => {
+  app.post("/api/admin/users", { preHandler: [requireAdmin, requireCsrf, requireStepUp], config: { rateLimit: { max: 30, timeWindow: "1 hour" } } }, async (request, reply) => {
     const body = createUserSchema.parse(request.body);
     const settings = await getEffectiveSystemSettings(config);
     const username = normalizeIdentifier(body.username);
@@ -322,86 +333,83 @@ export async function managementRoutes(app: FastifyInstance, config: AppConfig, 
     await prisma.activityLog.create({
       data: { userId: request.auth!.userId, action: "USER_CREATED", objectType: "user", objectId: user.id, objectName: user.displayName, ipAddress: request.ip, requestId: request.id },
     });
-    return reply.code(201).send({ ...user, quotaBytes: user.quotaBytes.toString() });
+    return reply.code(201).send(managedUserView(user));
   });
 
-  app.patch("/api/admin/users/:id", { preHandler: [requireAdmin, requireCsrf], config: { rateLimit: { max: 60, timeWindow: "1 hour" } } }, async (request) => {
+  app.patch("/api/admin/users/:id", { preHandler: [requireAdmin, requireCsrf, requireStepUp], config: { rateLimit: { max: 60, timeWindow: "1 hour" } } }, async (request) => {
     const { id } = userParams.parse(request.params);
     const body = updateUserSchema.parse(request.body);
     if (id === request.auth!.userId && (body.status === "DISABLED" || body.role === "USER")) {
       throw new AppError(422, "SELF_LOCKOUT", "Kendi yönetici hesabınızı devre dışı bırakamaz veya yetkisini düşüremezsiniz.");
     }
-    const target = await prisma.user.findUniqueOrThrow({ where: { id }, select: { role: true, status: true } });
-    const removesActiveSystemAdmin = target.role === "SYSTEM_ADMIN" && target.status === "ACTIVE"
-      && (body.status === "DISABLED" || body.role === "USER");
-    if (removesActiveSystemAdmin) {
-      const activeSystemAdmins = await prisma.user.count({ where: { role: "SYSTEM_ADMIN", status: "ACTIVE" } });
-      if (activeSystemAdmins <= 1) {
-        throw new AppError(422, "LAST_SYSTEM_ADMIN", "Son aktif sistem yöneticisinin yetkisi kaldırılamaz veya hesabı devre dışı bırakılamaz.");
+    const user = await prisma.$transaction(async (tx) => {
+      // Shared with deletion: two administrators cannot concurrently remove the last active administrator.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(67492810::bigint)`;
+      await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${id}::uuid FOR UPDATE`;
+      const target = await tx.user.findUnique({ where: { id } });
+      if (!target) throw new AppError(404, "USER_NOT_FOUND", "Kullanıcı bulunamadı.");
+      if (target.deletedAt) throw new AppError(410, "USER_DELETED", "Güvenli silinmiş kullanıcı yeniden etkinleştirilemez veya değiştirilemez.");
+      if (target.role === "SYSTEM_ADMIN" && target.status === "ACTIVE" && (body.status === "DISABLED" || body.role === "USER")) {
+        if (await tx.user.count({ where: { role: "SYSTEM_ADMIN", status: "ACTIVE", deletedAt: null } }) <= 1) throw new AppError(422, "LAST_SYSTEM_ADMIN", "Son aktif sistem yöneticisinin yetkisi kaldırılamaz veya hesabı devre dışı bırakılamaz.");
       }
-    }
-    const user = await prisma.user.update({
-      where: { id },
-      data: body,
-      select: { id: true, username: true, email: true, displayName: true, role: true, status: true, quotaBytes: true, mustChangePassword: true, passwordResetPending: true, createdAt: true, updatedAt: true },
+      const updated = await tx.user.update({ where: { id }, data: { ...body, ...(body.status === "DISABLED" ? { passwordResetPending: false } : {}) },
+        select: { id: true, username: true, email: true, displayName: true, role: true, status: true, quotaBytes: true, mustChangePassword: true, passwordResetPending: true, erpUserId: true, erpTenantId: true, deletedAt: true, createdAt: true, updatedAt: true } });
+      if (body.status === "DISABLED") {
+        const now = new Date();
+        await tx.session.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: now } });
+        await tx.passwordResetToken.updateMany({ where: { userId: id, usedAt: null, revokedAt: null }, data: { revokedAt: now } });
+      }
+      await tx.activityLog.create({ data: { userId: request.auth!.userId, action: "USER_UPDATED", objectType: "user", objectId: id, objectName: updated.displayName, ipAddress: request.ip, requestId: request.id, metadata: { ...body, quotaBytes: body.quotaBytes?.toString() } } });
+      return updated;
     });
-    if (body.status === "DISABLED") {
-      const now = new Date();
-      await prisma.$transaction([
-        prisma.session.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: now } }),
-        prisma.passwordResetToken.updateMany({ where: { userId: id, usedAt: null, revokedAt: null }, data: { revokedAt: now } }),
-        prisma.user.update({ where: { id }, data: { passwordResetPending: false } }),
-      ]);
-    }
-    await prisma.activityLog.create({
-      data: { userId: request.auth!.userId, action: "USER_UPDATED", objectType: "user", objectId: id, objectName: user.displayName, ipAddress: request.ip, requestId: request.id, metadata: { ...body, quotaBytes: body.quotaBytes?.toString() } },
-    });
-    return { ...user, quotaBytes: user.quotaBytes.toString() };
+    return managedUserView(user);
   });
 
   app.post("/api/admin/users/:id/password-reset", {
-    preHandler: [requireAdmin, requireCsrf],
+    preHandler: [requireAdmin, requireCsrf, requireStepUp],
     config: { rateLimit: { max: 20, timeWindow: "1 hour" } },
   }, async (request) => {
     const { id } = userParams.parse(request.params);
-    const target = await prisma.user.findUnique({ where: { id } });
-    if (!target || target.status !== "ACTIVE") throw new AppError(404, "USER_NOT_FOUND", "Etkin kullanıcı bulunamadı.");
     if (id === request.auth!.userId) {
       throw new AppError(422, "SELF_PASSWORD_RESET", "Kendi parolanızı hesap güvenliği ekranından değiştirmelisiniz.");
     }
     const resetToken = randomToken(32);
     const now = new Date();
     const expiresAt = new Date(now.getTime() + 15 * 60_000);
-    await prisma.$transaction([
-      prisma.passwordResetToken.updateMany({ where: { userId: id, usedAt: null, revokedAt: null }, data: { revokedAt: now } }),
-      prisma.passwordResetToken.create({ data: { userId: id, createdById: request.auth!.userId, tokenHash: sha256(resetToken), expiresAt } }),
-      prisma.user.update({ where: { id }, data: { passwordResetPending: true, mustChangePassword: false, failedLoginCount: 0, lockedUntil: null } }),
-      prisma.session.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: now } }),
-      prisma.activityLog.create({ data: { userId: request.auth!.userId, action: "USER_PASSWORD_RESET_REQUESTED", objectType: "user", objectId: id, objectName: target.displayName, ipAddress: request.ip, requestId: request.id, metadata: { sessionsRevoked: true, expiresAt: expiresAt.toISOString(), delivery: "out_of_band" } } }),
-    ]);
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${id}::uuid FOR UPDATE`;
+      const target = await tx.user.findUnique({ where: { id } });
+      if (!target || target.status !== "ACTIVE" || target.deletedAt) throw new AppError(404, "USER_NOT_FOUND", "Etkin kullanıcı bulunamadı.");
+      // Read after the row lock: a concurrent ERP link cannot be overwritten by a local reset.
+      if (target.erpUserId || target.erpTenantId) throw new AppError(422, "ERP_PASSWORD_MANAGED", "ERP bağlantılı hesabın parolası ERP üzerinden yönetilir.");
+      await tx.passwordResetToken.updateMany({ where: { userId: id, usedAt: null, revokedAt: null }, data: { revokedAt: now } });
+      await tx.passwordResetToken.create({ data: { userId: id, createdById: request.auth!.userId, tokenHash: sha256(resetToken), expiresAt } });
+      await tx.user.update({ where: { id }, data: { passwordResetPending: true, mustChangePassword: false, failedLoginCount: 0, lockedUntil: null } });
+      await tx.session.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: now } });
+      await tx.activityLog.create({ data: { userId: request.auth!.userId, action: "USER_PASSWORD_RESET_REQUESTED", objectType: "user", objectId: id, objectName: target.displayName, ipAddress: request.ip, requestId: request.id, metadata: { sessionsRevoked: true, expiresAt: expiresAt.toISOString(), delivery: "out_of_band" } } });
+    });
     return { resetToken, expiresAt: expiresAt.toISOString() };
   });
 
-  app.delete("/api/admin/users/:id", { preHandler: [requireAdmin, requireCsrf], config: { rateLimit: { max: 30, timeWindow: "1 hour" } } }, async (request, reply) => {
+  app.delete("/api/admin/users/:id", { preHandler: [requireAdmin, requireCsrf, requireStepUp], config: { rateLimit: { max: 30, timeWindow: "1 hour" } } }, async (request, reply) => {
     const { id } = userParams.parse(request.params);
     if (id === request.auth!.userId) throw new AppError(422, "SELF_DELETE", "Kendi sistem yöneticisi hesabınızı silemezsiniz.");
-    const target = await prisma.user.findUnique({ where: { id }, include: { ownedSpaces: { where: { deletedAt: null }, select: { id: true, name: true } } } });
-    if (!target) throw new AppError(404, "USER_NOT_FOUND", "Kullanıcı bulunamadı.");
-    if (target.ownedSpaces.length) {
-      throw new AppError(409, "OWNED_SPACES_EXIST", "Kullanıcı silinmeden önce sahip olduğu ortak alanlar başka bir kullanıcıya devredilmelidir.", { spaces: target.ownedSpaces });
-    }
-    if (target.role === "SYSTEM_ADMIN" && target.status === "ACTIVE") {
-      const activeSystemAdmins = await prisma.user.count({ where: { role: "SYSTEM_ADMIN", status: "ACTIVE" } });
-      if (activeSystemAdmins <= 1) throw new AppError(422, "LAST_SYSTEM_ADMIN", "Son aktif sistem yöneticisi silinemez.");
-    }
-    const redactedName = `${target.displayName.slice(0, 109)} (Silindi)`;
-    await prisma.$transaction([
-      prisma.session.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } }),
-      prisma.passwordResetToken.updateMany({ where: { userId: id, usedAt: null, revokedAt: null }, data: { revokedAt: new Date() } }),
-      prisma.spaceMember.deleteMany({ where: { userId: id } }),
-      prisma.user.update({ where: { id }, data: { status: "DISABLED", role: "USER", email: null, displayName: redactedName, mustChangePassword: false, passwordResetPending: false } }),
-      prisma.activityLog.create({ data: { userId: request.auth!.userId, action: "USER_SAFELY_DELETED", objectType: "user", objectId: id, objectName: target.displayName, ipAddress: request.ip, requestId: request.id, metadata: { physicalDelete: false, personalDataRedacted: true } } }),
-    ]);
+    await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(67492810::bigint)`;
+      await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${id}::uuid FOR UPDATE`;
+      const target = await tx.user.findUnique({ where: { id }, include: { ownedSpaces: { where: { deletedAt: null }, select: { id: true, name: true } } } });
+      if (!target) throw new AppError(404, "USER_NOT_FOUND", "Kullanıcı bulunamadı.");
+      if (target.deletedAt) return;
+      if (target.ownedSpaces.length) throw new AppError(409, "OWNED_SPACES_EXIST", "Kullanıcı silinmeden önce sahip olduğu ortak alanlar başka bir kullanıcıya devredilmelidir.", { spaces: target.ownedSpaces });
+      if (target.role === "SYSTEM_ADMIN" && target.status === "ACTIVE" && await tx.user.count({ where: { role: "SYSTEM_ADMIN", status: "ACTIVE", deletedAt: null } }) <= 1) throw new AppError(422, "LAST_SYSTEM_ADMIN", "Son aktif sistem yöneticisi silinemez.");
+      const redactedName = `${target.displayName.slice(0, 109)} (Silindi)`, deletedAt = new Date();
+      await tx.session.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: deletedAt } });
+      await tx.passwordResetToken.updateMany({ where: { userId: id, usedAt: null, revokedAt: null }, data: { revokedAt: deletedAt } });
+      await tx.spaceMember.deleteMany({ where: { userId: id } });
+      // Keep UUID, username, ERP bindings, quota and referenced document/audit history; never hard-delete or purge.
+      await tx.user.update({ where: { id }, data: { status: "DISABLED", role: "USER", email: null, displayName: redactedName, mustChangePassword: false, passwordResetPending: false, deletedAt } });
+      await tx.activityLog.create({ data: { userId: request.auth!.userId, action: "USER_SAFELY_DELETED", objectType: "user", objectId: id, objectName: target.displayName, ipAddress: request.ip, requestId: request.id, metadata: { physicalDelete: false, personalDataRedacted: true } } });
+    });
     return reply.code(204).send();
   });
 
@@ -411,9 +419,9 @@ export async function managementRoutes(app: FastifyInstance, config: AppConfig, 
     try { await prisma.$queryRaw`SELECT 1`; } catch { database = "offline"; }
     try { await nextcloud.ping(); } catch { fileService = "offline"; }
     const [users, spaces, activeUploads, sessions] = await Promise.all([
-      prisma.user.count({ where: { status: "ACTIVE" } }),
+      prisma.user.count({ where: { status: "ACTIVE", deletedAt: null } }),
       prisma.sharedSpace.count({ where: { deletedAt: null, provisioningStatus: "ACTIVE" } }),
-      prisma.uploadSession.count({ where: { status: { in: ["PENDING", "UPLOADING", "PAUSED"] } } }),
+      prisma.uploadSession.count({ where: { status: { in: ["PENDING", "UPLOADING", "PAUSED", "FINALIZING"] } } }),
       prisma.session.count({ where: { revokedAt: null, expiresAt: { gt: new Date() } } }),
     ]);
     return {
@@ -428,7 +436,7 @@ export async function managementRoutes(app: FastifyInstance, config: AppConfig, 
 
   app.get("/api/admin/settings", { preHandler: [requireAdmin] }, async () => getEffectiveSystemSettings(config));
 
-  app.patch("/api/admin/settings", { preHandler: [requireAdmin, requireCsrf] }, async (request) => {
+  app.patch("/api/admin/settings", { preHandler: [requireAdmin, requireCsrf, requireStepUp] }, async (request) => {
     const body = systemSettingsSchema.parse(request.body);
     const previous = await getEffectiveSystemSettings(config);
     const values: Record<(typeof settingKeys)[number], string | number | boolean> = {
