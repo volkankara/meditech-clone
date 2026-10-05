@@ -16,6 +16,8 @@
 
 ## Dağıtım sırası
 
+Bu bölüm yeni kurulum şablonudur. Mevcut canlı sunucuda yeni veritabanı/Nextcloud kurmak veya var olan kurulumu bu yollarla değiştirmek için kullanılmaz. Mevcut sürüm güncellemesi aşağıdaki ayrı kabul sürecini izler.
+
 1. Ayrı PostgreSQL database ve rollerini oluşturun.
 2. Nextcloud'u resmi tarball/container yaklaşımıyla kurun; data dizinini web root dışına taşıyın.
 3. Group Folders ve gerekli çekirdek uygulamaları etkinleştirin.
@@ -26,6 +28,19 @@
 8. `/healthz`, `/readyz`, login, 10 MiB test upload ve download smoke testlerini çalıştırın.
 
 Rollback kod release symlink'ini önceki SHA'ya döndürür. Veritabanı migration rollback'i otomatik varsayılmaz; expand/contract migration uygulanır.
+
+## Mevcut canlı sürümü veri koruyarak güncelleme
+
+Bu çalışma kapsamında canlı deploy, migration veya restart yapılmaz. Güncellemeden önce aynı commit SHA'sı ayrı test ortamında kabul edilmelidir; yerel QA bu adımı ikame etmez.
+
+1. Çalışan PM2 komutları, environment dosyasının konumu, portal/API artefact türü, aktif migration ledger'ı ve commitlenmemiş canlı kaynak değişikliklerini salt okunur olarak envanterleyin. Mevcut ERP bağlantısı ve secret yerinde korunur; kör `git pull`, reset veya env örneğiyle overwrite uygulanmaz.
+2. Sağlayıcının tam imajını ayrı örneğe geri yükleyin. İzole örneği production ağından, gerçek bildirim/dış sağlayıcı çağrılarından ve gerçek kullanıcı trafiğinden ayırın. İmajın zamanı, dosya/veritabanı tutarlılığı ve geri dönüş süresi kanıtlanmalıdır.
+3. Aynı release SHA, lockfile checksum'u ve migration dosyalarının checksum'larıyla bağımlılık kurulumu, Prisma generate, production build ve forward migration provası yapın. Eski uygulanmış ledger satırları/checksum'ları değiştirilmez; geçmiş özel hesap trigger/function/constraint'leri korunur. Kullanıcı, rol, ERP eşlemesi, kota, oturum ve dosya envanterlerini önce/sonra karşılaştırın. Seed, hesap/quota sync ve log purge script'leri yayın adımı değildir.
+4. Gerçek Nextcloud ve ClamAV ile sentetik dosyalarda CLEAN/EICAR/servis-hatası, yükleme/indirme/taşıma/ZIP, güçlü ETag/koşullu istek, kota ve crash/recovery kabulünü çalıştırın. ERP/step-up, HTTPS/origin/cookie, merkezi DMS yetkileri ve özel hesap uyumluluğunu aynı SHA üzerinde doğrulayın. Eski kanıtsız ZIP'lerin yeniden oluşturma gereğini duyurun.
+5. Yeni üç süreçli runtime'ı ve Nginx/PM2 grace sürelerini izole ortamda doğrulayın. Eski standalone portal veya `dist-api` dosyaları yeni SSR/tsx release'iyle aynı artefact değildir; yalnız kaynak eşitliğine bakarak hazır sayılmaz.
+6. Ayrı yayın onayından sonra bakım/kesim planı uygulanabilir. Eski release artefact'ları, PM2/Nginx tanımları ve kabul edilmiş tam imaj geri dönüş için korunmalıdır. Şema rollback'i otomatik değildir; eski kodun expand şemasıyla kabulü yoksa yalnız symlink çevirmek güvenli rollback sayılmaz. Kesim sonrası yeni yazımları eski imajın üstüne geri döndürmenin veri kaybı penceresi ayrıca yönetilmelidir.
+
+Bu kontrol listesi yayın veya restore yapıldığına kanıt değildir. Açık bağımlılık riskinin yetkili kabulü ve gerçek servis/geri dönüş kanıtları olmadan production-ready kararı verilmez.
 
 ## Node üretim derlemesi ve tarayıcı güvenliği
 
