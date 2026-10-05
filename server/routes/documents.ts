@@ -51,6 +51,7 @@ import { documentListQuery } from "../dms/search-query.js";
 import { queueQuery } from "../dms/queue-query.js";
 import { documentUploadAdmission } from "../dms/upload-admission.js";
 import { externalServicePolicy } from "../dms/external-services.js";
+import { assertNoActiveStorageOperation } from "../services/storage-operations.js";
 
 const documentParams = z.object({ id: z.string().uuid() });
 const grantParams = z.object({ id: z.string().uuid(), grantId: z.string().uuid() });
@@ -392,6 +393,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     const version = versionId ? await prisma.documentVersion.findFirst({ where: { id: versionId, documentId: id } }) : null;
     if (!version) throw notFound("Sürüm bulunamadı.");
     assertScannedVersion(version, config);
+    await prisma.$transaction((tx) => assertNoActiveStorageOperation(tx, id));
     const response = await storage.get(requireMountPoint(access.space), version.storagePath);
     const disposition = query.disposition === "inline" && previewableMimeTypes.has(version.mime) ? "inline" : "attachment";
     reply.header("Content-Type", version.mime);

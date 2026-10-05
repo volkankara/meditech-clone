@@ -6,7 +6,7 @@ import test from "node:test";
 import { loadConfig } from "../../server/config.js";
 import type { DocumentStorage } from "../../server/dms/storage.js";
 import { prisma } from "../../server/lib/prisma.js";
-import { claimDocumentJob, DocumentWorker, failDocumentJob, finishDocumentJob, renewDocumentJob, type ClaimedDocumentJob } from "../../server/services/document-worker.js";
+import { claimDocumentJob, DocumentWorker, failDocumentJob, finishDocumentJob, renewDocumentJob, renewRoutingOutboxLease, type ClaimedDocumentJob } from "../../server/services/document-worker.js";
 import { listDocuments } from "../../server/services/documents.js";
 
 test("server worker: concurrent claim, crash recovery, token fencing, retry, checksum and offline extraction", async (t) => {
@@ -35,6 +35,46 @@ test("server worker: concurrent claim, crash recovery, token fencing, retry, che
   });
   const storage = { get: async (_mount: string, storagePath: string) => new Response(new Uint8Array(stored.get(storagePath)!)) } as unknown as DocumentStorage;
   const worker = new DocumentWorker(config, storage);
+
+  const routingLeaseToken = randomUUID();
+  const routingLease = await prisma.dmsOutbox.create({ data: {
+    uniqueKey: `routing-lease-test:${randomUUID()}`, eventName: "INTAKE_PROCESSING_COMPLETED", payload: {},
+    status: "PROCESSING", leaseToken: routingLeaseToken, leaseUntil: new Date(Date.now() + 60_000),
+  } });
+  t.after(async () => { await prisma.dmsOutbox.delete({ where: { id: routingLease.id } }); });
+  assert.equal(await renewRoutingOutboxLease(routingLease.id, routingLeaseToken), true);
+  assert.ok((await prisma.dmsOutbox.findUniqueOrThrow({ where: { id: routingLease.id } })).leaseUntil!.getTime() > Date.now() + 290_000);
+  assert.equal(await renewRoutingOutboxLease(routingLease.id, randomUUID()), false, "A stale routing worker cannot renew another token");
+  await prisma.dmsOutbox.update({ where: { id: routingLease.id }, data: { leaseUntil: new Date(0) } });
+  assert.equal(await renewRoutingOutboxLease(routingLease.id, routingLeaseToken), false, "An expired routing worker cannot revive its lease");
+  await prisma.dmsOutbox.update({ where: { id: routingLease.id }, data: { status: "READY", completedAt: new Date(), leaseToken: null, leaseUntil: null } });
+
+  // A physical MOVE/PUT in progress must not consume extraction retries or race GET.
+  const busy = await fixture("storage reservation blocks processing");
+  const storageOperation = await prisma.storageOperation.create({ data: {
+    documentId: busy.document.id, kind: "PUT", targetSpaceId: space.id, targetMount: "worker-fixture",
+    versionId: randomUUID(), storagePath: `.belge-merkezi/${busy.document.id}/${randomUUID()}.txt`,
+    bytes: 10n, leaseToken: randomUUID(), leaseExpiresAt: new Date(Date.now() + 300_000),
+  } });
+  const otherClaim = await claimDocumentJob(3);
+  assert.notEqual(otherClaim?.id, busy.job.id, "A live storage journal blocks its extraction claim even when unrelated jobs remain queued");
+  if (otherClaim) {
+    // Keep-mode regression fixtures may leave independent queued work. Release only our exact
+    // acquired token, without changing that version or consuming one of its retry attempts.
+    const released = await prisma.documentJob.updateMany({
+      where: { id: otherClaim.id, leaseToken: otherClaim.leaseToken, status: "PROCESSING" },
+      data: { status: "QUEUED", attempts: { decrement: 1 }, leaseToken: null, leaseUntil: null },
+    });
+    assert.equal(released.count, 1);
+  }
+  assert.equal((await prisma.documentJob.findUniqueOrThrow({ where: { id: busy.job.id } })).attempts, 0);
+  await prisma.storageOperation.update({ where: { id: storageOperation.id }, data: { status: "ROLLED_BACK", completedAt: new Date() } });
+  const unblocked = await claimDocumentJob(3);
+  assert.equal(unblocked?.id, busy.job.id);
+  assert.ok(unblocked);
+  await failDocumentJob(unblocked, 3, "fixture complete", true);
+  await prisma.document.update({ where: { id: busy.document.id }, data: { deletedAt: new Date() } });
+  await prisma.storageOperation.delete({ where: { id: storageOperation.id } });
 
   const first = await fixture();
   const second = await fixture();

@@ -14,6 +14,7 @@ let nextReminderScan = 0;
 process.on("SIGINT", () => { stopping = true; });
 process.on("SIGTERM", () => { stopping = true; });
 console.log("Document worker ready");
+worker.startRecovery();
 try {
   do {
     try {
@@ -27,4 +28,4 @@ try {
     }
     catch { console.error("Document worker database operation failed"); await delay(1000); }
   } while (!stopping);
-} finally { await prisma.$disconnect(); }
+} finally { await worker.stopRecovery(); await prisma.$disconnect(); }

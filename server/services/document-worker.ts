@@ -11,6 +11,8 @@ import { AppError } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
 import { classifyAndRoute } from "./intake.js";
 import { enqueueProcessingFailureNotification } from "./notifications.js";
+import { recoverStorageOperations } from "./storage-recovery.js";
+import { assertNoActiveStorageOperation } from "./storage-operations.js";
 
 export type ClaimedDocumentJob = { id: string; versionId: string; leaseToken: string; attempts: number };
 const leaseMs = 60_000;
@@ -48,6 +50,8 @@ export async function claimDocumentJob(maxAttempts: number): Promise<ClaimedDocu
           AND (j."status" = 'QUEUED' OR (j."status" = 'PROCESSING' AND j."leaseUntil" < timezone('utc', now())))
           AND d."deletedAt" IS NULL AND s."deletedAt" IS NULL AND s."closedAt" IS NULL
           AND s."provisioningStatus" = 'ACTIVE' AND v."malwareScan" <> 'INFECTED'
+          AND NOT EXISTS (SELECT 1 FROM "StorageOperation" op WHERE op."documentId" = d."id"
+            AND op."status" IN ('PENDING', 'WRITTEN', 'RECOVERING', 'REVIEW_REQUIRED'))
         ORDER BY j."createdAt", j."id" FOR UPDATE OF j SKIP LOCKED LIMIT 1
       ) RETURNING job."id", job."versionId", job."leaseToken", job."attempts"
     `);
@@ -156,8 +160,35 @@ function extractInChild(bytes: Buffer, mime: string, config: AppConfig, signal: 
 
 export class DocumentWorker {
   private readonly scanner: MalwareScanner;
+  private recoveryTimer?: ReturnType<typeof setInterval>;
+  private recoveryTask?: Promise<void>;
+  private recoveryController?: AbortController;
   constructor(private readonly config: AppConfig, private readonly storage: DocumentStorage) {
     this.scanner = new MalwareScanner(config);
+  }
+
+  /** Recovery runs independently of long extraction jobs, once at startup and on bounded ticks. */
+  startRecovery(): void {
+    if (this.recoveryTimer) return;
+    const tick = () => {
+      if (this.recoveryTask) return;
+      const controller = new AbortController();
+      this.recoveryController = controller;
+      this.recoveryTask = recoverStorageOperations(this.storage, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]) })
+        .then((result) => { if (result.reviewRequired || result.failed) console.warn("Document storage recovery requires attention", result); })
+        .catch(() => { console.error("Document storage recovery database operation failed"); })
+        .finally(() => { this.recoveryTask = undefined; this.recoveryController = undefined; });
+    };
+    this.recoveryTimer = setInterval(tick, 30_000);
+    this.recoveryTimer.unref();
+    tick();
+  }
+
+  async stopRecovery(): Promise<void> {
+    clearInterval(this.recoveryTimer);
+    this.recoveryTimer = undefined;
+    this.recoveryController?.abort();
+    await this.recoveryTask;
   }
 
   async runOnce(): Promise<boolean> {
@@ -176,6 +207,7 @@ export class DocumentWorker {
     }, 15_000);
     try {
       const version = await prisma.documentVersion.findUniqueOrThrow({ where: { id: job.versionId }, include: { document: { include: { space: true } } } });
+      await prisma.$transaction((tx) => assertNoActiveStorageOperation(tx, version.documentId));
       const mount = version.document.space.nextcloudMountPoint;
       if (!mount) throw new Error("Storage is not ready");
       const response = await this.storage.get(mount, version.storagePath, controller.signal);
@@ -223,7 +255,7 @@ export class DocumentWorker {
     await prisma.$executeRaw(Prisma.sql`
       UPDATE "DmsOutbox" SET "status" = 'FAILED', "deadLetterAt" = timezone('utc', now()),
         "leaseToken" = NULL, "leaseUntil" = NULL, "error" = 'Final delivery lease expired'
-      WHERE "status" = 'PROCESSING' AND "leaseUntil" < timezone('utc', now()) AND "attempts" >= ${this.config.DMS_PROCESSING_MAX_ATTEMPTS}
+      WHERE "eventName" = 'INTAKE_PROCESSING_COMPLETED' AND "status" = 'PROCESSING' AND "leaseUntil" < timezone('utc', now()) AND "attempts" >= ${this.config.DMS_PROCESSING_MAX_ATTEMPTS}
     `);
     const claimed = await prisma.$queryRaw<Array<{ id: string; payload: Prisma.JsonValue; attempts: number }>>(Prisma.sql`
       UPDATE "DmsOutbox" e SET "status" = 'PROCESSING', "attempts" = e."attempts" + 1,
@@ -232,11 +264,24 @@ export class DocumentWorker {
         WHERE "eventName" = 'INTAKE_PROCESSING_COMPLETED' AND "deadLetterAt" IS NULL
           AND "attempts" < ${this.config.DMS_PROCESSING_MAX_ATTEMPTS} AND "nextAttemptAt" <= timezone('utc', now())
           AND ("status" = 'QUEUED' OR ("status" = 'PROCESSING' AND "leaseUntil" < timezone('utc', now())))
+          AND NOT EXISTS (SELECT 1 FROM "StorageOperation" op
+            WHERE op."documentId"::text = "DmsOutbox"."payload"->>'documentId'
+              AND op."status" IN ('PENDING', 'WRITTEN', 'RECOVERING', 'REVIEW_REQUIRED'))
         ORDER BY "createdAt", "id" FOR UPDATE SKIP LOCKED LIMIT 1)
       RETURNING e."id", e."payload", e."attempts"
     `);
     const event = claimed[0];
     if (!event) return false;
+    const controller = new AbortController();
+    const deadline = setTimeout(() => controller.abort(), 180_000);
+    let renewing = false;
+    const heartbeat = setInterval(async () => {
+      if (renewing) return;
+      renewing = true;
+      try { if (!await renewRoutingOutboxLease(event.id, token)) controller.abort(); }
+      catch { controller.abort(); }
+      finally { renewing = false; }
+    }, 20_000);
     try {
       const payload = z.object({ documentId: z.string().uuid(), versionId: z.string().uuid(), actorId: z.string().uuid() }).parse(event.payload);
       const document = await prisma.document.findUnique({ where: { id: payload.documentId }, include: { space: true } });
@@ -246,17 +291,26 @@ export class DocumentWorker {
           id: `outbox:${event.id}`, ip: "127.0.0.1", auth: { userId: payload.actorId },
           log: { error: () => console.error("Intake routing storage compensation failed"), warn: () => undefined },
         } as unknown as FastifyRequest;
-        await classifyAndRoute(this.storage, this.config, request, payload.actorId, payload.documentId);
+        await classifyAndRoute(this.storage, this.config, request, payload.actorId, payload.documentId, undefined, { outboxId: event.id, leaseToken: token, signal: controller.signal });
       }
-      await prisma.dmsOutbox.updateMany({ where: { id: event.id, leaseToken: token }, data: { status: "READY", completedAt: new Date(), leaseToken: null, leaseUntil: null, error: "" } });
+      controller.signal.throwIfAborted();
+      await prisma.dmsOutbox.updateMany({ where: { id: event.id, leaseToken: token, status: "PROCESSING", leaseUntil: { gt: new Date() } }, data: { status: "READY", completedAt: new Date(), leaseToken: null, leaseUntil: null, error: "" } });
     } catch {
       const dead = event.attempts >= this.config.DMS_PROCESSING_MAX_ATTEMPTS;
-      await prisma.dmsOutbox.updateMany({ where: { id: event.id, leaseToken: token }, data: {
+      await prisma.dmsOutbox.updateMany({ where: { id: event.id, leaseToken: token, status: "PROCESSING", leaseUntil: { gt: new Date() } }, data: {
         status: dead ? "FAILED" : "QUEUED", deadLetterAt: dead ? new Date() : null,
         leaseToken: null, leaseUntil: null, error: "Intake routing delivery failed",
         nextAttemptAt: new Date(Date.now() + 1000 * 2 ** event.attempts),
       } });
-    }
+    } finally { clearInterval(heartbeat); clearTimeout(deadline); }
     return true;
   }
+}
+
+export async function renewRoutingOutboxLease(id: string, leaseToken: string): Promise<boolean> {
+  const renewed = await prisma.dmsOutbox.updateMany({
+    where: { id, leaseToken, eventName: "INTAKE_PROCESSING_COMPLETED", status: "PROCESSING", leaseUntil: { gt: new Date() } },
+    data: { leaseUntil: new Date(Date.now() + 300_000) },
+  });
+  return renewed.count === 1;
 }
