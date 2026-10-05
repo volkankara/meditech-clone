@@ -164,6 +164,9 @@ a.dms-link { color: var(--blue-600); text-decoration: underline; text-underline-
 .dms-progress span { display: flex; flex-direction: column; gap: 2px; }
 .dms-progress small { color: var(--ink-500); font-size: 9px; }
 .dms-panel { padding: 18px 20px 20px; display: grid; gap: 14px; overflow: visible; }
+.dms-panel > * { min-width: 0; }
+.dms-content .management-pagination { min-width: 0; flex-wrap: wrap; gap: 10px; }
+.dms-content .management-pagination > div { flex-wrap: wrap; }
 .dms-panel .panel-heading h2 { display: flex; align-items: center; gap: 8px; margin: 4px 0 4px; font-size: 16px; }
 .dms-panel .panel-heading h2 svg { color: var(--blue-600); }
 .dms-panel .management-table { min-width: 0; }

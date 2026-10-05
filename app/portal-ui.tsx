@@ -93,7 +93,10 @@ export function useModalFocus<T extends HTMLElement>(onClose: () => void) {
     if (!dialog) return;
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const focusableSelector = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])';
-    const focusables = () => Array.from(dialog.querySelectorAll<HTMLElement>(focusableSelector)).filter((element) => !element.hidden);
+    const focusables = () => Array.from(dialog.querySelectorAll<HTMLElement>(focusableSelector)).filter((element) =>
+      element.tabIndex >= 0 && !element.matches(":disabled") && !element.closest("[hidden], [inert]")
+      && element.getClientRects().length > 0 && window.getComputedStyle(element).visibility === "visible",
+    );
     (focusables()[0] ?? dialog).focus({ preventScroll: true });
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {

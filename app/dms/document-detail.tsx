@@ -1,7 +1,7 @@
 "use client";
 
 import { Activity, Archive, ArrowDownToLine, ArrowUpRight, Ban, Building2, CheckCircle2, ClipboardCheck, CornerUpLeft, FilePen, History, KeyRound, LoaderCircle, LockKeyhole, MessageSquare, Plus, Send, ShieldCheck, Sparkles, Trash2, UserCheck, X } from "lucide-react";
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { EmptyPanel, errorMessage, formatBytes, formatDate, formatDateTime, useModalFocus, type ApiClient, type NoticeKind } from "../portal-ui";
 import { ContractReviewPanel } from "./contract-review";
 import { DocumentPreview } from "./document-preview";
@@ -131,6 +131,9 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
   const [pages, setPages] = useState<PageRow[]>([]);
   const [versionId, setVersionId] = useState("");
   const [tab, setTab] = useState<DetailTab>("preview");
+  const [focusedTab, setFocusedTab] = useState<DetailTab>("preview");
+  const tabId = useId();
+  const activateTab = (key: DetailTab) => { setTab(key); setFocusedTab(key); };
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [hint, setHint] = useState("");
@@ -331,7 +334,7 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
     setVersionId(targetVersionId);
     setPages(await api<PageRow[]>(`/api/dms/documents/${id}/pages?version=${targetVersionId}`));
     setPreviewPage(1);
-    setTab("preview");
+    activateTab("preview");
   });
 
   const rollback = (sourceVersionId: string) => run(async () => {
@@ -342,18 +345,29 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
   });
 
   const openActivity = () => {
-    setTab("activity");
+    activateTab("activity");
     if (activity === null) {
       api<ActivityRow[]>(`/api/dms/documents/${id}/activity`).then(setActivity).catch((error) => setMessage(errorMessage(error)));
     }
   };
 
   const openAccess = () => {
-    setTab("access");
+    activateTab("access");
     if (users === null) {
       api<AssigneeCandidate[]>("/api/dms/users").then((list) => setUsers(list.map((user) => ({ ...user, roles: [] })))).catch((error) => setMessage(errorMessage(error)));
     }
   };
+
+  // Manual activation avoids loading private panels merely while navigating the tab strip.
+  const tabAttributes = (key: DetailTab, activate: () => void = () => activateTab(key)) => ({
+    role: "tab" as const,
+    id: `${tabId}-${key}-tab`,
+    "aria-selected": tab === key,
+    "aria-controls": `${tabId}-${key}-panel`,
+    tabIndex: focusedTab === key ? 0 : -1,
+    onFocus: () => setFocusedTab(key),
+    onClick: () => { setFocusedTab(key); activate(); },
+  });
 
   const submitComment = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -451,20 +465,31 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
           </ol>
         </div>}
 
-        <div className="space-tabs dms-detail-tabs" role="tablist" aria-label="Belge detayları">
-          <button type="button" role="tab" aria-selected={tab === "preview"} className={tab === "preview" ? "active" : ""} onClick={() => setTab("preview")}>Önizleme</button>
-          <button type="button" role="tab" aria-selected={tab === "metadata"} className={tab === "metadata" ? "active" : ""} onClick={() => setTab("metadata")}>Belge bilgileri</button>
-          <button type="button" role="tab" aria-selected={tab === "relations"} className={tab === "relations" ? "active" : ""} onClick={() => setTab("relations")}>İlişkiler</button>
-          <button type="button" role="tab" aria-selected={tab === "retention"} className={tab === "retention" ? "active" : ""} onClick={() => setTab("retention")}>Saklama</button>
-          <button type="button" role="tab" aria-selected={tab === "versions"} className={tab === "versions" ? "active" : ""} onClick={() => setTab("versions")}>Sürümler ({detail.versions.length})</button>
-          <button type="button" role="tab" aria-selected={tab === "history"} className={tab === "history" ? "active" : ""} onClick={() => setTab("history")}>Onay geçmişi</button>
-          <button type="button" role="tab" aria-selected={tab === "comments"} className={tab === "comments" ? "active" : ""} onClick={() => setTab("comments")}><MessageSquare size={14} />Görüşler{detail.comments.length ? ` (${detail.comments.length})` : ""}</button>
-          <button type="button" role="tab" aria-selected={tab === "contract"} className={tab === "contract" ? "active" : ""} onClick={() => setTab("contract")}><Sparkles size={14} />AI sözleşme incelemesi{detail.reviewCount ? ` (${detail.reviewCount})` : ""}</button>
-          {can("view_history") && <button type="button" role="tab" aria-selected={tab === "activity"} className={tab === "activity" ? "active" : ""} onClick={openActivity}><Activity size={14} />Etkinlik</button>}
-          {can("manage_access") && <button type="button" role="tab" aria-selected={tab === "access"} className={tab === "access" ? "active" : ""} onClick={openAccess}><KeyRound size={14} />Erişim{detail.grants.length ? ` (${detail.grants.length})` : ""}</button>}
+        <div className="space-tabs dms-detail-tabs" role="tablist" tabIndex={-1} aria-label="Belge detayları" onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setFocusedTab(tab);
+        }} onKeyDown={(event) => {
+          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey) return;
+          const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+          const index = buttons.indexOf(event.target as HTMLButtonElement);
+          if (index < 0) return;
+          event.preventDefault();
+          const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length;
+          buttons[next].focus();
+        }}>
+          <button type="button" {...tabAttributes("preview")} className={tab === "preview" ? "active" : ""}>Önizleme</button>
+          <button type="button" {...tabAttributes("metadata")} className={tab === "metadata" ? "active" : ""}>Belge bilgileri</button>
+          <button type="button" {...tabAttributes("relations")} className={tab === "relations" ? "active" : ""}>İlişkiler</button>
+          <button type="button" {...tabAttributes("retention")} className={tab === "retention" ? "active" : ""}>Saklama</button>
+          <button type="button" {...tabAttributes("versions")} className={tab === "versions" ? "active" : ""}>Sürümler ({detail.versions.length})</button>
+          <button type="button" {...tabAttributes("history")} className={tab === "history" ? "active" : ""}>Onay geçmişi</button>
+          <button type="button" {...tabAttributes("comments")} className={tab === "comments" ? "active" : ""}><MessageSquare size={14} />Görüşler{detail.comments.length ? ` (${detail.comments.length})` : ""}</button>
+          <button type="button" {...tabAttributes("contract")} className={tab === "contract" ? "active" : ""}><Sparkles size={14} />AI sözleşme incelemesi{detail.reviewCount ? ` (${detail.reviewCount})` : ""}</button>
+          {can("view_history") && <button type="button" {...tabAttributes("activity", openActivity)} className={tab === "activity" ? "active" : ""}><Activity size={14} />Etkinlik</button>}
+          {can("manage_access") && <button type="button" {...tabAttributes("access", openAccess)} className={tab === "access" ? "active" : ""}><KeyRound size={14} />Erişim{detail.grants.length ? ` (${detail.grants.length})` : ""}</button>}
         </div>
 
-        <div className="dms-tab-panel" role="tabpanel">
+        {(["preview", "metadata", "relations", "retention", "versions", "history", "comments", "contract", ...(can("view_history") ? ["activity"] : []), ...(can("manage_access") ? ["access"] : [])] as DetailTab[]).filter((key) => key !== tab).map((key) => <div key={key} id={`${tabId}-${key}-panel`} role="tabpanel" aria-labelledby={`${tabId}-${key}-tab`} hidden />)}
+        <div className="dms-tab-panel" role="tabpanel" id={`${tabId}-${tab}-panel`} aria-labelledby={`${tabId}-${tab}-tab`} tabIndex={0}>
           {tab === "preview" && <>
             {version && version.id !== document.currentVersionId && <InlineNotice kind="info">Sürüm {version.sequence} görüntüleniyor. Güncel sürüm için Sürümler sekmesinden seçim yapın.</InlineNotice>}
             {canDownload ? <DocumentPreview key={`${versionId}:${previewPage}`} url={previewUrl} mime={version?.mime ?? ""} pages={pages} start={previewPage} /> : <InlineNotice kind="info">Dosya içeriğini görüntülemek için indirme yetkisi gerekir. Çıkarılan metin aşağıda listelenir.</InlineNotice>}
@@ -493,7 +518,7 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
             </form>}
             {detail.comments.length ? <div className="dms-decision-list">{detail.comments.map((comment) => <div className="dms-decision-row" key={comment.id}><MessageSquare size={18} /><div><strong>{comment.author.displayName}<span className="dms-muted"> · {comment.kind === "OPINION" ? "Görüş" : comment.kind === "RETURN" ? "İade notu" : "Not"}{comment.version ? ` · Sürüm ${comment.version.sequence}` : ""} · {formatDateTime(comment.createdAt)}</span></strong><p>{comment.body}</p></div></div>)}</div> : <EmptyPanel icon={<MessageSquare size={28} />} title="Görüş yok" text="Belge hakkında henüz not veya görüş eklenmedi." />}
           </div>}
-          {tab === "contract" && <ContractReviewPanel key={document.currentVersionId ?? id} api={api} document={document} canWrite={canEdit} ready={detail.currentVersion?.processing === "READY"} onRefresh={refreshAll} onOpenSource={(page) => { void run(async () => { setVersionId(document.currentVersionId ?? ""); setPages(await api<PageRow[]>(`/api/dms/documents/${id}/pages`)); setPreviewPage(page); setTab("preview"); }); }} />}
+          {tab === "contract" && <ContractReviewPanel key={document.currentVersionId ?? id} api={api} document={document} canWrite={canEdit} ready={detail.currentVersion?.processing === "READY"} onRefresh={refreshAll} onOpenSource={(page) => { void run(async () => { setVersionId(document.currentVersionId ?? ""); setPages(await api<PageRow[]>(`/api/dms/documents/${id}/pages`)); setPreviewPage(page); activateTab("preview"); }); }} />}
           {tab === "activity" && (activity === null ? <p className="dms-muted">Etkinlik kayıtları alınıyor…</p> : activity.length ? <div className="panel-list activity-timeline">{activity.map((item) => <article className="activity-row" key={item.id}><span className={`activity-icon ${item.outcome?.toLowerCase() ?? "success"}`}><Activity size={18} /></span><div><strong>{item.user?.displayName ?? "Sistem"}{item.actorRole ? ` · ${item.actorRole}` : ""} · {activityLabels[item.action] ?? item.action}</strong><p>{item.objectName || document.title}{item.documentVersion ? ` · Sürüm ${item.documentVersion}` : ""}{item.previousStatus && item.nextStatus && item.previousStatus !== item.nextStatus ? ` · ${statusLabels[item.previousStatus as keyof typeof statusLabels] ?? item.previousStatus} → ${statusLabels[item.nextStatus as keyof typeof statusLabels] ?? item.nextStatus}` : ""}{item.reason ? ` · ${item.reason}` : ""}</p></div><time>{formatDateTime(item.createdAt)}</time></article>)}</div> : <EmptyPanel icon={<Activity size={28} />} title="Etkinlik yok" text="Bu belge için henüz denetim kaydı bulunmuyor." />)}
           {tab === "access" && <div className="dms-access">
             <form className="dms-inline-form dms-grant-form" onSubmit={submitGrant}>
