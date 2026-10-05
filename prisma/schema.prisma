@@ -1134,3 +1134,63 @@ model DocumentComment {
 
   @@index([documentId, createdAt])
 }
+
+enum StorageObservationStatus {
+  RUNNING
+  COMPLETE
+  DRIFT
+  INCOMPLETE
+  TRUNCATED
+  FAILED
+}
+
+// Actor-free observer coordination; this is never authority to repair or delete storage.
+model StorageReconciliationCursor {
+  id            String   @id @db.VarChar(40)
+  cursorSpaceId String?  @db.Uuid
+  leaseToken    String?  @db.Uuid
+  leaseUntil    DateTime?
+  lastRunId     String?  @db.Uuid
+  updatedAt     DateTime @updatedAt
+}
+
+model StorageReconciliationRun {
+  id           String                   @id @default(uuid()) @db.Uuid
+  status       StorageObservationStatus @default(RUNNING)
+  cursorBefore String?                  @db.Uuid
+  cursorAfter  String?                  @db.Uuid
+  spaceCount   Int                      @default(0)
+  startedAt    DateTime                 @default(dbgenerated("timezone('utc'::text, now())"))
+  completedAt  DateTime?
+  errorCode    String?                  @db.VarChar(80)
+  observations StorageReconciliationObservation[]
+
+  @@index([startedAt])
+}
+
+model StorageReconciliationObservation {
+  id                   String                   @id @default(uuid()) @db.Uuid
+  runId                String                   @db.Uuid
+  spaceId              String                   @db.Uuid
+  status               StorageObservationStatus
+  databaseUsedBytes    BigInt
+  providerUsedBytes    BigInt?
+  providerAvailableBytes BigInt?
+  driftBytes           BigInt?
+  expectedPhysicalFiles Int
+  observedPhysicalFiles Int
+  knownPhysicalFiles   Int
+  missingCount         Int
+  sizeMismatchCount    Int
+  unknownCount         Int
+  reasonCodes          String[]                 @db.VarChar(80)
+  // At most 20 samples; only issue kind, path hash and numeric sizes, never paths/content.
+  samples              Json
+  databaseFingerprint  String                   @db.Char(64)
+  evidenceSha256       String                   @db.Char(64)
+  observedAt           DateTime                 @default(dbgenerated("timezone('utc'::text, now())"))
+  run                  StorageReconciliationRun @relation(fields: [runId], references: [id], onDelete: Restrict)
+
+  @@unique([runId, spaceId])
+  @@index([spaceId, observedAt])
+}

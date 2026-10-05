@@ -14,6 +14,8 @@ import { classifyAndRoute } from "./intake.js";
 import { enqueueProcessingFailureNotification } from "./notifications.js";
 import { recoverStorageOperations } from "./storage-recovery.js";
 import { assertNoActiveStorageOperation } from "./storage-operations.js";
+import { NextcloudClient } from "../nextcloud/client.js";
+import { observeStorageDrift, storageObservationLimits } from "./storage-reconciliation.js";
 
 export type ClaimedDocumentJob = { id: string; versionId: string; leaseToken: string; attempts: number };
 const leaseMs = 60_000;
@@ -164,6 +166,9 @@ export class DocumentWorker {
   private recoveryTimer?: ReturnType<typeof setInterval>;
   private recoveryTask?: Promise<void>;
   private recoveryController?: AbortController;
+  private observationTimer?: ReturnType<typeof setInterval>;
+  private observationTask?: Promise<void>;
+  private observationController?: AbortController;
   constructor(private readonly config: AppConfig, private readonly storage: DocumentStorage) {
     this.scanner = new MalwareScanner(config);
   }
@@ -183,13 +188,25 @@ export class DocumentWorker {
     this.recoveryTimer = setInterval(tick, 30_000);
     this.recoveryTimer.unref();
     tick();
+    // Independent read-only observer; long parser/recovery work cannot starve reporting.
+    const observe = () => {
+      if (this.observationTask) return;
+      const controller = new AbortController(); this.observationController = controller;
+      this.observationTask = observeStorageDrift(new NextcloudClient(this.config), { signal: controller.signal })
+        .then((result) => { if (!result.busy && result.status !== "COMPLETE") console.warn("Storage drift observation requires attention", { runId: result.runId, status: result.status }); })
+        .catch(() => { console.error("Storage drift observation could not persist evidence"); })
+        .finally(() => { this.observationTask = undefined; this.observationController = undefined; });
+    };
+    this.observationTimer = setInterval(observe, storageObservationLimits.intervalMs); this.observationTimer.unref(); observe();
   }
 
   async stopRecovery(): Promise<void> {
     clearInterval(this.recoveryTimer);
     this.recoveryTimer = undefined;
     this.recoveryController?.abort();
-    await this.recoveryTask;
+    clearInterval(this.observationTimer); this.observationTimer = undefined;
+    this.observationController?.abort();
+    await Promise.all([this.recoveryTask, this.observationTask]);
   }
 
   async runOnce(): Promise<boolean> {
