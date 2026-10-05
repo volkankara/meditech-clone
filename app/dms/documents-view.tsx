@@ -314,7 +314,8 @@ export function UploadDocumentModal({ api, spaces, defaultSpaceId, settings, onC
   const [error, setError] = useState("");
   const [analysis, setAnalysis] = useState<Analysis>(idleAnalysis);
   const uploadId = useRef(crypto.randomUUID());
-  const touched = useRef(new Set<MetadataField>());
+  // Project is not part of the upload form; content suggestions must not fill a hidden field.
+  const touched = useRef(new Set<MetadataField>(["project"]));
   const prepared = useRef<ExtractionResult | null>(null);
   const metadataRef = useRef(metadata);
   const analysisRun = useRef<{ token: number; controller: AbortController | null }>({ token: 0, controller: null });
@@ -414,7 +415,7 @@ export function UploadDocumentModal({ api, spaces, defaultSpaceId, settings, onC
     setBusy(true);
     setError("");
     try {
-      await onSubmit({ spaceId, metadata: { ...metadata, typeSchemaId: metadata.typeSchemaId ?? settings?.typeDefinitions?.find((type) => type.name === metadata.type)?.schema.id, numberSchemaId: selectedCodeDefinition(settings?.codeDefinitions ?? [], metadata.type)?.schema.id }, file, uploadId: uploadId.current, prepared: prepared.current });
+      await onSubmit({ spaceId, metadata: { ...metadata, project: "", typeSchemaId: metadata.typeSchemaId ?? settings?.typeDefinitions?.find((type) => type.name === metadata.type)?.schema.id, numberSchemaId: selectedCodeDefinition(settings?.codeDefinitions ?? [], metadata.type)?.schema.id }, file, uploadId: uploadId.current, prepared: prepared.current });
     } catch (submitError) {
       focusFormError(submitError, formElement);
       setError(errorMessage(submitError, "Belge yüklenemedi."));
@@ -433,7 +434,7 @@ export function UploadDocumentModal({ api, spaces, defaultSpaceId, settings, onC
           <Upload size={26} /><strong>{file ? file.name : "Dosyanızı bırakın veya seçin"}</strong><span>{file ? formatBytes(file.size) : `PDF, DOCX, TXT, CSV, PNG, JPG, WEBP · En fazla ${formatBytes(maxBytes)}`}</span>
         </label>
         {analysis.message && <div className={`dms-notice dms-analysis ${analysis.status === "done" && analysis.applied.length ? "success" : ""}`} role="status">{analysis.status === "running" ? <LoaderCircle className="spin" size={15} /> : <Sparkles size={15} />}<span>{analysis.message}</span></div>}
-        <MetadataFields data={metadata} onChange={changeMetadata} types={types} definitions={settings?.typeDefinitions} codeDefinitions={settings?.codeDefinitions} systemAdmin={settings?.canManageDocumentTypes} disabled={busy} />
+        <MetadataFields data={metadata} onChange={changeMetadata} types={types} definitions={settings?.typeDefinitions} codeDefinitions={settings?.codeDefinitions} systemAdmin={settings?.canManageDocumentTypes} showProject={false} searchableType disabled={busy} />
         {error && <div className="dms-notice error" role="alert">{error}</div>}
         <div className="role-warning"><ScanText size={17} /><p>{settings?.serverProcessing !== false ? "Yükleme tamamlanınca metin çıkarımı ve Türkçe OCR sunucuda devam eder. Bu sekmeyi kapatabilirsiniz; metin çıkarımı üçüncü taraf servise içerik göndermez." : "Dosya seçildiğinde ilk sayfalar tarayıcınızda okunur ve belge bilgileri önerilir; yükleme sonrası tam metin çıkarımı ve Türkçe OCR yine tarayıcınızda çalışır. İçerik üçüncü taraf servise gönderilmez; işlem sırasında sekmeyi açık tutun."}</p></div>
       </div>

@@ -1,4 +1,4 @@
-import { adminCredentials, apiClient, createReadyUser, createSpace, expect, expectLoggedIn, loginViaUi, test, textFile, uniqueSuffix } from "./support";
+import { adminCredentials, apiClient, createReadyUser, createSpace, expect, expectLoggedIn, loginViaUi, selectUploadDocumentType, test, textFile, uniqueSuffix } from "./support";
 
 test("managed code schema UI issues sequential codes in intake without renumbering existing documents", async ({ page, playwright }) => {
   const baseURL = String(test.info().project.use.baseURL);
@@ -36,7 +36,7 @@ test("managed code schema UI issues sequential codes in intake without renumberi
   await page.getByRole("button", { name: "Tür ve belge bilgileriyle yükle" }).click();
   const upload = page.getByRole("dialog", { name: "Belge yükle" });
   await upload.locator("input[name=file]").setInputFiles(textFile("code.txt", "Belirsiz kabul belgesi"));
-  await upload.locator("select[name=type]").selectOption(typeName);
+  await selectUploadDocumentType(upload, typeName);
   await upload.locator("input[name=title]").fill(`Numaralı kabul ${suffix}`);
   await expect(upload.locator("input[name=number]")).toBeDisabled();
   await upload.getByLabel("Kod departmanı *").selectOption("Satın Alma");
@@ -72,7 +72,7 @@ test("ordinary user's manual code reason is enforced by the shared upload form",
   const upload = page.getByRole("dialog", { name: "Belge yükle" });
   await upload.locator("select[name=spaceId]").selectOption(space.id);
   await upload.locator("input[name=file]").setInputFiles(textFile("manual-code.txt", "Belirsiz belge"));
-  await upload.locator("select[name=type]").selectOption(type.name);
+  await selectUploadDocumentType(upload, type.name);
   await upload.locator("input[name=number]").fill(`ENVANTER-${suffix}`);
   await upload.getByRole("button", { name: "Yükle ve işle" }).click();
   await expect(upload).toBeVisible();

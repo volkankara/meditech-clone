@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { expect, test as base, type APIRequestContext, type Page, type PlaywrightWorkerArgs } from "@playwright/test";
+import { expect, test as base, type APIRequestContext, type Locator, type Page, type PlaywrightWorkerArgs } from "@playwright/test";
 
 type Playwright = PlaywrightWorkerArgs["playwright"];
 
@@ -90,6 +90,12 @@ export async function expectLoggedIn(page: Page) {
 
 export function textFile(name: string, content: string, mimeType = "text/plain") {
   return { name, mimeType, buffer: Buffer.from(content, "utf8") };
+}
+
+/** Select an existing managed type using the searchable upload control. */
+export async function selectUploadDocumentType(dialog: Locator, name: string) {
+  await dialog.getByRole("combobox", { name: "Belge türü *", exact: true }).fill(name);
+  await dialog.getByRole("listbox", { name: "Belge türü seçenekleri", exact: true }).getByRole("option", { name, exact: true }).click();
 }
 
 const expectedConsoleNoise = [

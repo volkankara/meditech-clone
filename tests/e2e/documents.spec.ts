@@ -1,6 +1,6 @@
 import path from "node:path";
 import { readFile } from "node:fs/promises";
-import { adminCredentials, apiClient, createReadyUser, createSpace, expect, expectLoggedIn, loginViaUi, test, textFile, uniqueSuffix } from "./support";
+import { adminCredentials, apiClient, createReadyUser, createSpace, expect, expectLoggedIn, loginViaUi, selectUploadDocumentType, test, textFile, uniqueSuffix } from "./support";
 
 const fixtures = path.resolve("tests/fixtures");
 
@@ -42,11 +42,11 @@ test.describe.serial("Belge Merkezi", () => {
     await expect(uploadDialog.locator("input[name=title]")).toHaveValue("pilot");
     // Dosya seçilince ilk sayfalar tarayıcıda okunur; boş alanlar belge içeriğinden önerilir, elle girilenler korunur.
     await expect(uploadDialog.locator(".dms-analysis")).toContainText("Belge içeriğinden önerildi");
-    await expect(uploadDialog.locator("select[name=type]")).toHaveValue("Kalite sertifikası");
+    await expect(uploadDialog.locator("input[name=type]")).toHaveValue("Kalite sertifikası");
     await expect(uploadDialog.locator("input[name=number]")).toHaveValue("TEST-500");
     await uploadDialog.locator("input[name=title]").fill(title);
-    await uploadDialog.locator("select[name=type]").selectOption("Kalite sertifikası");
-    await uploadDialog.locator("input[name=project]").fill("Demiryolu pilotu");
+    await selectUploadDocumentType(uploadDialog, "Kalite sertifikası");
+    await expect(uploadDialog.locator("input[name=project]")).toHaveCount(0);
     await uploadDialog.getByRole("button", { name: "Yükle ve işle" }).click();
     await expect(page.locator(".toast")).toContainText("Belge kaydedildi ve içerik aramasına eklendi.", { timeout: 60_000 });
 
@@ -198,7 +198,7 @@ test.describe.serial("Belge Merkezi", () => {
     await dialog.locator("select[name=spaceId]").selectOption({ label: spaceName });
     await dialog.locator("input[name=file]").setInputFiles(path.join(fixtures, "pilot-digital.pdf"));
     await dialog.locator("input[name=title]").fill(`Dijital PDF ${suffix}`);
-    await dialog.locator("select[name=type]").selectOption("Prosedür");
+    await selectUploadDocumentType(dialog, "Prosedür");
     // İnceleme bitince içerikten önerilen numara (TEST-500) aynı alanda kullanıldığından değiştirilir.
     await expect(dialog.locator(".dms-analysis")).toContainText(/önerildi|çıkarılamadı|okunamadı/);
     await dialog.locator("input[name=number]").fill(`PDF-${suffix}`);

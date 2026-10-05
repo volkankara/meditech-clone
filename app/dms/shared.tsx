@@ -3,6 +3,7 @@
 import type { ApiClient } from "../portal-ui";
 import type { FieldDefinition, DynamicValues } from "../../server/dms/dynamic-metadata";
 import type { CodeConfiguration, CodeSegment } from "../../server/dms/document-codes";
+import { DocumentTypePicker } from "./document-type-picker";
 export type { CodeConfiguration, CodeSegment };
 export type { FieldDefinition, DynamicValues };
 export type TypeSchema = { id: string; version: number; fields: FieldDefinition[] };
@@ -366,7 +367,7 @@ export function DocumentStatusPill({ status }: { status: DocumentStatus }) {
   return <span className={`dms-pill ${status.toLowerCase()}`}><i />{statusLabels[status] ?? status}</span>;
 }
 
-export function MetadataFields({ data, onChange, types, definitions = [], codeDefinitions = [], systemAdmin = false, originalNumber = "", pinnedSchema, disabled }: { data: DocumentMetadata; onChange: (next: DocumentMetadata, field: MetadataField) => void; types: string[]; definitions?: DocumentTypeDefinition[]; codeDefinitions?: DocumentCodeDefinition[]; systemAdmin?: boolean; originalNumber?: string; pinnedSchema?: TypeSchema | null; disabled?: boolean }) {
+export function MetadataFields({ data, onChange, types, definitions = [], codeDefinitions = [], systemAdmin = false, originalNumber = "", pinnedSchema, disabled, showProject = true, searchableType = false }: { data: DocumentMetadata; onChange: (next: DocumentMetadata, field: MetadataField) => void; types: string[]; definitions?: DocumentTypeDefinition[]; codeDefinitions?: DocumentCodeDefinition[]; systemAdmin?: boolean; originalNumber?: string; pinnedSchema?: TypeSchema | null; disabled?: boolean; showProject?: boolean; searchableType?: boolean }) {
   const codeDefinition = selectedCodeDefinition(codeDefinitions, data.type);
   const configuration = codeDefinition?.schema.configuration;
   const codeDepartment = configuration?.segments.find((segment) => segment.kind === "DEPARTMENT");
@@ -383,11 +384,12 @@ export function MetadataFields({ data, onChange, types, definitions = [], codeDe
   };
   return <div className="dms-form-grid">
     <label className="span-two">Belge başlığı *<input className="dms-input" name="title" required maxLength={250} disabled={disabled} value={data.title} onChange={(event) => change("title", event.target.value)} placeholder="Örn. Ray bağlantı elemanları kalite sertifikası" /></label>
-    <label>Belge türü *<select className="dms-select" name="type" disabled={disabled} value={data.type} onChange={(event) => onChange({ ...data, type: event.target.value, typeSchemaId: definitions.find((type) => type.name === event.target.value)?.schema.id, dynamicMetadata: {} }, "type")}>{[...new Set([...types, data.type])].map((type) => <option key={type} value={type}>{type}</option>)}</select></label>
+    {searchableType ? <DocumentTypePicker types={types} value={data.type} disabled={disabled} onChange={(type) => onChange(type === data.type ? data : { ...data, type, typeSchemaId: definitions.find((definition) => definition.name === type)?.schema.id, dynamicMetadata: {} }, "type")} />
+      : <label>Belge türü *<select className="dms-select" name="type" disabled={disabled} value={data.type} onChange={(event) => onChange({ ...data, type: event.target.value, typeSchemaId: definitions.find((type) => type.name === event.target.value)?.schema.id, dynamicMetadata: {} }, "type")}>{[...new Set([...types, data.type])].map((type) => <option key={type} value={type}>{type}</option>)}</select></label>}
     <label>Belge numarası<input className="dms-input" name="number" maxLength={80} disabled={disabled || !manualAllowed} value={data.number} onChange={(event) => change("number", event.target.value)} placeholder="Boşsa merkezi şemadan oluşturulur" /><small>{codeDefinition ? `${codeDefinition.name} · kod şeması v${codeDefinition.schema.version}${manualAllowed ? "" : " · yalnız otomatik numara"}` : "Mevcut numara şema değişince korunur."}</small></label>
     {codeDepartment?.kind === "DEPARTMENT" && <label>Kod departmanı *<select className="dms-select" name="codeDepartment" disabled={disabled} required={!originalNumber && !manualOverride} value={data.codeDepartment ?? ""} onChange={(event) => change("codeDepartment", event.target.value)}><option value="">Departman seçin</option>{[...new Set([...Object.keys(codeDepartment.values), ...(data.codeDepartment ? [data.codeDepartment] : [])])].map((department) => <option key={department}>{department}</option>)}</select><small>Kod sınıflandırmasıdır; hedef alana erişim yetkisi vermez.</small></label>}
     {manualOverride && manualAllowed && <label className="span-two">Manuel numara gerekçesi{configuration?.requireManualReason ? " *" : ""}<input className="dms-input" name="numberReason" maxLength={1000} required={configuration?.requireManualReason} disabled={disabled} value={data.numberReason ?? ""} onChange={(event) => change("numberReason", event.target.value)} /></label>}
-    <label>Proje<input className="dms-input" name="project" maxLength={250} disabled={disabled} value={data.project} onChange={(event) => change("project", event.target.value)} placeholder="Proje adı veya kodu" /></label>
+    {showProject && <label>Proje<input className="dms-input" name="project" maxLength={250} disabled={disabled} value={data.project} onChange={(event) => change("project", event.target.value)} placeholder="Proje adı veya kodu" /></label>}
     <label>Firma / ilgili taraf<input className="dms-input" name="company" maxLength={250} disabled={disabled} value={data.company} onChange={(event) => change("company", event.target.value)} placeholder="Firma adı" /></label>
     <label>Belge tarihi<input className="dms-input" name="documentDate" type="date" disabled={disabled} value={data.documentDate} onChange={(event) => change("documentDate", event.target.value)} /></label>
     <label>Son geçerlilik tarihi<input className="dms-input" name="expiry" type="date" disabled={disabled} value={data.expiry} onChange={(event) => change("expiry", event.target.value)} /></label>

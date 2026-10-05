@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import type { Locator, Page } from "@playwright/test";
-import { adminCredentials, apiClient, createReadyUser, createSpace, expect, expectLoggedIn, loginViaUi, test, textFile, uniqueSuffix } from "./support";
+import { adminCredentials, apiClient, createReadyUser, createSpace, expect, expectLoggedIn, loginViaUi, selectUploadDocumentType, test, textFile, uniqueSuffix } from "./support";
 
 // Focused DMS acceptance, not a WCAG certification or an audit of the whole FileHub portal.
 const viewports = [{ width: 390, height: 844 }, { width: 768, height: 1024 }, { width: 1280, height: 800 }];
@@ -63,7 +63,7 @@ test("DMS ordinary owner: real dynamic-field upload, responsive detail panels, k
     const upload = page.getByRole("dialog", { name: "Belge yükle", exact: true });
     await upload.getByRole("combobox", { name: /^Ortak alan/ }).selectOption(space.id);
     await upload.locator("input[name=file]").setInputFiles(textFile("a11y.txt", `Kural eşleşmesi olmayan test içeriği ${suffix}`));
-    await upload.locator("select[name=type]").selectOption(typeName);
+    await selectUploadDocumentType(upload, typeName);
     await upload.locator("input[name=title]").fill(title);
     const reference = upload.getByRole("textbox", { name: "Departman referansı * Hassas bilgi; denetim izinde değer gizlenir.", exact: true });
     await expect(reference).toBeVisible();
@@ -145,14 +145,14 @@ test("DMS department USER editor: responsive typed intake and keyboard routing p
     for (const viewport of viewports) {
       await page.setViewportSize(viewport); await expectPageFits(page);
       await opener.focus(); await page.keyboard.press("Enter"); await expectDialogFits(page, upload);
-      await upload.locator("select[name=type]").selectOption(typeName);
+      await selectUploadDocumentType(upload, typeName);
       await expect(upload.getByRole("textbox", { name: "Kabul kayıt referansı * Hassas bilgi; denetim izinde değer gizlenir.", exact: true })).toBeVisible();
       await screenshot(page, `intake-upload-${viewport.width}`);
       await expectTrapAndEscape(page, upload, upload.getByRole("button", { name: "Vazgeç", exact: true }), opener);
     }
     await page.setViewportSize(viewports[0]); await opener.click();
     await upload.locator("input[name=file]").setInputFiles(textFile("intake-a11y.txt", `Hiçbir otomatik tür ipucuna uymayan kabul içeriği ${suffix}`));
-    await upload.locator("select[name=type]").selectOption(typeName);
+    await selectUploadDocumentType(upload, typeName);
     await upload.locator("input[name=title]").fill(title);
     await upload.getByRole("textbox", { name: "Kabul kayıt referansı * Hassas bilgi; denetim izinde değer gizlenir.", exact: true }).fill(`KABUL-${suffix}`);
     await upload.getByRole("button", { name: "Yükle ve işle", exact: true }).click(); await expect(upload).toHaveCount(0);

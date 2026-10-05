@@ -1,4 +1,4 @@
-import { adminCredentials, apiClient, createReadyUser, createSpace, expect, expectLoggedIn, loginViaUi, test, textFile, uniqueSuffix } from "./support";
+import { adminCredentials, apiClient, createReadyUser, createSpace, expect, expectLoggedIn, loginViaUi, selectUploadDocumentType, test, textFile, uniqueSuffix } from "./support";
 
 test("administrator manages type schema; ordinary user fills and upgrades pinned dynamic metadata", async ({ page, playwright }) => {
   const baseURL = String(test.info().project.use.baseURL);
@@ -36,7 +36,7 @@ test("administrator manages type schema; ordinary user fills and upgrades pinned
   const upload = userPage.getByRole("dialog", { name: "Belge yükle" });
   await upload.locator("select[name=spaceId]").selectOption(space.id);
   await upload.locator("input[name=file]").setInputFiles(textFile("type.txt", "Type catalogue fixture"));
-  await upload.locator("select[name=type]").selectOption(typeName);
+  await selectUploadDocumentType(upload, typeName);
   await upload.locator("input[name=title]").fill(`Şemalı belge ${suffix}`);
   await expect(upload.getByLabel("Tedarikçi referansı *")).toBeVisible();
   await upload.getByRole("button", { name: "Yükle ve işle" }).click();
@@ -82,7 +82,7 @@ test("intake reuses type-specific upload fields and preserves them through manua
   await page.getByRole("button", { name: "Tür ve belge bilgileriyle yükle" }).click();
   const upload = page.getByRole("dialog", { name: "Belge yükle" });
   await upload.locator("input[name=file]").setInputFiles(textFile("typed-intake.txt", "Sınıflandırma ipucu olmayan belge."));
-  await upload.locator("select[name=type]").selectOption(typeName);
+  await selectUploadDocumentType(upload, typeName);
   await upload.locator("input[name=title]").fill(`Türlü kabul ${suffix}`);
   await upload.getByLabel("Kabul referansı *").fill("KABUL-501");
   await upload.getByRole("button", { name: "Yükle ve işle" }).click();
