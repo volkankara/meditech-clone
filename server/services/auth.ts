@@ -1,14 +1,16 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
+import type { Prisma } from "@prisma/client";
 import type { AppConfig } from "../config.js";
 import { constantTimeEqual, randomToken, sha256, verifyPassword } from "../lib/crypto.js";
 import { AppError, unauthorized } from "../lib/errors.js";
 import { normalizeIdentifier } from "../lib/identifiers.js";
 import { prisma } from "../lib/prisma.js";
+import { verifyErpPassword } from "./erp-identity.js";
 
 const LOCK_MINUTES = 15;
 const MAX_FAILED_LOGINS = 5;
 
-export async function authenticateUser(username: string, password: string, ipAddress: string) {
+export async function authenticateUser(username: string, password: string, ipAddress: string, config: AppConfig) {
   const normalized = normalizeIdentifier(username);
   const user = await prisma.user.findFirst({
     where: {
@@ -19,11 +21,15 @@ export async function authenticateUser(username: string, password: string, ipAdd
     },
   });
   const now = new Date();
-  if (!user || user.status !== "ACTIVE" || user.passwordResetPending || (user.lockedUntil && user.lockedUntil > now)) {
+  if (!user || user.deletedAt || user.status !== "ACTIVE" || user.passwordResetPending || (user.lockedUntil && user.lockedUntil > now)) {
     throw new AppError(401, "INVALID_CREDENTIALS", "Kullanıcı adı veya parola hatalı.");
   }
 
-  if (!(await verifyPassword(user.passwordHash, password))) {
+  const linked = Boolean(user.erpUserId || user.erpTenantId);
+  if (linked && (!user.erpUserId || !user.erpTenantId || !user.email)) throw new AppError(503, "ERP_IDENTITY_INCOMPLETE", "ERP hesap bağlantısı doğrulanamadı.");
+  const erpUser = linked ? await verifyErpPassword(config, { erpUserId: user.erpUserId!, erpTenantId: user.erpTenantId!, email: user.email! }, password, ipAddress) : null;
+  const valid = linked ? Boolean(erpUser) : await verifyPassword(user.passwordHash, password);
+  if (!valid) {
     const failedLoginCount = user.failedLoginCount + 1;
     await prisma.user.update({
       where: { id: user.id },
@@ -38,21 +44,21 @@ export async function authenticateUser(username: string, password: string, ipAdd
     throw new AppError(401, "INVALID_CREDENTIALS", "Kullanıcı adı veya parola hatalı.");
   }
 
-  await prisma.user.update({ where: { id: user.id }, data: { failedLoginCount: 0, lockedUntil: null } });
-  return user;
+  return prisma.user.update({ where: { id: user.id }, data: { failedLoginCount: 0, lockedUntil: null } });
 }
 
-export async function createSession(userId: string, request: FastifyRequest, config: AppConfig, remember = false) {
+export async function createSession(userId: string, request: FastifyRequest, config: AppConfig, remember = false, transaction: Prisma.TransactionClient = prisma) {
   const token = randomToken();
   const csrfToken = randomToken();
   const ttlHours = remember ? Math.max(config.SESSION_TTL_HOURS, 24 * 7) : config.SESSION_TTL_HOURS;
   const expiresAt = new Date(Date.now() + ttlHours * 60 * 60_000);
-  const session = await prisma.session.create({
+  const session = await transaction.session.create({
     data: {
       userId,
       tokenHash: sha256(token),
       csrfTokenHash: sha256(csrfToken),
       expiresAt,
+      reauthenticatedAt: new Date(),
       ipAddress: request.ip,
       userAgent: request.headers["user-agent"]?.slice(0, 512),
     },
@@ -81,7 +87,7 @@ export async function resolveSession(request: FastifyRequest, config: AppConfig)
     where: { tokenHash: sha256(token) },
     include: { user: true },
   });
-  if (!session || session.revokedAt || session.expiresAt <= new Date() || session.user.status !== "ACTIVE") return null;
+  if (!session || session.revokedAt || session.expiresAt <= new Date() || session.user.status !== "ACTIVE" || session.user.deletedAt) return null;
   return {
     sessionId: session.id,
     userId: session.userId,
@@ -90,7 +96,19 @@ export async function resolveSession(request: FastifyRequest, config: AppConfig)
     role: session.user.role,
     mustChangePassword: session.user.mustChangePassword,
     csrfTokenHash: session.csrfTokenHash,
+    passwordChangedAt: session.user.passwordChangedAt,
+    reauthenticatedAt: session.reauthenticatedAt,
   };
+}
+
+export async function requireRecentAuthentication(request: FastifyRequest, config: AppConfig) {
+  await requireAuth(request);
+  const auth = request.auth!;
+  const timestamp = auth.reauthenticatedAt?.getTime();
+  const now = Date.now();
+  if (!timestamp || timestamp < auth.passwordChangedAt.getTime() || timestamp > now + 60_000 || now - timestamp > config.STEP_UP_TTL_MINUTES * 60_000) {
+    throw new AppError(403, "STEP_UP_REQUIRED", "Bu işlem için parolanızı yeniden doğrulayın.", { ttlMinutes: config.STEP_UP_TTL_MINUTES });
+  }
 }
 
 export async function requireSession(request: FastifyRequest) {

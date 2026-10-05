@@ -32,6 +32,10 @@ const envSchema = z.object({
   // IP başına hız sınırları; yerel test yığını yüksek değerler verir, üretimde varsayılanlar korunur.
   RATE_LIMIT_GLOBAL_MAX: z.coerce.number().int().min(1).default(240),
   RATE_LIMIT_LOGIN_MAX: z.coerce.number().int().min(1).default(10),
+  ERP_AUTH_ENABLED: booleanString.default(false),
+  ERP_API_URL: z.preprocess((value) => value === "" ? undefined : value, z.string().url().optional()),
+  ERP_SSO_SECRET: optionalSecret,
+  STEP_UP_TTL_MINUTES: z.coerce.number().int().min(1).max(60).default(15),
   // Belge Merkezi: tek belge dosyası sınırı, sözleşme incelemesi ve Gmail belge kabul bağlantısı.
   DMS_MAX_DOCUMENT_BYTES: z.coerce.number().int().min(1024 * 1024).max(200 * 1024 ** 2).default(20 * 1024 ** 2),
   DMS_MAX_CONCURRENT_UPLOADS: z.coerce.number().int().min(1).max(2).default(2),
@@ -83,6 +87,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
 
   const data = parsed.data;
+  if (data.ERP_AUTH_ENABLED) {
+    if (!data.ERP_API_URL || !data.ERP_SSO_SECRET || data.ERP_SSO_SECRET.length < 32 || data.ERP_SSO_SECRET.length > 512 || /\s/.test(data.ERP_SSO_SECRET) || /development-only|change.?me|example|placeholder/i.test(data.ERP_SSO_SECRET)) {
+      throw new Error("Geçersiz ortam ayarı: ERP_AUTH_ENABLED için ERP_API_URL ve geçerli ERP_SSO_SECRET gerekli.");
+    }
+    const endpoint = new URL(data.ERP_API_URL);
+    if (!new Set(["http:", "https:"]).has(endpoint.protocol) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash || (data.NODE_ENV === "production" && endpoint.protocol !== "https:")) {
+      throw new Error("Geçersiz ortam ayarı: ERP_API_URL güvenli olmalı; production HTTPS gerektirir.");
+    }
+  }
   if (data.DMS_AI_CLASSIFICATION_ENABLED || (data.NODE_ENV === "production" && data.DMS_CONTRACT_REVIEW_ENABLED)) {
     if (!data.OPENAI_API_KEY || data.OPENAI_API_KEY.length > 1024 || /\s/.test(data.OPENAI_API_KEY)) {
       throw new Error("Geçersiz ortam ayarı: etkin OpenAI özelliği için geçerli sunucu OPENAI_API_KEY gerekli.");
