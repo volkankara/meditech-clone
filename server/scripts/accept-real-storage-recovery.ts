@@ -16,7 +16,7 @@ export function safeAcceptanceError(error: unknown): { name?: string; code?: str
   const message = error instanceof Error ? error.message : undefined;
   return { ...(name && /^[A-Za-z][A-Za-z0-9]{0,79}$/.test(name) ? { name } : {}), ...(code && /^[A-Z0-9_]{1,80}$/.test(code) ? { code } : {}), ...(message && /^[A-Z][A-Z0-9_]{2,79}$/.test(message) ? { guard: message } : {}) };
 }
-export type AcceptanceOptions = { mount: string; secondMount?: string; fixture: string; schema: string };
+export type AcceptanceOptions = { mount: string; secondMount?: string; fixture: string; schema: string; allowEmptyFixtureDirectoryCleanup?: boolean };
 export function acceptancePayload(fixture: string): Buffer {
   if (!new RegExp(`^FileHub-Acceptance-${uuid}$`).test(fixture)) fail("ISOLATED_FIXTURE_REQUIRED");
   // Reconstructible without private in-memory randomness after a process crash.
@@ -28,6 +28,7 @@ export function acceptanceOptions(args: string[], databaseUrl: string | undefine
   const values = new Map<string, string>();
   for (const arg of args) {
     if (arg === "--allow-service-fixtures") { if (values.has("allow")) fail("DUPLICATE_ARGUMENT"); values.set("allow", "true"); continue; }
+    if (arg === "--allow-empty-fixture-directory-cleanup") { if (values.has("empty-cleanup")) fail("DUPLICATE_ARGUMENT"); values.set("empty-cleanup", "true"); continue; }
     const match = /^--(mount|second-mount|fixture|isolated-schema)=(.+)$/.exec(arg);
     if (!match || values.has(match[1])) fail("INVALID_ARGUMENT");
     values.set(match[1], match[2]);
@@ -38,7 +39,7 @@ export function acceptanceOptions(args: string[], databaseUrl: string | undefine
   if (!new RegExp(`^FileHub-Acceptance-${uuid}$`).test(fixture) || !/^acceptance_[a-f0-9]{32}$/.test(schema)) fail("ISOLATED_FIXTURE_REQUIRED");
   let db: URL; try { db = new URL(databaseUrl ?? ""); } catch { return fail("ISOLATED_DATABASE_REQUIRED"); }
   if (!new Set(["postgres:", "postgresql:"]).has(db.protocol) || db.hostname !== "127.0.0.1" || db.port !== "55433" || db.pathname !== `/filehub_acceptance_${schema.slice("acceptance_".length)}` || db.hash || db.searchParams.getAll("schema").length !== 1 || db.searchParams.get("schema") !== schema || [...db.searchParams.keys()].some((key) => !new Set(["schema", "connection_limit", "connect_timeout", "pool_timeout"]).has(key))) fail("ISOLATED_DATABASE_REQUIRED");
-  return { mount, ...(secondMount ? { secondMount } : {}), fixture, schema };
+  return { mount, ...(secondMount ? { secondMount } : {}), fixture, schema, ...(values.has("empty-cleanup") ? { allowEmptyFixtureDirectoryCleanup: true } : {}) };
 }
 
 type ObjectProof = { bytes: number; sha256: string };
@@ -55,6 +56,8 @@ export class FixtureProviderGuard {
   private readonly seenDirectories = new Set<string>();
   private readonly roots: string[];
   private readonly origin: string;
+  private readonly allowEmptyDirectoryCleanup: boolean;
+  emptyDirectoryFallbacks = 0;
   private readonly signal = AbortSignal.timeout(180_000);
   cleanup = false;
 
@@ -62,6 +65,7 @@ export class FixtureProviderGuard {
     const base = new URL(baseUrl);
     if (!new Set(["https:", "http:"]).has(base.protocol) || base.username || base.password || base.search || base.hash) fail("PROVIDER_ORIGIN_INVALID");
     this.origin = base.origin;
+    this.allowEmptyDirectoryCleanup = options.allowEmptyFixtureDirectoryCleanup === true;
     const dav = `${base.pathname.replace(/\/$/, "")}/remote.php/dav/groupfolders/${encodeURIComponent(serviceUser)}`;
     this.roots = [options.mount, ...(options.secondMount ? [options.secondMount] : [])].map((mount) => canonicalDavPath(`${dav}/${encodeURIComponent(mount)}/${options.fixture}`));
   }
@@ -122,6 +126,20 @@ export class FixtureProviderGuard {
     return { ...after, content: Buffer.concat(chunks) };
   }
 
+  private async emptyDirectoryProof(url: URL, headers: Headers, expectedTag?: string): Promise<DavSelf> {
+    const path = this.assertPath(url);
+    if (!this.cleanup || !this.directories.has(path)) fail("UNOWNED_DIRECTORY_DELETE");
+    const before = await this.stat(url, headers);
+    if (!before?.directory || expectedTag !== undefined && before.etag !== expectedTag) fail("OWNED_DIRECTORY_CHANGED");
+    const listing = await this.raw(url, { method: "PROPFIND", headers: new Headers([...headers, ["Depth", "1"]]), body: '<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>' });
+    if (listing.status !== 207) fail("DIRECTORY_NOT_EMPTY");
+    const children = array<Record<string, unknown>>(parser.parse(await this.text(listing)).multistatus?.response);
+    if (children.length !== 1 || typeof children[0].href !== "string" || this.assertPath(new URL(children[0].href, url)) !== path) fail("DIRECTORY_NOT_EMPTY");
+    const after = await this.stat(url, headers);
+    if (!after?.directory || after.etag !== before.etag || after.bytes !== before.bytes) fail("OWNED_DIRECTORY_CHANGED");
+    return after;
+  }
+
   readonly fetch: typeof fetch = async (input, init = {}) => {
     const url = new URL(input instanceof Request ? input.url : String(input)), path = this.assertPath(url), method = (init.method ?? "GET").toUpperCase(), headers = new Headers(init.headers);
     this.requests[method] = (this.requests[method] ?? 0) + 1;
@@ -156,15 +174,18 @@ export class FixtureProviderGuard {
         const stat = await this.verify(path, headers); if (!stat) return new Response(null, { status: 404 });
         headers.set("If-Match", stat.etag);
       } else {
-        if (!this.cleanup || !this.directories.has(path)) fail("UNOWNED_DIRECTORY_DELETE");
-        const before = await this.stat(url, headers); if (!before?.directory) fail("OWNED_DIRECTORY_CHANGED");
-        const listing = await this.raw(url, { method: "PROPFIND", headers: new Headers([...headers, ["Depth", "1"]]), body: '<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>' });
-        if (listing.status !== 207) fail("DIRECTORY_NOT_EMPTY");
-        const children = array<Record<string, unknown>>(parser.parse(await this.text(listing)).multistatus?.response);
-        if (children.length !== 1 || typeof children[0].href !== "string" || this.assertPath(new URL(children[0].href, url)) !== path) fail("DIRECTORY_NOT_EMPTY");
-        const stat = await this.stat(url, headers); if (!stat?.directory || stat.etag !== before.etag || stat.bytes !== before.bytes) fail("OWNED_DIRECTORY_CHANGED"); headers.set("If-Match", stat.etag);
+        const stat = await this.emptyDirectoryProof(url, headers); headers.set("If-Match", stat.etag);
       }
-      const response = await this.raw(url, { ...init, headers });
+      let response = await this.raw(url, { ...init, headers });
+      if (response.status === 412 && this.allowEmptyDirectoryCleanup && !this.objects.has(path) && this.directories.has(path) && this.cleanup) {
+        await response.body?.cancel();
+        // Stock Sabre checks specific If-Match ETags only for IFile, not ICollection.
+        // Explicit test-fixture consent allows this non-atomic directory-only fallback;
+        // files and production adapters NEVER receive an unconditioned DELETE fallback.
+        const freshHeaders = new Headers(headers); freshHeaders.delete("If-Match");
+        await this.emptyDirectoryProof(url, freshHeaders, headers.get("If-Match")!);
+        response = await this.raw(url, { ...init, headers: freshHeaders }); this.emptyDirectoryFallbacks++;
+      }
       if (!new Set([204, 404]).has(response.status)) { await response.body?.cancel(); fail("CONDITIONAL_DELETE_FAILED"); }
       if (this.directories.has(path)) this.directories.delete(path); return response;
     }
@@ -314,7 +335,7 @@ export async function runRealStorageAcceptance(args = process.argv.slice(2)): Pr
       acceptancePhase = "verified-empty-directory-cleanup";
       for (const path of [...guard.directories].sort((a, b) => b.split("/").length - a.split("/").length)) await guard.fetch(new URL(path, config.NEXTCLOUD_URL), { method: "DELETE", headers });
       assert.equal(guard.directories.size, 0);
-      console.log(JSON.stringify({ fixtureCleanup: "verified-empty-conditional-delete", requests: guard.requests }));
+      console.log(JSON.stringify({ fixtureCleanup: guard.emptyDirectoryFallbacks ? "conditional-files-and-explicit-nonatomic-empty-fixture-directories" : "verified-empty-conditional-delete", emptyFixtureDirectoryFallbacks: guard.emptyDirectoryFallbacks, directoryCleanupAtomic: guard.emptyDirectoryFallbacks === 0, requests: guard.requests }));
     } catch (error) {
       cleanupFailed = true;
       console.error(JSON.stringify({ acceptanceFailure: "cleanup", phase: acceptancePhase, ownedDirectoriesRemaining: guard.directories.size, ...safeAcceptanceError(error) }));

@@ -8,8 +8,9 @@ const db = `postgresql://fixture:secret@127.0.0.1:55433/filehub_${schema}?schema
 
 test("real acceptance requires explicit fixture consent and exact reverse-tunnel isolated schema before imports", () => {
   assert.deepEqual(acceptanceOptions(args, db), { mount: "Existing mount", fixture, schema });
+  assert.equal(acceptanceOptions([...args, "--allow-empty-fixture-directory-cleanup"], db).allowEmptyFixtureDirectoryCleanup, true);
   for (const value of [undefined, db.replace("55433", "5432"), db.replace("127.0.0.1", "localhost"), db.replace("127.0.0.1", "10.0.0.1"), db.replace(`/filehub_${schema}`, "/filehub"), db.replace(schema, "public"), `${db}&schema=public`, `${db}&options=-csearch_path=public`]) assert.throws(() => acceptanceOptions(args, value), /ISOLATED_DATABASE_REQUIRED/);
-  for (const invalid of [args.slice(1), [...args, "--allow-service-fixtures"], [...args, "--unknown=x"], args.map((arg) => arg.startsWith("--fixture") ? "--fixture=existing-folder" : arg), args.map((arg) => arg.startsWith("--mount") ? "--mount=../existing" : arg), [...args, "--second-mount=Existing mount"]]) assert.throws(() => acceptanceOptions(invalid, db));
+  for (const invalid of [args.slice(1), [...args, "--allow-service-fixtures"], [...args, "--allow-empty-fixture-directory-cleanup", "--allow-empty-fixture-directory-cleanup"], [...args, "--unknown=x"], args.map((arg) => arg.startsWith("--fixture") ? "--fixture=existing-folder" : arg), args.map((arg) => arg.startsWith("--mount") ? "--mount=../existing" : arg), [...args, "--second-mount=Existing mount"]]) assert.throws(() => acceptanceOptions(invalid, db));
   assert.throws(() => acceptanceOptions(args, db.replace("55433", "5432")), (error: Error) => !error.message.includes("secret"));
 });
 
@@ -107,4 +108,43 @@ test("non-ASCII DAV href percent-hex case is canonical but actual ASCII mount ca
   await assert.rejects(guard.fetch(`https://provider.invalid${path.replace(fixture, fixture.toLowerCase())}`, { method: "GET" }), /PROVIDER_SCOPE_DENIED/);
   await assert.rejects(guard.fetch(`https://provider.invalid${guard.path(0)}/%2funknown`, { method: "GET" }), /PROVIDER_SCOPE_DENIED/);
   assert.equal(providerCalls, 4);
+});
+
+test("explicit empty-fixture directory fallback never applies without consent or after child/tag changes", async () => {
+  for (const scenario of ["closed", "empty", "child", "changed"] as const) {
+    let conditionalDeletes = 0, normalDeletes = 0, listings = 0, stats = 0;
+    const guard = new FixtureProviderGuard("https://provider.invalid", "service", acceptanceOptions(scenario === "closed" ? args : [...args, "--allow-empty-fixture-directory-cleanup"], db), async (input, init) => {
+      const headers = new Headers(init?.headers), path = new URL(String(input)).pathname;
+      if (init?.method === "MKCOL") return new Response(null, { status: 201 });
+      if (init?.method === "DELETE") {
+        if (headers.has("If-Match")) { conditionalDeletes++; return new Response(null, { status: 412 }); }
+        normalDeletes++; return new Response(null, { status: 204 });
+      }
+      if (headers.get("Depth") === "1") listings++; else stats++;
+      const tag = scenario === "changed" && conditionalDeletes ? "changed" : "canonical";
+      const child = scenario === "child" && listings > 1 ? `<d:response><d:href>${path}/unexpected.txt</d:href></d:response>` : "";
+      return new Response(`<d:multistatus xmlns:d="DAV:"><d:response><d:href>${path}</d:href><d:propstat><d:prop><d:getetag>&quot;${tag}&quot;</d:getetag><d:getcontentlength>0</d:getcontentlength><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>${child}</d:multistatus>`, { status: 207 });
+    });
+    const url = `https://provider.invalid${guard.path(0)}`;
+    await guard.fetch(url, { method: "MKCOL" }); guard.cleanup = true;
+    if (scenario === "empty") {
+      assert.equal((await guard.fetch(url, { method: "DELETE" })).status, 204);
+      assert.equal(guard.directories.size, 0); assert.equal(stats, 4); assert.equal(listings, 2); assert.equal(guard.emptyDirectoryFallbacks, 1);
+    } else await assert.rejects(guard.fetch(url, { method: "DELETE" }), new RegExp(scenario === "closed" ? "CONDITIONAL_DELETE_FAILED" : scenario === "child" ? "DIRECTORY_NOT_EMPTY" : "OWNED_DIRECTORY_CHANGED"));
+    assert.equal(conditionalDeletes, 1); assert.equal(normalDeletes, scenario === "empty" ? 1 : 0);
+  }
+});
+
+test("empty-directory consent never enables unconditioned file deletion after provider precondition failure", async () => {
+  let fileDeletes = 0;
+  const guard = new FixtureProviderGuard("https://provider.invalid", "service", acceptanceOptions([...args, "--allow-empty-fixture-directory-cleanup"], db), async (input, init) => {
+    if (init?.method === "MKCOL") return new Response(null, { status: 201 });
+    if (init?.method === "GET") return new Response("owned");
+    if (init?.method === "DELETE") { assert.equal(new Headers(init.headers).get("If-Match"), '"canonical"'); fileDeletes++; return new Response(null, { status: 412 }); }
+    return new Response(`<d:multistatus xmlns:d="DAV:"><d:response><d:href>${new URL(String(input)).pathname}</d:href><d:propstat><d:prop><d:getetag>&quot;canonical&quot;</d:getetag><d:getcontentlength>5</d:getcontentlength><d:resourcetype/></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`, { status: 207 });
+  });
+  await guard.fetch(`https://provider.invalid${guard.path(0)}`, { method: "MKCOL" });
+  const path = guard.path(0, "proof.txt"); guard.register(path, Buffer.from("owned")); guard.cleanup = true;
+  await assert.rejects(guard.fetch(`https://provider.invalid${path}`, { method: "DELETE" }), /CONDITIONAL_DELETE_FAILED/);
+  assert.equal(fileDeletes, 1); assert.equal(guard.emptyDirectoryFallbacks, 0);
 });
