@@ -45,6 +45,16 @@ Sistem yöneticisi başlangıç alt sınırını artırabilir fakat sayaç geriy
 
 İlişki yönetimi mevcut düzenleme iznini kullanır, yeni rol veya özel içerik erişimi vermez. Onaylı sürüm değişmez; hold ve kapalı alan altında ilişki ekleme/kaldırma yasaktır. Ayrıntılar [geliştirme belgesinde](development.md#belge-ilişkileri) açıklanır.
 
+## Arama indeksleri migration koşulları
+
+Arama migration'ı [PostgreSQL 14+ SQL-standard function body](https://www.postgresql.org/docs/14/sql-createfunction.html) desteği, UTF8 veritabanı, ICU `und-x-icu` collation ve `pg_trgm` extension ister. Yerel kanıt PostgreSQL 18 üzerindedir; hedef sunucuda bu koşullar ve production veri kopyası ayrıca doğrulanmalıdır. Migration yetkili DB rolüyle extension/index kurar; runtime rolüne superuser/extension yönetimi vermeyin. Önce `pg_available_extensions` ve `pg_collation` envanterini, yeterli disk/WAL kapasitesini, tablo boyutlarını ve yedeği doğrulayın. Bu çalışma sunucuda migration veya deploy uygulamamıştır.
+
+Migration normal `CREATE INDEX` kullanır; büyük canlı tablolarda yazma kilidi, disk ve WAL maliyeti vardır. Production kopyasında süre/kilit ölçülüp bakım penceresi belirlenmeden uygulamayın. `CREATE INDEX CONCURRENTLY` ve parçalara ayrılmış kurulum gerekiyorsa ayrı incelenmiş rollout hazırlanmalıdır; uygulanmış migration dosyası değiştirilmez. ICU/normalizasyon kuralları değiştiğinde expression indekslerinin yeniden kurulması gerekir; eski indeksle yeni fonksiyon davranışını karıştırmayın.
+
+Yerel eski-veri testi belge metadata'sının, sürüm snapshot'ının ve sayfa metninin korunmasını doğrular. 100k sentetik kayıtla ana liste/arama/stats test edilmiştir; production eşzamanlı yük veya tüm Kabul/iş/manifest/ilişki uçları için ölçek kabulü yoktur. Filtre, cursor ve test sözleşmesi [geliştirme belgesinde](development.md#belge-merkezi-arama-ve-sayfalama) açıklanır.
+
+Arama ve dinamik filtreler hassas değerleri query parametresinde taşıyabilir. API logger DMS/admin-DMS query kısmını redakte eder; bu tek başına reverse proxy, APM veya network trace kayıtlarını temizlemez. Nginx access logunda DMS için tam `$request`/`$request_uri` yerine query içermeyen `$uri` kaydedilmeli, APM URL/query capture kapatılmalı veya aynı şekilde redakte edilmelidir. Mevcut Nginx şablonu bunu otomatik sağlamaz. Gerçek proxy/APM üzerinde redaksiyon kabulü tamamlanmadan hassas filtrelerle production kullanımı kabul edilmez; lokal kod testi bu kapıyı kapatmaz.
+
 ## DMS worker işletimi
 
 Worker ayarları ve yerel doğrulama [geliştirme belgesinde](development.md#kalıcı-belge-işleme) açıklanır. Production'da istemci çıkarım API'si kapalıdır. `DMS_MALWARE_SCANNER_MODE=disabled` güvenli bir kapalı durumdur; yeni dosya kabul edilmez. Gerçek ClamAV kullanılacaksa temiz belge, EICAR, timeout ve servisin kapanması ayrıca staging'de doğrulanmalıdır. İşleyen dosyalar için scanner imza güncelliği ve motorun dosya boyutu sınırı DMS sınırıyla uyumlu olmalıdır.
