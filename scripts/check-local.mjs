@@ -7,7 +7,7 @@ if (!npmCli) throw new Error("Bu kontrolü npm run check:local ile başlatın.")
 const env = { ...process.env, DATABASE_URL: process.env.DATABASE_URL || stackEnvironment().DATABASE_URL };
 const steps = [
   ["run", "lint"], ["run", "build:api"], ["run", "db:validate"], ["audit", "--omit=dev"],
-  ["test"], ["run", "test:production-portal"], ["run", "test:local-lifecycle"], ["run", "test:local"], ["run", "test:local", "--", "--server-processing", "--skip-integration"],
+  ["test"], ["run", "test:production-portal"], ["run", "test:production-boundary"], ["run", "test:local-lifecycle"], ["run", "test:local"], ["run", "test:local", "--", "--server-processing", "--skip-integration"],
 ];
 console.log("Yerel doğrulama test veritabanını sıfırlar. Üretim sistemine bağlanmaz.");
 for (const args of steps) {

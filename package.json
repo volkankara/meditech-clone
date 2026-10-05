@@ -28,6 +28,7 @@
     "test:local": "node scripts/run-local-tests.mjs",
     "test:local-lifecycle": "node --test tests/operations/local-stack-lifecycle.test.mjs",
     "test:production-portal": "node --test tests/operations/production-startup.test.mjs tests/operations/production-portal-csp.test.mjs",
+    "test:production-boundary": "node scripts/run-production-boundary.mjs",
     "check:local": "node scripts/check-local.mjs",
     "test:e2e": "playwright test"
   },
