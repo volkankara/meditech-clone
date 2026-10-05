@@ -5,6 +5,8 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "re
 import { EmptyPanel, errorMessage, focusFormError, formatBytes, formatDate, PageTitle, useModalFocus, type ApiClient, type NoticeKind } from "../portal-ui";
 import { DocumentDetailModal } from "./document-detail";
 import { extractDocumentText, isAbortError, type ExtractionResult } from "./processing";
+import { DocumentTypeManager } from "./document-type-manager";
+import { DocumentCodeManager } from "./document-code-manager";
 import {
   applySuggestions,
   DocumentStatusPill,
@@ -13,6 +15,7 @@ import {
   fallbackDocumentTypes,
   fetchVersionFile,
   MetadataFields,
+  selectedCodeDefinition,
   metadataFieldLabels,
   postJson,
   processingLabels,
@@ -37,10 +40,14 @@ type LoadedCenter = { key: string; list: DocumentList; stats: DocumentStats; job
 
 const emptyList: DocumentList = { documents: [], total: 0, page: 1, pages: 1 };
 
-/** Tarayıcıda metin çıkarımı yapar ve sonucu sunucuya kalıcılaştırır; hata durumunda iş kuyruğunda kalır. */
-export function useDocumentProcessor(api: ApiClient, notify: Notify) {
+/** Server mode only queues work; legacy development mode can persist browser extraction. */
+export function useDocumentProcessor(api: ApiClient, notify: Notify, settings?: DmsSettings | null) {
   const [progress, setProgress] = useState("");
   const processFile = useCallback(async (documentId: string, versionId: string, file: File, prepared?: ExtractionResult | null): Promise<RoutingResult | null> => {
+    if (settings?.serverProcessing !== false) {
+      notify("success", "Belge kaydedildi; metin çıkarımı sunucuda tamamlanacak.");
+      return null;
+    }
     setProgress(prepared?.complete ? "Belge metni kaydediliyor…" : "Belge metni hazırlanıyor…");
     try {
       // Yükleme öncesi inceleme belgenin tüm sayfalarını okuduysa metin yeniden çıkarılmaz.
@@ -60,7 +67,7 @@ export function useDocumentProcessor(api: ApiClient, notify: Notify) {
     } finally {
       setProgress("");
     }
-  }, [api, notify]);
+  }, [api, notify, settings?.serverProcessing]);
   return { progress, processFile };
 }
 
@@ -69,13 +76,14 @@ export function ProcessingBanner({ progress }: { progress: string }) {
   return <div className="content-progress dms-progress" role="status"><LoaderCircle className="spin" size={16} /><span><strong>{progress}</strong><small>İşlem sırasında bu sekmeyi açık tutun.</small></span></div>;
 }
 
-export function DocumentCenter({ api, spaces, settings, search, notify, onSpacesChanged, spaceId, spaceName }: {
+export function DocumentCenter({ api, spaces, settings, search, notify, onSpacesChanged, onCatalogueChanged, spaceId, spaceName }: {
   api: ApiClient;
   spaces: SpaceOption[];
   settings: DmsSettings | null;
   search: string;
   notify: Notify;
   onSpacesChanged: () => Promise<void>;
+  onCatalogueChanged?: () => Promise<void>;
   spaceId?: string;
   spaceName?: string;
 }) {
@@ -89,9 +97,11 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
   const [tick, setTick] = useState(0);
   const [loaded, setLoaded] = useState<LoadedCenter | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [typesOpen, setTypesOpen] = useState(false);
+  const [codesOpen, setCodesOpen] = useState(false);
   const [detail, setDetail] = useState<{ id: string; page: number } | null>(null);
   const [roleTargets, setRoleTargets] = useState<SpaceOption[] | null>(null);
-  const { progress, processFile } = useDocumentProcessor(api, notify);
+  const { progress, processFile } = useDocumentProcessor(api, notify, settings);
   const types = settings?.documentTypes ?? fallbackDocumentTypes;
   // Yükleme hedefleri: eski alan yükleme biti ya da birim rolü (document.create) olan alanlar; sunucu listesi öncelikli.
   const uploadTargets = useMemo(() => {
@@ -100,6 +110,11 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
   }, [roleTargets, spaces, spaceId]);
   const effectiveSpace = spaceId ?? spaceFilter;
   const loadKey = JSON.stringify({ tab, effectiveSpace, typeFilter, statusFilter, page, query, tick });
+  useEffect(() => {
+    if (!settings?.serverProcessing) return;
+    const timer = window.setInterval(() => setTick((value) => value + 1), 5000);
+    return () => window.clearInterval(timer);
+  }, [settings?.serverProcessing]);
 
   useEffect(() => {
     let ignore = false;
@@ -162,6 +177,12 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
 
   const retryJob = async (job: JobRow) => {
     try {
+      if (settings?.serverProcessing) {
+        await postJson(api, `/api/dms/documents/${job.documentId}/reprocess`, { versionId: job.versionId });
+        notify("success", "Belge sunucuda işleme kuyruğuna alındı.");
+        await refresh();
+        return;
+      }
       const file = await fetchVersionFile(job.documentId, job.versionId, job.filename, job.mime);
       await processFile(job.documentId, job.versionId, file);
       await refresh();
@@ -198,6 +219,9 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
   const actions = <div className="heading-actions">{!embedded && <a className="secondary-button" href="/api/dms/export" title="Belge bilgileri, sürüm kimlikleri ve dosya özetlerini JSON olarak indirir"><ArrowDownToLine size={16} />Envanteri indir</a>}<button type="button" className="secondary-button" onClick={() => void refresh()} disabled={loading}><RefreshCw size={16} />Yenile</button><button type="button" className="primary-button" onClick={() => setUploadOpen(true)} disabled={!uploadTargets.length || Boolean(progress)}><Plus size={17} />Belge Yükle</button></div>;
 
   const body = <>
+    {settings?.canManageDocumentTypes && <div className="dms-inline-actions start"><button type="button" className="secondary-button" onClick={() => setTypesOpen(true)}>Belge türlerini yönet</button><button type="button" className="secondary-button" onClick={() => setCodesOpen(true)}>Belge kodlarını yönet</button></div>}
+    {typesOpen && <DocumentTypeManager api={api} onClose={() => setTypesOpen(false)} onChanged={onCatalogueChanged ?? onSpacesChanged} />}
+    {codesOpen && <DocumentCodeManager api={api} types={settings?.typeDefinitions ?? []} onClose={() => setCodesOpen(false)} onChanged={onCatalogueChanged ?? onSpacesChanged} />}
     {embedded
       ? <div className="panel-heading"><div><span className="eyebrow">BELGE MERKEZİ</span><h2>{spaceName} belgeleri</h2><p>Bu ortak alanın sürümlenen ve onay akışına bağlı belgeleri.</p></div>{actions}</div>
       : <PageTitle eyebrow="BELGE MERKEZİ" title="Belgeleriniz, tek bir yerde." description="Sürümlenen, aranabilir ve iş akışına bağlı kurumsal belgeler. Görebildikleriniz rolünüz, biriminiz ve belgelerin gizlilik seviyesine göre belirlenir; dosyalar ortak alanların Nextcloud klasöründe korunur." action={actions} />}
@@ -235,7 +259,7 @@ const analysisLimits = { pages: 3, charactersPerPage: 20_000 } as const;
  * Dosya seçildiğinde ilk sayfalar tarayıcıda okunur, metin sunucudaki kural tabanlı öneriye gönderilir ve kullanıcının
  * elle doldurmadığı alanlar önerilerle dolar. Yeni dosya seçimi, kapatma veya gönderme süren incelemeyi iptal eder.
  */
-function UploadDocumentModal({ api, spaces, defaultSpaceId, settings, onClose, onSubmit }: {
+export function UploadDocumentModal({ api, spaces, defaultSpaceId, settings, onClose, onSubmit }: {
   api: ApiClient;
   spaces: SpaceOption[];
   defaultSpaceId: string;
@@ -314,7 +338,7 @@ function UploadDocumentModal({ api, spaces, defaultSpaceId, settings, onClose, o
       return;
     }
     // Yeni dosyada elle girilmemiş alanlar sıfırlanır ve dosya adından geçici başlık üretilir; öneriler ardından gelir.
-    const reset: Record<string, string> = { ...metadataRef.current };
+    const reset: Record<string, unknown> = { ...metadataRef.current };
     for (const key of Object.keys(emptyMetadata) as MetadataField[]) {
       if (!touched.current.has(key)) reset[key] = key === "title" ? titleFromFilename(next.name) : emptyMetadata[key];
     }
@@ -322,6 +346,10 @@ function UploadDocumentModal({ api, spaces, defaultSpaceId, settings, onClose, o
     setMetadata(reset as DocumentMetadata);
     if (next.size > maxBytes) {
       setAnalysis(idleAnalysis);
+      return;
+    }
+    if (settings?.serverProcessing !== false) {
+      setAnalysis({ status: "idle", message: "İçerik, yükleme ve güvenlik taramasından sonra sunucuda okunur. Belge bilgilerini şimdi elle girebilirsiniz.", applied: [] });
       return;
     }
     void analyze(next);
@@ -347,7 +375,7 @@ function UploadDocumentModal({ api, spaces, defaultSpaceId, settings, onClose, o
     setBusy(true);
     setError("");
     try {
-      await onSubmit({ spaceId, metadata, file, uploadId: uploadId.current, prepared: prepared.current });
+      await onSubmit({ spaceId, metadata: { ...metadata, typeSchemaId: metadata.typeSchemaId ?? settings?.typeDefinitions?.find((type) => type.name === metadata.type)?.schema.id, numberSchemaId: selectedCodeDefinition(settings?.codeDefinitions ?? [], metadata.type)?.schema.id }, file, uploadId: uploadId.current, prepared: prepared.current });
     } catch (submitError) {
       focusFormError(submitError, formElement);
       setError(errorMessage(submitError, "Belge yüklenemedi."));
@@ -358,17 +386,17 @@ function UploadDocumentModal({ api, spaces, defaultSpaceId, settings, onClose, o
 
   return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && !busy && onClose()}>
     <form ref={dialogRef} className="modal dms-upload-modal" role="dialog" aria-modal="true" aria-label="Belge yükle" onSubmit={submit}>
-      <div className="modal-head"><div><span className="eyebrow">BELGE MERKEZİ</span><h2>Belge Yükle</h2><p>Orijinal dosya korunur ve ortak alanın Nextcloud klasörüne yazılır. Dosya seçildiğinde belge bilgileri içerikten önerilir; kaydetmeden önce kontrol edin.</p></div><button type="button" className="icon-button" onClick={onClose} aria-label="Pencereyi kapat" disabled={busy}><X size={19} /></button></div>
+      <div className="modal-head"><div><span className="eyebrow">BELGE MERKEZİ</span><h2>Belge Yükle</h2><p>Orijinal dosya korunur ve ortak alanın Nextcloud klasörüne yazılır. {settings?.serverProcessing !== false ? "İçerik güvenlik taramasından sonra sunucuda okunur; belge bilgilerini elle girin." : "Dosya seçildiğinde belge bilgileri içerikten önerilir; kaydetmeden önce kontrol edin."}</p></div><button type="button" className="icon-button" onClick={onClose} aria-label="Pencereyi kapat" disabled={busy}><X size={19} /></button></div>
       <div className="modal-body">
         <label>Ortak alan<select className="dms-select" name="spaceId" required value={spaceId} onChange={(event) => setSpaceId(event.target.value)}>{spaces.map((space) => <option key={space.id} value={space.id}>{space.name}{space.kind === "INTAKE" ? " · Belge kabul" : space.kind === "PERSONAL" ? " · Kişisel" : space.department ? ` · ${space.department}` : ""}</option>)}</select></label>
         <label className={`dms-dropzone ${file ? "has-file" : ""}`} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); chooseFile(event.dataTransfer.files[0] ?? null); }}>
           <input type="file" name="file" accept={settings?.accept ?? fallbackAccept} onChange={(event) => chooseFile(event.target.files?.[0] ?? null)} />
           <Upload size={26} /><strong>{file ? file.name : "Dosyanızı bırakın veya seçin"}</strong><span>{file ? formatBytes(file.size) : `PDF, DOCX, TXT, CSV, PNG, JPG, WEBP · En fazla ${formatBytes(maxBytes)}`}</span>
         </label>
-        {analysis.status !== "idle" && <div className={`dms-notice dms-analysis ${analysis.status === "done" && analysis.applied.length ? "success" : ""}`} role="status">{analysis.status === "running" ? <LoaderCircle className="spin" size={15} /> : <Sparkles size={15} />}<span>{analysis.message}</span></div>}
-        <MetadataFields data={metadata} onChange={changeMetadata} types={types} disabled={busy} />
+        {analysis.message && <div className={`dms-notice dms-analysis ${analysis.status === "done" && analysis.applied.length ? "success" : ""}`} role="status">{analysis.status === "running" ? <LoaderCircle className="spin" size={15} /> : <Sparkles size={15} />}<span>{analysis.message}</span></div>}
+        <MetadataFields data={metadata} onChange={changeMetadata} types={types} definitions={settings?.typeDefinitions} codeDefinitions={settings?.codeDefinitions} systemAdmin={settings?.canManageDocumentTypes} disabled={busy} />
         {error && <div className="dms-notice error" role="alert">{error}</div>}
-        <div className="role-warning"><ScanText size={17} /><p>Dosya seçildiğinde ilk sayfalar tarayıcınızda okunur ve belge bilgileri önerilir; yükleme sonrası tam metin çıkarımı ve Türkçe OCR yine tarayıcınızda çalışır. İçerik üçüncü taraf servise gönderilmez; işlem sırasında sekmeyi açık tutun.</p></div>
+        <div className="role-warning"><ScanText size={17} /><p>{settings?.serverProcessing !== false ? "Yükleme tamamlanınca metin çıkarımı ve Türkçe OCR sunucuda devam eder. Bu sekmeyi kapatabilirsiniz; metin çıkarımı üçüncü taraf servise içerik göndermez." : "Dosya seçildiğinde ilk sayfalar tarayıcınızda okunur ve belge bilgileri önerilir; yükleme sonrası tam metin çıkarımı ve Türkçe OCR yine tarayıcınızda çalışır. İçerik üçüncü taraf servise gönderilmez; işlem sırasında sekmeyi açık tutun."}</p></div>
       </div>
       <div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose} disabled={busy}>Vazgeç</button><button type="submit" className="primary-button" disabled={busy || !file || !spaceId}>{busy ? <LoaderCircle className="spin" size={17} /> : <Upload size={17} />}Yükle ve işle</button></div>
     </form>

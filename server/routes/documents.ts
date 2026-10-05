@@ -9,9 +9,12 @@ import { canSee, findGrant } from "../access/policy.js";
 import { describeGrant, legacyGrants, loadSubject, subjectForSpace } from "../access/subject.js";
 import { applyWorkflowTransition, assignDocument, workflowView, type WorkflowTransitionAction } from "../access/workflow.js";
 import type { AppConfig } from "../config.js";
-import { documentTypes, parseDocumentMetadata, metadataFromDocument, validateExtractedPages } from "../dms/domain.js";
+import { metadataAuditDiff, parseDocumentMetadata, metadataFromDocument, validateExtractedPages } from "../dms/domain.js";
+import { documentTypeCatalogue } from "../services/document-types.js";
+import { documentCodeCatalogue } from "../services/document-codes.js";
 import { documentAccept, previewableMimeTypes, validateDocumentFile, type ValidatedDocumentFile } from "../dms/files.js";
 import { gmailConfigured } from "../dms/gmail.js";
+import { assertScannedVersion, MalwareScanner } from "../dms/malware.js";
 import { suggestDocumentMetadata } from "../dms/metadata-extraction.js";
 import { DocumentStorage } from "../dms/storage.js";
 import { AppError, forbidden, notFound } from "../lib/errors.js";
@@ -51,7 +54,7 @@ const listQuery = z.object({
   space: z.string().uuid().optional(),
   status: statusList,
   queue: z.enum(["pending", "mine"]).optional(),
-  type: z.enum(documentTypes).optional(),
+  type: z.string().trim().max(80).optional(),
   q: z.string().max(200).optional(),
   page: z.coerce.number().int().min(1).max(10_000).default(1),
 });
@@ -142,28 +145,64 @@ async function accessSummary(access: DocumentAccess, separationOfDuties: boolean
 
 export async function documentRoutes(app: FastifyInstance, config: AppConfig, nextcloud: NextcloudClient) {
   const storage = new DocumentStorage(nextcloud);
+  const malwareScanner = new MalwareScanner(config);
   const separationOfDuties = async () => (await getEffectiveSystemSettings(config)).separationOfDuties;
 
-  app.get("/api/dms/settings", { preHandler: [requireAuth] }, async () => ({
-    maxDocumentBytes: config.DMS_MAX_DOCUMENT_BYTES,
-    documentTypes: [...documentTypes],
-    accept: documentAccept,
-    contractReviewConfigured: Boolean(config.OPENAI_API_KEY),
-    contractModel: config.OPENAI_CONTRACT_MODEL,
-    gmailIntakeSpaceId: gmailConfigured(gmailConfigFrom(config)) ? config.GMAIL_INTAKE_SPACE_ID ?? null : null,
-    confidentialityLevels: confidentialityLevels.map((value) => ({ value, label: confidentialityLabels[value], rank: confidentialityRank[value] })),
-    separationOfDuties: await separationOfDuties(),
-    aiClassification: { configured: Boolean(config.OPENAI_API_KEY), enabled: (await getEffectiveSystemSettings(config)).aiClassification, model: config.OPENAI_CLASSIFICATION_MODEL },
-  }));
+  app.get("/api/dms/settings", { preHandler: [requireAuth] }, async (request) => {
+    const typeDefinitions = await documentTypeCatalogue();
+    const codeDefinitions = await documentCodeCatalogue();
+    return {
+      maxDocumentBytes: config.DMS_MAX_DOCUMENT_BYTES,
+      serverProcessing: config.DMS_SERVER_PROCESSING_ENABLED,
+      documentTypes: typeDefinitions.map((type) => type.name),
+      typeDefinitions,
+      codeDefinitions,
+      canManageDocumentTypes: request.auth!.role === "SYSTEM_ADMIN",
+      accept: documentAccept,
+      contractReviewConfigured: Boolean(config.OPENAI_API_KEY),
+      contractModel: config.OPENAI_CONTRACT_MODEL,
+      gmailIntakeSpaceId: gmailConfigured(gmailConfigFrom(config)) ? config.GMAIL_INTAKE_SPACE_ID ?? null : null,
+      confidentialityLevels: confidentialityLevels.map((value) => ({ value, label: confidentialityLabels[value], rank: confidentialityRank[value] })),
+      separationOfDuties: await separationOfDuties(),
+      aiClassification: { configured: Boolean(config.OPENAI_API_KEY), enabled: (await getEffectiveSystemSettings(config)).aiClassification, model: config.OPENAI_CLASSIFICATION_MODEL },
+    };
+  });
 
   app.get("/api/dms/documents", { preHandler: [requireAuth] }, async (request) => {
     const query = listQuery.parse(request.query);
-    return listDocuments(request.auth!.userId, query);
+    return listDocuments(request.auth!.userId, query, config);
   });
 
   app.get("/api/dms/stats", { preHandler: [requireAuth] }, async (request) => documentStats(request.auth!.userId));
 
   app.get("/api/dms/jobs", { preHandler: [requireAuth] }, async (request) => pendingJobs(request.auth!.userId));
+
+  app.post("/api/dms/documents/:id/reprocess", { preHandler: [requireAuth, requireCsrf], config: { rateLimit: { max: 20, timeWindow: "1 hour" } } }, async (request) => {
+    const { id } = documentParams.parse(request.params);
+    const body = z.object({ versionId: z.string().uuid() }).strict().parse(request.body);
+    const access = await loadDocumentAccess(id, request.auth!.userId, undefined, request);
+    if (!access.permissions.includes("document.edit")) throw forbidden();
+    if (access.context.closedSpace) throw new AppError(409, "SPACE_CLOSED", "Kapalı alanda yeniden işleme yapılamaz.");
+    return prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "DocumentJob" WHERE "versionId" = ${body.versionId}::uuid FOR UPDATE`;
+      const versions = await tx.$queryRaw<Array<{ id: string; malwareScan: string; scanEngine: string }>>`
+        SELECT "id", "malwareScan", "scanEngine" FROM "DocumentVersion" WHERE "id" = ${body.versionId}::uuid AND "documentId" = ${id}::uuid FOR UPDATE
+      `;
+      const version = versions[0];
+      if (!version) throw notFound("Sürüm bulunamadı.");
+      if (version.malwareScan === "INFECTED") throw new AppError(423, "DOCUMENT_INFECTED", "Zararlı bulunan dosya yeniden işlenemez.");
+      const job = await tx.documentJob.findUnique({ where: { versionId: version.id } });
+      if (job?.status === "PROCESSING" && job.leaseUntil && job.leaseUntil > new Date()) throw new AppError(409, "DOCUMENT_PROCESSING_ACTIVE", "Belge işleme sürüyor.");
+      if (job?.status === "READY" && version.malwareScan === "CLEAN" && (config.NODE_ENV !== "production" || version.scanEngine === "clamav-clamd")) return { queued: false, alreadyProcessed: true };
+      await tx.documentJob.upsert({
+        where: { versionId: version.id }, create: { versionId: version.id },
+        update: { status: "QUEUED", attempts: 0, leaseToken: null, leaseUntil: null, nextAttemptAt: new Date(), deadLetterAt: null, error: "" },
+      });
+      await tx.documentVersion.update({ where: { id: version.id }, data: { processing: "QUEUED", error: "" } });
+      await tx.activityLog.create({ data: auditEntry(request, { action: "DOCUMENT_REPROCESS_QUEUED", objectId: id, spaceId: access.space.id, metadata: { versionId: version.id } }) });
+      return { queued: true, alreadyProcessed: false };
+    });
+  });
 
   app.get("/api/dms/export", { preHandler: [requireAuth], config: { rateLimit: { max: 20, timeWindow: "1 hour" } } }, async (request, reply) => {
     const manifest = await exportManifest(request.auth!.userId);
@@ -220,7 +259,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     requireMountPoint(space);
     const metadata = parseDocumentMetadata(parseJsonField(body.metadata));
     const validated = requireFile(file, config);
-    const result = await createDocument(storage, { request, userId: auth.userId, space, file: validated, metadata, documentId: body.uploadId, source: "UPLOAD", actorRole: describeGrant(grant) });
+    const result = await createDocument(storage, { request, userId: auth.userId, space, file: validated, metadata, documentId: body.uploadId, source: "UPLOAD", actorRole: describeGrant(grant), scanner: malwareScanner });
     return reply.code(result.replayed ? 200 : 201).send(result);
   });
 
@@ -229,7 +268,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     const access = await loadDocumentAccess(id, request.auth!.userId, undefined, request);
     const canHistory = access.permissions.includes("document.view_history");
     const [versions, decisions, intake, reviewCount, comments, grants, assignee, sod] = await Promise.all([
-      prisma.documentVersion.findMany({ where: { documentId: id }, orderBy: { sequence: "desc" }, include: { createdBy: { select: { id: true, displayName: true } } } }),
+      prisma.documentVersion.findMany({ where: { documentId: id }, orderBy: { sequence: "desc" }, include: { typeSchema: true, codeSchema: true, createdBy: { select: { id: true, displayName: true } } } }),
       canHistory ? prisma.documentDecision.findMany({ where: { documentId: id }, orderBy: { createdAt: "desc" }, include: { actor: { select: { id: true, displayName: true } } } }) : Promise.resolve([]),
       prisma.intakeRecord.findUnique({ where: { documentId: id }, include: { targetSpace: { select: { id: true, name: true } } } }),
       prisma.contractReview.count({ where: { documentId: id } }),
@@ -243,7 +282,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     const targetNames = new Map(targets.map((user) => [user.id, user.displayName]));
     const { currentVersion, ...document } = access.document;
     return {
-      document,
+      document: { ...document, typeSchema: document.typeSchemaId ? await prisma.documentTypeSchema.findUnique({ where: { id: document.typeSchemaId } }) : null, codeSchema: document.codeSchemaId ? await prisma.documentCodeSchema.findUnique({ where: { id: document.codeSchemaId } }) : null },
       currentVersion: currentVersion ? serializeVersion(currentVersion) : null,
       versions: versions.map((version) => serializeVersion(version)),
       decisions: decisions.map((decision) => ({ ...decision, targetUser: decision.targetUserId ? { id: decision.targetUserId, displayName: targetNames.get(decision.targetUserId) ?? "—" } : null })),
@@ -282,14 +321,16 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     const access = await loadDocumentAccess(id, request.auth!.userId, undefined, request);
     const versionId = version ?? access.document.currentVersionId;
     if (!versionId) return [];
-    const record = await prisma.documentVersion.findFirst({ where: { id: versionId, documentId: id }, select: { id: true } });
+    const record = await prisma.documentVersion.findFirst({ where: { id: versionId, documentId: id }, select: { id: true, malwareScan: true, scanEngine: true } });
     if (!record) throw notFound("Sürüm bulunamadı.");
+    assertScannedVersion(record, config);
     return prisma.documentPage.findMany({ where: { versionId }, orderBy: { number: "asc" }, select: { number: true, text: true, confidence: true } });
   });
 
   // Yükleme öncesi belge bilgisi önerisi: istemci ilk sayfaların metnini gönderir; içerik kaydedilmez, yalnız
   // kural tabanlı öneri döner. Aynı kurallar kayıtlı belgeler için aşağıdaki GET ucunda kullanılır.
   app.post("/api/dms/suggestions", { preHandler: [requireAuth, requireCsrf], bodyLimit: 2 * 1024 * 1024, config: { rateLimit: { max: 300, timeWindow: "1 hour" } } }, async (request) => {
+    if (config.DMS_SERVER_PROCESSING_ENABLED) throw new AppError(409, "SERVER_PROCESSING_REQUIRED", "Öneriler yalnız güvenlik taraması tamamlanan kayıtlı belgelerden alınabilir.");
     const body = suggestionSchema.parse(request.body);
     const pages = validateExtractedPages(body.pages);
     return suggestDocumentMetadata({ filename: body.filename, text: pages.map((page) => page.text).join("\n") });
@@ -299,6 +340,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     const { id } = documentParams.parse(request.params);
     const access = await loadDocumentAccess(id, request.auth!.userId, undefined, request);
     const version = access.document.currentVersion;
+    if (version) assertScannedVersion(version, config);
     const pages = version ? await prisma.documentPage.findMany({ where: { versionId: version.id }, orderBy: { number: "asc" }, take: 10, select: { text: true } }) : [];
     const suggestions = suggestDocumentMetadata({ filename: version?.filename ?? "", text: pages.map((page) => page.text).join("\n") });
     return { ...suggestions, type: suggestions.fields.type ?? "Diğer", number: suggestions.fields.number ?? "" };
@@ -312,6 +354,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     const versionId = query.version ?? access.document.currentVersionId;
     const version = versionId ? await prisma.documentVersion.findFirst({ where: { id: versionId, documentId: id } }) : null;
     if (!version) throw notFound("Sürüm bulunamadı.");
+    assertScannedVersion(version, config);
     const response = await storage.get(requireMountPoint(access.space), version.storagePath);
     const disposition = query.disposition === "inline" && previewableMimeTypes.has(version.mime) ? "inline" : "attachment";
     reply.header("Content-Type", version.mime);
@@ -325,6 +368,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
   });
 
   app.post("/api/dms/documents/:id/processing", { preHandler: [requireAuth, requireCsrf], bodyLimit: 12 * 1024 * 1024 }, async (request) => {
+    if (config.DMS_SERVER_PROCESSING_ENABLED) throw new AppError(409, "SERVER_PROCESSING_REQUIRED", "Belge işleme sunucu kuyruğu tarafından yürütülür.");
     const { id } = documentParams.parse(request.params);
     const body = processingSchema.parse(request.body);
     const auth = request.auth!;
@@ -334,6 +378,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     if (access.context.closedSpace) throw new AppError(409, "SPACE_CLOSED", "Bu ortak alan kapalıdır. Belge işlemleri yeniden açılana kadar kullanılamaz.");
     const version = await prisma.documentVersion.findFirst({ where: { id: body.versionId, documentId: id } });
     if (!version) throw notFound("Sürüm bulunamadı.");
+    assertScannedVersion(version, config);
     if (body.error) {
       const result = await recordProcessing(request, auth.userId, access, version, { error: body.error });
       return { ok: true, ...result, routing: null };
@@ -366,6 +411,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
       space: access.space,
       expectedRevision: body.revision,
       content: { kind: "file", file: validated },
+      scanner: malwareScanner,
       metadata: metadataFromDocument(access.document),
       governed: access.context.governed,
       audit: { action: "DOCUMENT_VERSION_ADDED", metadata: { filename: validated.filename, size: validated.size, sha256: validated.sha256 }, actorRole: describeGrant(access.grant), onBehalfOfUserId: access.grant?.onBehalfOf?.userId ?? null },
@@ -380,6 +426,8 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     const access = await loadDocumentAccess(id, auth.userId, "edit", request);
     if (!access.document.currentVersion) throw new AppError(409, "DOCUMENT_VERSION_MISSING", "Belgenin güncel sürümü bulunamadı.");
     const metadata = parseDocumentMetadata(body.metadata);
+    const previousMetadata = metadataFromDocument(access.document);
+    const effectiveMetadata = { ...metadata, number: metadata.number || access.document.number };
     const result = await appendVersion(storage, {
       request,
       userId: auth.userId,
@@ -389,7 +437,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
       content: { kind: "copy", source: access.document.currentVersion },
       metadata,
       governed: access.context.governed,
-      audit: { action: "DOCUMENT_METADATA_UPDATED", metadata: { previousTitle: access.document.title, previousType: access.document.type, previousConfidentiality: access.document.confidentiality }, actorRole: describeGrant(access.grant), onBehalfOfUserId: access.grant?.onBehalfOf?.userId ?? null },
+      audit: { action: "DOCUMENT_METADATA_UPDATED", metadata: { changes: metadataAuditDiff(previousMetadata, effectiveMetadata) }, actorRole: describeGrant(access.grant), onBehalfOfUserId: access.grant?.onBehalfOf?.userId ?? null },
     });
     return reply.code(201).send({ id, ...result });
   });
@@ -401,7 +449,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     const access = await loadDocumentAccess(id, auth.userId, "edit", request);
     const source = await prisma.documentVersion.findFirst({ where: { id: body.versionId, documentId: id } });
     if (!source) throw notFound("Sürüm bulunamadı.");
-    const metadata = parseDocumentMetadata(source.metadata);
+    const metadata = parseDocumentMetadata({ ...(source.metadata as Record<string, unknown>), typeSchemaId: source.typeSchemaId, dynamicMetadata: (source.metadata as Record<string, unknown>).dynamicMetadata ?? {} });
     const result = await appendVersion(storage, {
       request,
       userId: auth.userId,

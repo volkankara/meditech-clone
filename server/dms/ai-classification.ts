@@ -127,11 +127,12 @@ export async function classifyWithOpenAI(apiKey: string, model: string, input: C
  * Belge kabul sınıflandırması: ayar açık ve anahtar tanımlıysa model, aksi halde kurallar. Sağlayıcı hatası belge kabulü
  * durdurmaz; kural tabanlı sonuç döner ve gerekçe hatayı belirtir (kayıt "Kontrol gerekli" olarak kalır).
  */
-export async function classifyIntakeText(text: string, context: { filename: string; departments: readonly string[] }, options: IntakeClassifierOptions): Promise<IntakeClassification> {
-  const rules: IntakeClassification = { ...classifyDocument(text), classifier: "rules", department: null };
+export async function classifyIntakeText(text: string, context: { filename: string; departments: readonly string[]; types?: readonly string[] }, options: IntakeClassifierOptions): Promise<IntakeClassification> {
+  const classified = classifyDocument(text);
+  const rules: IntakeClassification = { ...classified, ...(context.types && !context.types.includes(classified.type) ? { type: "Diğer", confidence: 0, reason: "Tahmin edilen belge türü katalogda kapalı; kullanıcı kontrolü gerekli." } : {}), classifier: "rules", department: null };
   if (!options.enabled || !options.apiKey || !text.trim()) return rules;
   try {
-    return await classifyWithOpenAI(options.apiKey, options.model, { text, filename: context.filename, departments: context.departments }, options.fetcher);
+    return await classifyWithOpenAI(options.apiKey, options.model, { text, filename: context.filename, departments: context.departments, types: context.types }, options.fetcher);
   } catch (error) {
     options.log?.("intake ai classification failed; falling back to rules", error);
     const detail = error instanceof AppError ? error.message : "sağlayıcı hatası";

@@ -1,12 +1,25 @@
 "use client";
 
 import type { ApiClient } from "../portal-ui";
+import type { FieldDefinition, DynamicValues } from "../../server/dms/dynamic-metadata";
+import type { CodeConfiguration, CodeSegment } from "../../server/dms/document-codes";
+export type { CodeConfiguration, CodeSegment };
+export type { FieldDefinition, DynamicValues };
+export type TypeSchema = { id: string; version: number; fields: FieldDefinition[] };
+export type DocumentTypeDefinition = { id: string; name: string; active: boolean; currentVersion: number; schema: TypeSchema };
+export type CodeSchema = { id: string; version: number; configuration: CodeConfiguration };
+export type DocumentCodeDefinition = { id: string; name: string; typeId: string | null; type: { id: string; name: string } | null; active: boolean; currentVersion: number; schema: CodeSchema };
+export function selectedCodeDefinition(definitions: DocumentCodeDefinition[], type: string) { return definitions.find((definition) => definition.active && definition.type?.name === type) ?? definitions.find((definition) => definition.active && !definition.typeId); }
 
 // Belge Merkezi istemci tipleri, etiketleri ve ortak form parçaları.
 
 export type DmsSettings = {
+  serverProcessing?: boolean;
   maxDocumentBytes: number;
   documentTypes: string[];
+  typeDefinitions?: DocumentTypeDefinition[];
+  codeDefinitions?: DocumentCodeDefinition[];
+  canManageDocumentTypes?: boolean;
   accept: string;
   contractReviewConfigured: boolean;
   contractModel: string;
@@ -40,8 +53,13 @@ export type DocumentActionKey =
   | "review" | "control" | "return" | "approve" | "reject" | "cancel" | "revise" | "archive" | "restore" | "share" | "manage_access" | "transfer";
 
 export type DocumentMetadata = {
+  typeSchemaId?: string | null;
+  dynamicMetadata?: DynamicValues;
   title: string;
   number: string;
+  codeDepartment?: string;
+  numberReason?: string;
+  numberSchemaId?: string;
   type: string;
   project: string;
   company: string;
@@ -53,6 +71,9 @@ export type DocumentMetadata = {
 };
 
 export type DocumentCore = DocumentMetadata & {
+  codeSchemaId?: string | null;
+  codeSchema?: CodeSchema | null;
+  typeSchema?: TypeSchema | null;
   id: string;
   spaceId: string;
   status: DocumentStatus;
@@ -71,6 +92,9 @@ export type DocumentCore = DocumentMetadata & {
 
 type VersionSummary = { id: string; filename: string; mime: string; size: string; pageCount: number; processing: ProcessingStatus; error: string };
 export type VersionRow = VersionSummary & {
+  codeSchemaId?: string | null;
+  codeSchema?: CodeSchema | null;
+  typeSchema?: TypeSchema | null;
   documentId: string;
   sequence: number;
   sha256: string;
@@ -257,13 +281,14 @@ export const fallbackAccept = ".pdf,.docx,.txt,.csv,.png,.jpg,.jpeg,.webp";
 
 export const emptyMetadata: DocumentMetadata = { title: "", number: "", type: "Diğer", project: "", company: "", documentDate: "", expiry: "", confidentiality: "INTERNAL", tags: "", notes: "" };
 
-export type MetadataField = keyof DocumentMetadata;
+export type MetadataField = keyof Omit<DocumentMetadata, "typeSchemaId" | "dynamicMetadata" | "numberSchemaId">;
 /** Sunucudaki kural tabanlı belge bilgisi önerisi (`POST /api/dms/suggestions`, `GET /api/dms/documents/:id/suggestions`). */
 export type MetadataSuggestions = { fields: Partial<DocumentMetadata>; reasons: Partial<Record<MetadataField, string>>; typeConfidence: number; method: string };
 
 export const metadataFieldLabels: Record<MetadataField, string> = {
   title: "Belge başlığı", type: "Belge türü", number: "Belge numarası", project: "Proje", company: "Firma / ilgili taraf",
   documentDate: "Belge tarihi", expiry: "Son geçerlilik tarihi", confidentiality: "Gizlilik seviyesi", tags: "Etiketler", notes: "Açıklama",
+  codeDepartment: "Kod departmanı", numberReason: "Manuel numara gerekçesi",
 };
 
 /** Dosya adını okunabilir başlığa çevirir (sunucudaki titleFromFilename ile aynı kural). */
@@ -276,7 +301,7 @@ export function titleFromFilename(filename: string): string {
  * (dosya adından üretilen geçici değer olduğundan) mevcut değer de değiştirilebilir. Uygulanan alanları döndürür.
  */
 export function applySuggestions(current: DocumentMetadata, suggestions: MetadataSuggestions, touched: Set<string>, types: string[]): { next: DocumentMetadata; applied: MetadataField[] } {
-  const next: Record<string, string> = { ...current };
+  const next: Record<string, unknown> = { ...current };
   const applied: MetadataField[] = [];
   for (const [key, value] of Object.entries(suggestions.fields) as Array<[MetadataField, string | undefined]>) {
     if (!value || touched.has(key) || current[key] === value) continue;
@@ -285,6 +310,7 @@ export function applySuggestions(current: DocumentMetadata, suggestions: Metadat
     next[key] = value;
     applied.push(key);
   }
+  if (next.type !== current.type) { next.typeSchemaId = undefined; next.dynamicMetadata = {}; }
   return { next: next as DocumentMetadata, applied };
 }
 
@@ -292,6 +318,7 @@ export function metadataOf(document: DocumentMetadata): DocumentMetadata {
   return {
     title: document.title,
     number: document.number,
+    codeDepartment: document.codeDepartment ?? "",
     type: document.type,
     project: document.project,
     company: document.company,
@@ -300,6 +327,8 @@ export function metadataOf(document: DocumentMetadata): DocumentMetadata {
     confidentiality: document.confidentiality,
     tags: document.tags,
     notes: document.notes,
+    typeSchemaId: document.typeSchemaId,
+    dynamicMetadata: document.dynamicMetadata ?? {},
   };
 }
 
@@ -327,12 +356,27 @@ export function DocumentStatusPill({ status }: { status: DocumentStatus }) {
   return <span className={`dms-pill ${status.toLowerCase()}`}><i />{statusLabels[status] ?? status}</span>;
 }
 
-export function MetadataFields({ data, onChange, types, disabled }: { data: DocumentMetadata; onChange: (next: DocumentMetadata, field: MetadataField) => void; types: string[]; disabled?: boolean }) {
-  const change = (key: MetadataField, value: string) => onChange({ ...data, [key]: value }, key);
+export function MetadataFields({ data, onChange, types, definitions = [], codeDefinitions = [], systemAdmin = false, originalNumber = "", pinnedSchema, disabled }: { data: DocumentMetadata; onChange: (next: DocumentMetadata, field: MetadataField) => void; types: string[]; definitions?: DocumentTypeDefinition[]; codeDefinitions?: DocumentCodeDefinition[]; systemAdmin?: boolean; originalNumber?: string; pinnedSchema?: TypeSchema | null; disabled?: boolean }) {
+  const codeDefinition = selectedCodeDefinition(codeDefinitions, data.type);
+  const configuration = codeDefinition?.schema.configuration;
+  const codeDepartment = configuration?.segments.find((segment) => segment.kind === "DEPARTMENT");
+  const manualAllowed = !configuration || configuration.manualPolicy === "ALLOW" || (configuration.manualPolicy === "ADMIN_ONLY" && systemAdmin);
+  const manualOverride = Boolean(data.number && data.number !== originalNumber);
+  const change = (key: MetadataField, value: string) => onChange({ ...data, [key]: value, ...(key === "number" ? { numberSchemaId: codeDefinition?.schema.id } : {}) }, key);
+  const current = definitions.find((definition) => definition.name === data.type);
+  const schema = pinnedSchema && data.typeSchemaId === pinnedSchema.id ? pinnedSchema : current?.schema;
+  const values = data.dynamicMetadata ?? {};
+  const setDynamic = (key: string, value: string | number | boolean | string[] | undefined) => {
+    const next = { ...values };
+    if (value === undefined || value === "") delete next[key]; else next[key] = value;
+    onChange({ ...data, typeSchemaId: schema?.id, dynamicMetadata: next }, "type");
+  };
   return <div className="dms-form-grid">
     <label className="span-two">Belge başlığı *<input className="dms-input" name="title" required maxLength={250} disabled={disabled} value={data.title} onChange={(event) => change("title", event.target.value)} placeholder="Örn. Ray bağlantı elemanları kalite sertifikası" /></label>
-    <label>Belge türü *<select className="dms-select" name="type" disabled={disabled} value={data.type} onChange={(event) => change("type", event.target.value)}>{types.map((type) => <option key={type} value={type}>{type}</option>)}</select></label>
-    <label>Belge numarası<input className="dms-input" name="number" maxLength={80} disabled={disabled} value={data.number} onChange={(event) => change("number", event.target.value)} placeholder="Boşsa otomatik oluşturulur" /></label>
+    <label>Belge türü *<select className="dms-select" name="type" disabled={disabled} value={data.type} onChange={(event) => onChange({ ...data, type: event.target.value, typeSchemaId: definitions.find((type) => type.name === event.target.value)?.schema.id, dynamicMetadata: {} }, "type")}>{[...new Set([...types, data.type])].map((type) => <option key={type} value={type}>{type}</option>)}</select></label>
+    <label>Belge numarası<input className="dms-input" name="number" maxLength={80} disabled={disabled || !manualAllowed} value={data.number} onChange={(event) => change("number", event.target.value)} placeholder="Boşsa merkezi şemadan oluşturulur" /><small>{codeDefinition ? `${codeDefinition.name} · kod şeması v${codeDefinition.schema.version}${manualAllowed ? "" : " · yalnız otomatik numara"}` : "Mevcut numara şema değişince korunur."}</small></label>
+    {codeDepartment?.kind === "DEPARTMENT" && <label>Kod departmanı *<select className="dms-select" name="codeDepartment" disabled={disabled} required={!originalNumber && !manualOverride} value={data.codeDepartment ?? ""} onChange={(event) => change("codeDepartment", event.target.value)}><option value="">Departman seçin</option>{[...new Set([...Object.keys(codeDepartment.values), ...(data.codeDepartment ? [data.codeDepartment] : [])])].map((department) => <option key={department}>{department}</option>)}</select><small>Kod sınıflandırmasıdır; hedef alana erişim yetkisi vermez.</small></label>}
+    {manualOverride && manualAllowed && <label className="span-two">Manuel numara gerekçesi{configuration?.requireManualReason ? " *" : ""}<input className="dms-input" name="numberReason" maxLength={1000} required={configuration?.requireManualReason} disabled={disabled} value={data.numberReason ?? ""} onChange={(event) => change("numberReason", event.target.value)} /></label>}
     <label>Proje<input className="dms-input" name="project" maxLength={250} disabled={disabled} value={data.project} onChange={(event) => change("project", event.target.value)} placeholder="Proje adı veya kodu" /></label>
     <label>Firma / ilgili taraf<input className="dms-input" name="company" maxLength={250} disabled={disabled} value={data.company} onChange={(event) => change("company", event.target.value)} placeholder="Firma adı" /></label>
     <label>Belge tarihi<input className="dms-input" name="documentDate" type="date" disabled={disabled} value={data.documentDate} onChange={(event) => change("documentDate", event.target.value)} /></label>
@@ -340,6 +384,15 @@ export function MetadataFields({ data, onChange, types, disabled }: { data: Docu
     <label>Gizlilik seviyesi<select className="dms-select" name="confidentiality" disabled={disabled} value={data.confidentiality} onChange={(event) => change("confidentiality", event.target.value)}>{confidentialityOptions.map((option) => <option key={option.value} value={option.value}>{option.label} · {option.hint}</option>)}</select></label>
     <label>Etiketler<input className="dms-input" name="tags" maxLength={500} disabled={disabled} value={data.tags} onChange={(event) => change("tags", event.target.value)} placeholder="Virgülle ayırın" /></label>
     <label className="span-two">Açıklama<textarea className="dms-textarea" name="notes" maxLength={4000} disabled={disabled} value={data.notes} onChange={(event) => change("notes", event.target.value)} placeholder="Belge hakkında notlar" /></label>
+    {schema && <p className="span-two dms-muted">{data.type} alan şeması · sürüm {schema.version}{schema.id !== current?.schema.id ? " · Bu belgenin korunmuş şeması" : ""}</p>}
+    {current && data.typeSchemaId && current.schema.id !== data.typeSchemaId && <button type="button" className="secondary-button span-two" disabled={disabled} onClick={() => onChange({ ...data, typeSchemaId: current.schema.id, dynamicMetadata: Object.fromEntries(Object.entries(values).filter(([key]) => current.schema.fields.some((field) => field.key === key))) }, "type")}>Güncel alan şemasına geç</button>}
+    {schema?.fields.map((field) => <label key={`${schema.id}:${field.key}`} className={field.kind === "LONG_TEXT" ? "span-two" : undefined}>{field.label}{field.required ? " *" : ""}
+      {field.kind === "LONG_TEXT" ? <textarea className="dms-textarea" name={`dynamicMetadata.${field.key}`} value={String(values[field.key] ?? "")} maxLength={field.maxLength} required={field.required} disabled={disabled} onChange={(event) => setDynamic(field.key, event.target.value)} />
+        : field.kind === "BOOLEAN" ? <select className="dms-select" name={`dynamicMetadata.${field.key}`} value={values[field.key] === undefined ? "" : String(values[field.key])} required={field.required} disabled={disabled} onChange={(event) => setDynamic(field.key, event.target.value === "" ? undefined : event.target.value === "true")}><option value="">Seçin</option><option value="true">Evet</option><option value="false">Hayır</option></select>
+          : field.kind === "SELECT" || field.kind === "MULTI_SELECT" ? <select className="dms-select" name={`dynamicMetadata.${field.key}`} multiple={field.kind === "MULTI_SELECT"} value={field.kind === "MULTI_SELECT" ? (Array.isArray(values[field.key]) ? values[field.key] as string[] : []) : String(values[field.key] ?? "")} required={field.required} disabled={disabled} onChange={(event) => setDynamic(field.key, field.kind === "MULTI_SELECT" ? Array.from(event.target.selectedOptions, (option) => option.value) : event.target.value)}>{field.kind === "SELECT" && <option value="">Seçin</option>}{field.options.map((option) => <option key={option}>{option}</option>)}</select>
+            : <input className="dms-input" name={`dynamicMetadata.${field.key}`} type={field.kind === "NUMBER" ? "number" : field.kind === "DATE" ? "date" : "text"} value={String(values[field.key] ?? "")} min={field.kind === "NUMBER" ? field.min : undefined} max={field.kind === "NUMBER" ? field.max : undefined} step={field.kind === "NUMBER" ? "any" : undefined} maxLength={field.maxLength} required={field.required} disabled={disabled} onChange={(event) => setDynamic(field.key, field.kind === "NUMBER" ? (event.target.value === "" ? undefined : Number(event.target.value)) : event.target.value)} />}
+      {field.sensitive && <small>Hassas bilgi; denetim izinde değer gizlenir.</small>}
+    </label>)}
   </div>;
 }
 

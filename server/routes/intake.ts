@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
-import { documentTypes } from "../dms/domain.js";
+import { requireSystemAdmin } from "../access/guard.js";
 import { gmailConfigured } from "../dms/gmail.js";
 import { DocumentStorage } from "../dms/storage.js";
 import { AppError, notFound } from "../lib/errors.js";
@@ -11,7 +11,8 @@ import type { NextcloudClient } from "../nextcloud/client.js";
 import { getSpaceAccess, requireSpacePermission } from "../services/access.js";
 import { writeAudit } from "../services/audit.js";
 import { requireAuth, requireCsrf } from "../services/auth.js";
-import { serializeVersion } from "../services/documents.js";
+import { listIntakeDocuments, serializeVersion } from "../services/documents.js";
+import { documentTypeCatalogue } from "../services/document-types.js";
 import { classifyAndRoute, gmailConfigFrom, importGmailAttachments, setupDepartments } from "../services/intake.js";
 
 const departmentsSchema = z.object({
@@ -20,21 +21,21 @@ const departmentsSchema = z.object({
 }).strict();
 const intakeParams = z.object({ id: z.string().uuid() });
 const ruleSchema = z.object({
-  type: z.enum(documentTypes),
+  type: z.string().trim().min(1).max(80),
   targetSpaceId: z.string().uuid(),
   automatic: z.boolean().default(false),
 }).strict();
 const routeSchema = z.object({
   documentId: z.string().uuid(),
   targetSpaceId: z.string().uuid().optional(),
-  type: z.enum(documentTypes).optional(),
+  type: z.string().trim().min(1).max(80).optional(),
 }).strict().refine((value) => !value.targetSpaceId || value.type, { message: "Hedef seçildiğinde belge türü de doğrulanmalıdır.", path: ["type"] });
 
 export async function intakeRoutes(app: FastifyInstance, config: AppConfig, nextcloud: NextcloudClient) {
   const storage = new DocumentStorage(nextcloud);
 
   app.post("/api/dms/departments", {
-    preHandler: [requireAuth, requireCsrf],
+    preHandler: [requireSystemAdmin, requireCsrf],
     config: { rateLimit: { max: 10, timeWindow: "1 hour" } },
   }, async (request, reply) => {
     const body = departmentsSchema.parse(request.body);
@@ -48,12 +49,7 @@ export async function intakeRoutes(app: FastifyInstance, config: AppConfig, next
     if (access.space.kind !== "INTAKE") throw notFound("Belge kabul alanı bulunamadı.");
     const [rules, documents] = await Promise.all([
       prisma.routingRule.findMany({ where: { intakeSpaceId: id }, include: { targetSpace: { select: { id: true, name: true, kind: true } } }, orderBy: { documentType: "asc" } }),
-      prisma.document.findMany({
-        where: { spaceId: id },
-        include: { currentVersion: true, intakeRecord: { include: { targetSpace: { select: { id: true, name: true } } } } },
-        orderBy: { createdAt: "asc" },
-        take: 100,
-      }),
+      listIntakeDocuments(request.auth!.userId, id),
     ]);
     const gmail = gmailConfigFrom(config);
     return {
@@ -74,6 +70,7 @@ export async function intakeRoutes(app: FastifyInstance, config: AppConfig, next
   app.post("/api/dms/intake/:id/rules", { preHandler: [requireAuth, requireCsrf] }, async (request) => {
     const { id } = intakeParams.parse(request.params);
     const body = ruleSchema.parse(request.body);
+    if (!(await documentTypeCatalogue()).some((type) => type.name === body.type)) throw new AppError(400, "DOCUMENT_TYPE_INVALID", "Açık bir belge türü seçin.");
     const auth = request.auth!;
     const access = await getSpaceAccess(id, auth.userId);
     if (access.space.kind !== "INTAKE") throw notFound("Belge kabul alanı bulunamadı.");

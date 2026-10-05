@@ -16,7 +16,8 @@ export const documentTypes = [
   "Yazışma",
   "Diğer",
 ] as const;
-export type DocumentType = (typeof documentTypes)[number];
+// The array is a built-in classifier fallback, not the authoritative managed catalogue.
+export type DocumentType = string;
 
 export type { ConfidentialityValue, DocumentStatusValue };
 type DocumentDecisionValue = "SUBMIT" | "APPROVE" | "REJECT" | "RETURN" | "CANCEL" | "REVISE" | "ARCHIVE" | "RESTORE";
@@ -42,7 +43,12 @@ const dateField = z.string().trim().max(10).default("").refine(isIsoDate, "Geçe
 const documentMetadataSchema = z.object({
   title: z.string().trim().min(1, "Belge başlığı gerekli.").max(250),
   number: z.string().trim().max(80).default(""),
-  type: z.enum(documentTypes, { message: "Geçerli bir belge türü seçin." }),
+  codeDepartment: z.string().trim().max(80).default(""),
+  numberReason: z.string().trim().max(1000).optional(),
+  numberSchemaId: z.string().uuid().optional(),
+  type: z.string().trim().min(1).max(80),
+  typeSchemaId: z.string().uuid().nullable().optional(),
+  dynamicMetadata: z.record(z.string(), z.union([z.string().max(4000), z.number().finite(), z.boolean(), z.array(z.string().max(120)).max(100)])).refine((values) => Object.keys(values).length <= 30).optional(),
   project: z.string().trim().max(250).default(""),
   company: z.string().trim().max(250).default(""),
   documentDate: dateField,
@@ -54,6 +60,10 @@ const documentMetadataSchema = z.object({
 
 export type DocumentMetadata = z.infer<typeof documentMetadataSchema>;
 
+export type MetadataAuditChange =
+  | { previous: string; next: string }
+  | { previous: "[REDACTED]"; next: "[REDACTED]"; previousLength: number; nextLength: number };
+
 /** Bilinmeyen alanları atar; eksik zorunlu alanlarda VALIDATION_ERROR üretir. */
 export function parseDocumentMetadata(raw: unknown): DocumentMetadata {
   if (!raw || typeof raw !== "object") throw new AppError(400, "DOCUMENT_METADATA_INVALID", "Belge bilgileri okunamadı.");
@@ -64,10 +74,13 @@ export function parseDocumentMetadata(raw: unknown): DocumentMetadata {
 export function metadataFromDocument(document: {
   title: string; number: string; type: string; project: string; company: string; documentDate: string; expiry: string;
   confidentiality: ConfidentialityValue; tags: string; notes: string;
+  typeSchemaId?: string | null; dynamicMetadata?: unknown;
+  codeDepartment?: string;
 }): DocumentMetadata {
   return documentMetadataSchema.parse({
     title: document.title,
     number: document.number,
+    codeDepartment: document.codeDepartment ?? "",
     type: document.type,
     project: document.project,
     company: document.company,
@@ -76,7 +89,25 @@ export function metadataFromDocument(document: {
     confidentiality: document.confidentiality,
     tags: document.tags,
     notes: document.notes,
+    ...(document.typeSchemaId ? { typeSchemaId: document.typeSchemaId } : {}),
+    ...(document.dynamicMetadata !== undefined ? { dynamicMetadata: document.dynamicMetadata } : {}),
   });
+}
+
+/**
+ * Denetim izi için yalnız değişen alanları üretir. Serbest metin notları hassas veri içerebildiğinden değerleri
+ * ActivityLog'a kopyalanmaz; sürüm snapshot'ında yetkili erişime açık kalırken audit yalnız değişimi ve uzunluğu taşır.
+ */
+export function metadataAuditDiff(previous: DocumentMetadata, next: DocumentMetadata): Partial<Record<keyof DocumentMetadata, MetadataAuditChange>> {
+  const changes: Partial<Record<keyof DocumentMetadata, MetadataAuditChange>> = {};
+  const fields = ["title", "number", "codeDepartment", "type", "project", "company", "documentDate", "expiry", "confidentiality", "tags", "notes"] as const;
+  for (const field of fields) {
+    if (previous[field] === next[field]) continue;
+    changes[field] = field === "notes"
+      ? { previous: "[REDACTED]", next: "[REDACTED]", previousLength: previous[field].length, nextLength: next[field].length }
+      : { previous: previous[field], next: next[field] };
+  }
+  return changes;
 }
 
 // Tek adımlı (birimsiz alan) onay akışı: taslak → onay bekliyor → onaylandı/reddedildi/iade. Birimli alanlardaki
@@ -108,11 +139,6 @@ export function assertTransition(status: DocumentStatusValue, action: DocumentDe
     throw new AppError(409, "DOCUMENT_STATE_CHANGED", "Belgenin durumu değişti. Listeyi yenileyin.");
   }
   return transitionTarget[action];
-}
-
-/** Belge numarası verilmediğinde kimlikten türetilen okunabilir numara. */
-export function defaultDocumentNumber(documentId: string): string {
-  return `BRY-${documentId.replaceAll("-", "").slice(0, 8).toUpperCase()}`;
 }
 
 export const pageLimits = {

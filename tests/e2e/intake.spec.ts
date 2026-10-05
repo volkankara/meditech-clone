@@ -8,14 +8,14 @@ test.describe.serial("Belge Kabul", () => {
   test.beforeAll(async ({ playwright }) => {
     const baseURL = String(test.info().project.use.baseURL);
     const admin = await apiClient(playwright, baseURL, adminCredentials.username, adminCredentials.password);
-    manager = await createReadyUser(playwright, baseURL, admin, { username: `e2e.intake.${suffix}`, displayName: "E2E Departman Yöneticisi", quotaGb: 120 });
+    manager = await createReadyUser(playwright, baseURL, admin, { username: `e2e.intake.${suffix}`, displayName: "E2E Departman Sistem Yöneticisi", role: "SYSTEM_ADMIN", quotaGb: 120 });
     await admin.dispose();
   });
 
   test("departman kurulumu, otomatik ve elle yönlendirme", async ({ page }) => {
     await loginViaUi(page, manager.username, manager.password);
     await expectLoggedIn(page);
-    await page.getByRole("button", { name: "Belge Kabul" }).click();
+    await page.getByRole("button", { name: "Belge Kabul", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Belge kabul ve departmanlar" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Departman kurulumu" })).toBeVisible();
     await page.locator("input[name=names]").fill(`Hukuk ${suffix}, Finans ${suffix}, Kalite ${suffix}`);
@@ -49,7 +49,7 @@ test.describe.serial("Belge Kabul", () => {
     await expect(page.locator(".toast")).toContainText("Belge seçilen alana yönlendirildi.");
     await expect(page.getByText("Bekleyen belge yok")).toBeVisible();
 
-    await page.getByRole("button", { name: "Belge Merkezi" }).click();
+    await page.getByRole("button", { name: "Belge Merkezi", exact: true }).click();
     await page.getByLabel("Ortak alan").selectOption({ label: `Finans ${suffix}` });
     await expect(page.locator(".dms-table tbody tr", { hasText: "fatura" })).toContainText("Fatura");
     await page.getByLabel("Ortak alan").selectOption({ label: `Hukuk ${suffix}` });

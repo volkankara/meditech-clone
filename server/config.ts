@@ -33,6 +33,14 @@ const envSchema = z.object({
   RATE_LIMIT_LOGIN_MAX: z.coerce.number().int().min(1).default(10),
   // Belge Merkezi: tek belge dosyası sınırı, sözleşme incelemesi ve Gmail belge kabul bağlantısı.
   DMS_MAX_DOCUMENT_BYTES: z.coerce.number().int().min(1024 * 1024).max(200 * 1024 ** 2).default(20 * 1024 ** 2),
+  DMS_MALWARE_SCANNER_MODE: z.enum(["disabled", "clamav", "development"]).default("disabled"),
+  DMS_CLAMAV_HOST: z.string().trim().min(1).default("127.0.0.1"),
+  DMS_CLAMAV_PORT: z.coerce.number().int().min(1).max(65535).default(3310),
+  DMS_CLAMAV_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).default(30_000),
+  DMS_SERVER_PROCESSING_ENABLED: booleanString.default(false),
+  DMS_PROCESSING_TIMEOUT_MS: z.coerce.number().int().min(1000).max(1_800_000).default(300_000),
+  DMS_PROCESSING_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(3),
+  DMS_OCR_LANGUAGE_PATH: z.string().min(1).default("public/processors/lang"),
   OPENAI_API_KEY: optionalSecret,
   OPENAI_CONTRACT_MODEL: z.string().min(1).default("gpt-5.4"),
   // Belge kabul sınıflandırması (tür + departman önerisi); OPENAI_API_KEY ve sistem ayarı aiClassification ile etkinleşir.
@@ -66,6 +74,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
 
   if (parsed.data.NODE_ENV === "production") {
+    parsed.data.DMS_SERVER_PROCESSING_ENABLED = true;
+    if (parsed.data.DMS_MALWARE_SCANNER_MODE === "development") {
+      throw new Error("Geçersiz ortam ayarı: DMS_MALWARE_SCANNER_MODE production ortamında development olamaz.");
+    }
     // Üretimde giriş ipucu asla servis edilmez; yanlışlıkla tanımlanmış değerler burada düşürülür.
     parsed.data.DEV_LOGIN_HINT_USERNAME = undefined;
     parsed.data.DEV_LOGIN_HINT_PASSWORD = undefined;

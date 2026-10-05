@@ -3,7 +3,7 @@ import test from "node:test";
 import { ZodError } from "zod";
 import {
   assertTransition,
-  defaultDocumentNumber,
+  metadataAuditDiff,
   metadataFromDocument,
   normalizeSearchText,
   parseDocumentMetadata,
@@ -24,7 +24,7 @@ test("belge üstverisi doğrulanır, bilinmeyen alanlar atılır ve varsayılanl
   assert.equal(metadata.number, "");
   assert.equal("extra" in metadata, false);
   assert.throws(() => parseDocumentMetadata({ title: "", type: "Diğer" }), ZodError);
-  assert.throws(() => parseDocumentMetadata({ title: "x", type: "Bilinmeyen tür" }), ZodError);
+  assert.equal(parseDocumentMetadata({ title: "x", type: "Yönetilen özel tür" }).type, "Yönetilen özel tür"); // Catalogue existence is validated by the write service.
   assert.throws(() => parseDocumentMetadata({ title: "x", type: "Diğer", expiry: "2026-02-31" }), ZodError);
   assert.throws(() => parseDocumentMetadata("metin"), AppError);
 });
@@ -36,6 +36,16 @@ test("belge kaydından üstveri anlık görüntüsü üretilir", () => {
   const top = parseDocumentMetadata({ title: "Maaş listesi", type: "Personel belgesi", confidentiality: "TOP_SECRET" });
   assert.equal(top.confidentiality, "TOP_SECRET");
   assert.throws(() => parseDocumentMetadata({ title: "x", type: "Diğer", confidentiality: "SECRET" }), ZodError);
+});
+
+test("metadata audit farkı yalnız değişen alanları taşır ve serbest notu redakte eder", () => {
+  const previous = parseDocumentMetadata({ title: "Sözleşme", number: "S-1", type: "Sözleşme", project: "Ray", notes: "kişisel veri" });
+  const next = parseDocumentMetadata({ title: "Yeni sözleşme", number: "S-1", type: "Sözleşme", project: "Ray", notes: "başka hassas veri" });
+  const changes = metadataAuditDiff(previous, next);
+  assert.deepEqual(changes.title, { previous: "Sözleşme", next: "Yeni sözleşme" });
+  assert.deepEqual(changes.notes, { previous: "[REDACTED]", next: "[REDACTED]", previousLength: 12, nextLength: 17 });
+  assert.equal(changes.project, undefined);
+  assert.ok(!JSON.stringify(changes).includes("kişisel veri"));
 });
 
 test("tek adımlı iş akışı geçişleri durum kurallarına bağlıdır", () => {
@@ -52,10 +62,6 @@ test("tek adımlı iş akışı geçişleri durum kurallarına bağlıdır", () 
   assert.throws(() => assertTransition("DRAFT", "APPROVE"), (error: unknown) => error instanceof AppError && error.statusCode === 409);
   assert.throws(() => assertTransition("APPROVAL_PENDING", "SUBMIT"), AppError);
   assert.throws(() => assertTransition("APPROVED", "CANCEL"), AppError, "Onaylı belge iptal edilemez; arşivlenir veya revize edilir.");
-});
-
-test("varsayılan belge numarası kimlikten türetilir", () => {
-  assert.equal(defaultDocumentNumber("bb88b525-2378-4cb4-a542-100fefe5ec07"), "BRY-BB88B525");
 });
 
 test("çıkarılan sayfa metinleri sınırlara göre doğrulanır", () => {

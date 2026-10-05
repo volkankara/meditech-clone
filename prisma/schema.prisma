@@ -99,6 +99,14 @@ enum ProcessingStatus {
   FAILED
 }
 
+enum MalwareScanStatus {
+  QUARANTINED
+  SCANNING
+  CLEAN
+  INFECTED
+  ERROR
+}
+
 enum DocumentDecisionAction {
   SUBMIT
   FORWARD
@@ -395,8 +403,13 @@ model Document {
   id                String                  @id @default(uuid()) @db.Uuid
   spaceId           String                  @db.Uuid
   number            String                  @db.VarChar(80)
+  codeSchemaId      String?                 @db.Uuid
+  codeDepartment    String                  @default("") @db.VarChar(80)
+  codeSchema        DocumentCodeSchema?      @relation("DocumentCodeSnapshot", fields: [codeSchemaId], references: [id], onDelete: Restrict)
   title             String                  @db.VarChar(250)
   type              String                  @db.VarChar(80)
+  typeSchemaId      String?                 @db.Uuid
+  dynamicMetadata   Json                    @default("{}")
   project           String                  @default("") @db.VarChar(250)
   company           String                  @default("") @db.VarChar(250)
   documentDate      String                  @default("") @db.VarChar(10)
@@ -415,6 +428,9 @@ model Document {
   workflowStep      Int                     @default(0)
   cancelledAt       DateTime?
   cancelReason      String                  @default("") @db.VarChar(1000)
+  // Kabul ve yayın olayları durum enumunu büyütmeden raporlanır; releasedVersionId yayınlanan sürümdür.
+  receivedAt        DateTime?
+  publishedAt       DateTime?
   deletedAt         DateTime?
   createdById       String                  @db.Uuid
   createdAt         DateTime                @default(now())
@@ -431,10 +447,14 @@ model Document {
   decisions         DocumentDecision[]
   contractReviews   ContractReview[]
   intakeRecord      IntakeRecord?
+  typeSchema        DocumentTypeSchema?      @relation("DocumentTypeSnapshot", fields: [typeSchemaId], references: [id], onDelete: Restrict)
 
   @@unique([spaceId, number])
+  @@index([number])
   @@index([spaceId, status, updatedAt])
   @@index([status, expiry])
+  @@index([receivedAt])
+  @@index([publishedAt])
   @@index([assigneeId, status])
   @@index([createdById, deletedAt])
 }
@@ -449,10 +469,17 @@ model DocumentVersion {
   size            BigInt
   sha256          String             @db.Char(64)
   metadata        Json
+  codeSchemaId    String?            @db.Uuid
+  codeSchema      DocumentCodeSchema? @relation("VersionCodeSnapshot", fields: [codeSchemaId], references: [id], onDelete: Restrict)
+  typeSchemaId    String?            @db.Uuid
+  typeSchema      DocumentTypeSchema? @relation("VersionTypeSnapshot", fields: [typeSchemaId], references: [id], onDelete: Restrict)
   pageCount       Int                @default(0)
   processing      ProcessingStatus   @default(QUEUED)
   processor       String             @default("") @db.VarChar(120)
   error           String             @default("") @db.VarChar(400)
+  malwareScan     MalwareScanStatus  @default(QUARANTINED)
+  scanEngine      String             @default("") @db.VarChar(120)
+  scannedAt       DateTime?
   createdById     String             @db.Uuid
   createdAt       DateTime           @default(now())
   document        Document           @relation("DocumentVersions", fields: [documentId], references: [id], onDelete: Cascade)
@@ -468,6 +495,83 @@ model DocumentVersion {
 
   @@unique([documentId, sequence])
   @@index([processing, createdAt])
+}
+
+// Names are stable labels for backwards-compatible Document.type and routing/workflow references.
+model DocumentTypeDefinition {
+  id             String               @id @default(uuid()) @db.Uuid
+  name           String               @unique @db.VarChar(80)
+  active         Boolean              @default(true)
+  currentVersion Int                  @default(1)
+  createdAt      DateTime             @default(dbgenerated("timezone('utc'::text, now())"))
+  updatedAt      DateTime             @updatedAt
+  schemas        DocumentTypeSchema[]
+  codeDefinition DocumentCodeDefinition?
+}
+
+model DocumentCodeDefinition {
+  id             String               @id @default(uuid()) @db.Uuid
+  name           String               @db.VarChar(100)
+  typeId         String?              @unique @db.Uuid
+  active         Boolean              @default(true)
+  currentVersion Int                  @default(1)
+  createdAt      DateTime             @default(dbgenerated("timezone('utc'::text, now())"))
+  updatedAt      DateTime             @updatedAt
+  type           DocumentTypeDefinition? @relation(fields: [typeId], references: [id], onDelete: Restrict)
+  schemas        DocumentCodeSchema[]
+}
+
+model DocumentCodeSchema {
+  id           String                 @id @default(uuid()) @db.Uuid
+  definitionId String                 @db.Uuid
+  version      Int
+  configuration Json
+  createdById  String?                @db.Uuid
+  createdAt    DateTime               @default(dbgenerated("timezone('utc'::text, now())"))
+  definition   DocumentCodeDefinition @relation(fields: [definitionId], references: [id], onDelete: Restrict)
+  documents    Document[]             @relation("DocumentCodeSnapshot")
+  versions     DocumentVersion[]      @relation("VersionCodeSnapshot")
+  allocations  DocumentCodeAllocation[]
+
+  @@unique([definitionId, version])
+}
+
+// Counters are keyed by rendered template, not revision/type IDs: an identical namespace never resets.
+model DocumentCodeCounter {
+  key       String   @id @db.Char(64)
+  template  String   @db.VarChar(80)
+  value     BigInt
+}
+
+// Append-only issuance ledger retains identifiers even after a document is physically purged.
+// documentId deliberately has no FK; ambiguous legacy codes have null ownership.
+model DocumentCodeAllocation {
+  number       String   @id @db.VarChar(80)
+  documentId   String?  @db.Uuid
+  schemaId     String?  @db.Uuid
+  schema       DocumentCodeSchema? @relation(fields: [schemaId], references: [id], onDelete: Restrict)
+  kind         String   @db.VarChar(10)
+  sequence     BigInt?
+  counterKey   String?  @db.Char(64)
+  context      Json     @default("{}")
+  createdById  String?  @db.Uuid
+  createdAt    DateTime @default(dbgenerated("timezone('utc'::text, now())"))
+
+  @@index([documentId])
+}
+
+model DocumentTypeSchema {
+  id          String                 @id @default(uuid()) @db.Uuid
+  typeId      String                 @db.Uuid
+  version     Int
+  fields      Json
+  createdById String?                @db.Uuid
+  createdAt   DateTime               @default(dbgenerated("timezone('utc'::text, now())"))
+  definition  DocumentTypeDefinition @relation(fields: [typeId], references: [id], onDelete: Restrict)
+  documents   Document[]            @relation("DocumentTypeSnapshot")
+  versions    DocumentVersion[]     @relation("VersionTypeSnapshot")
+
+  @@unique([typeId, version])
 }
 
 model DocumentPage {
@@ -487,12 +591,36 @@ model DocumentJob {
   versionId String           @unique @db.Uuid
   status    ProcessingStatus @default(QUEUED)
   attempts  Int              @default(0)
+  leaseToken String?          @db.Uuid
+  leaseUntil DateTime?
+  nextAttemptAt DateTime      @default(dbgenerated("timezone('utc'::text, now())"))
+  deadLetterAt DateTime?
   error     String           @default("") @db.VarChar(400)
   createdAt DateTime         @default(now())
   updatedAt DateTime         @updatedAt
   version   DocumentVersion  @relation(fields: [versionId], references: [id], onDelete: Cascade)
 
   @@index([status, createdAt])
+  @@index([status, nextAttemptAt, leaseUntil])
+}
+
+// Domain events are committed with their originating transaction and delivered by the DMS worker.
+model DmsOutbox {
+  id            String           @id @default(uuid()) @db.Uuid
+  eventName     String           @db.VarChar(80)
+  uniqueKey     String           @unique @db.VarChar(200)
+  payload       Json
+  status        ProcessingStatus @default(QUEUED)
+  attempts      Int              @default(0)
+  leaseToken    String?          @db.Uuid
+  leaseUntil    DateTime?
+  nextAttemptAt DateTime         @default(dbgenerated("timezone('utc'::text, now())"))
+  deadLetterAt  DateTime?
+  error         String           @default("") @db.VarChar(400)
+  createdAt     DateTime         @default(dbgenerated("timezone('utc'::text, now())"))
+  completedAt   DateTime?
+
+  @@index([status, nextAttemptAt, leaseUntil])
 }
 
 model DocumentDecision {

@@ -9,7 +9,7 @@ import type { DocumentStorage } from "../dms/storage.js";
 import { AppError } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
 import { auditEntry } from "./audit.js";
-import { requireMountPoint } from "./documents.js";
+import { physicalDocumentBytes, requireMountPoint, transferSpaceUsage } from "./documents.js";
 
 export type TransferTarget = { id: string; name: string; department: string | null; unit: string | null };
 export type TransferInput = { revision: number; targetSpaceId: string; reason: string };
@@ -36,7 +36,7 @@ export async function transferDocument(storage: DocumentStorage, request: Fastif
   if (target.closedAt) throw new AppError(409, "SPACE_CLOSED", "Hedef departman alanı kapalı; belge yönlendirilemez.");
   const duplicate = await prisma.document.findFirst({ where: { spaceId: target.id, number: document.number, id: { not: document.id } }, select: { id: true } });
   if (duplicate) throw new AppError(409, "TRANSFER_NUMBER_CONFLICT", "Hedef departman alanında bu belge numarası kullanılıyor.");
-  const totalBytes = (await prisma.documentVersion.aggregate({ where: { documentId: document.id }, _sum: { size: true } }))._sum.size ?? 0n;
+  const totalBytes = await physicalDocumentBytes(document.id);
   if (target.usedBytes + totalBytes > target.quotaBytes) throw new AppError(422, "SPACE_QUOTA_EXCEEDED", "Hedef departman alanının kullanılabilir alanı yetersiz.");
 
   const sourceMount = requireMountPoint(space);
@@ -61,8 +61,7 @@ export async function transferDocument(storage: DocumentStorage, request: Fastif
           data: { documentId: document.id, versionId: document.currentVersionId, action: "TRANSFER", reason, actorId: subject.userId, onBehalfOfUserId, fromStatus: previousStatus, toStatus: nextStatus },
         });
       }
-      await tx.sharedSpace.update({ where: { id: space.id }, data: { usedBytes: { decrement: totalBytes } } });
-      await tx.sharedSpace.update({ where: { id: target.id }, data: { usedBytes: { increment: totalBytes } } });
+      await transferSpaceUsage(tx, space.id, target.id, totalBytes);
       await tx.intakeRecord.updateMany({ where: { documentId: document.id }, data: { targetSpaceId: target.id } });
       await tx.activityLog.create({ data: auditEntry(request, { action: "DOCUMENT_TRANSFERRED", spaceId: space.id, ...auditFields }) });
       await tx.activityLog.create({ data: auditEntry(request, { action: "DOCUMENT_TRANSFER_RECEIVED", spaceId: target.id, ...auditFields }) });

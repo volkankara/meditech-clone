@@ -65,11 +65,16 @@ test("belge yetkilendirme: hiyerarşik iş akışı, gizlilik, görev ayrılığ
     uzman: await createUser(`auth.uzman.${suffix}`, "Yetki Uzman"),
     mudur: await createUser(`auth.mudur.${suffix}`, "Yetki Müdür"),
     yabanci: await createUser(`auth.yabanci.${suffix}`, "Yetki Yabancı"),
+    intakeViewer: await createUser(`auth.intake.viewer.${suffix}`, "Belge Kabul Görüntüleyicisi"),
   };
+  const asistan = await login(`auth.asistan.${suffix}`, password);
 
   // Departman alanı: sistem yöneticisi kurar; alan organizasyon birimine bağlanır.
   const departmentName = `Yetki Birimi ${suffix}`;
   const secondDepartmentName = `Yetki Birimi İki ${suffix}`;
+  const unauthorizedSetup = await app.inject({ method: "POST", url: "/api/dms/departments", headers: headersFor(asistan), payload: { names: [departmentName], quotaBytes: String(1024 ** 3) } });
+  assert.equal(unauthorizedSetup.statusCode, 403, "Departman kurulumunu yalnız sistem yöneticisi yapabilir.");
+  assert.equal(unauthorizedSetup.json<{ error: { code: string } }>().error.code, "SYSTEM_ADMIN_REQUIRED");
   const setup = await app.inject({ method: "POST", url: "/api/dms/departments", headers: headersFor(admin), payload: { names: [departmentName, secondDepartmentName], quotaBytes: String(1024 ** 3) } });
   assert.equal(setup.statusCode, 201, setup.body);
   const departmentSpaceId = setup.json<{ departments: Array<{ id: string }> }>().departments[0].id;
@@ -79,7 +84,7 @@ test("belge yetkilendirme: hiyerarşik iş akışı, gizlilik, görev ayrılığ
 
   // Üyelik yalnız dosya erişimi verir (VIEWER); belge yetkileri rol atamasından gelir.
   for (const userId of Object.values(ids)) {
-    if (userId === ids.yabanci) continue;
+    if (userId === ids.yabanci || userId === ids.intakeViewer) continue;
     const member = await app.inject({ method: "POST", url: `/api/spaces/${departmentSpaceId}/members`, headers: headersFor(admin), payload: { userId, role: "VIEWER" } });
     assert.equal(member.statusCode, 201, member.body);
   }
@@ -99,11 +104,11 @@ test("belge yetkilendirme: hiyerarşik iş akışı, gizlilik, görev ayrılığ
   const rolePermissionForbidden = await app.inject({ method: "POST", url: "/api/admin/access/roles", headers: headersFor(admin), payload: { key: `KOTU_${suffix.toUpperCase()}`, name: "Kötü rol", permissions: [{ permission: "role.manage", scope: "ORGANIZATION" }] } });
   assert.equal(rolePermissionForbidden.statusCode, 400, "Sistem izinleri rollere atanamaz.");
 
-  const asistan = await login(`auth.asistan.${suffix}`, password);
   const sorumlu = await login(`auth.sorumlu.${suffix}`, password);
   const uzman = await login(`auth.uzman.${suffix}`, password);
   const mudur = await login(`auth.mudur.${suffix}`, password);
   const yabanci = await login(`auth.yabanci.${suffix}`, password);
+  const intakeViewerSession = await login(`auth.intake.viewer.${suffix}`, password);
 
   // Kişisel alanlar: departman alanına eklenen çalışan için açılır; departmanı kuran sistem yöneticisi salt okunur denetim üyesidir.
   const adminUser = await prisma.user.findUniqueOrThrow({ where: { username: adminUsername }, select: { id: true } });
@@ -162,10 +167,42 @@ test("belge yetkilendirme: hiyerarşik iş akışı, gizlilik, görev ayrılığ
 
   // Birimi ve üyesi olmayan alandaki belge (Belge Kabul): atanınca belgeyi görebilecek birim rolü sahipleri yine listelenir ve atama kabul edilir.
   const intakeSpaceId = setup.json<{ intake: { id: string } }>().intake.id;
-  const intakeUpload = multipart({ spaceId: intakeSpaceId, metadata: JSON.stringify({ ...metadata, number: `YT-K-${suffix}` }) }, { name: "kabul.txt", content: `Kabul ${suffix}`, type: "text/plain" });
+  const intakeUpload = multipart({ spaceId: intakeSpaceId, metadata: JSON.stringify({ ...metadata, number: `YT-K-${suffix}`, confidentiality: "TOP_SECRET" }) }, { name: "kabul.txt", content: `Kabul ${suffix}`, type: "text/plain" });
   const intakeCreated = await app.inject({ method: "POST", url: "/api/dms/documents", headers: headersFor(admin, { "content-type": intakeUpload.contentType }), payload: intakeUpload.payload });
   assert.equal(intakeCreated.statusCode, 201, intakeCreated.body);
   const intakeDocumentId = intakeCreated.json<{ id: string }>().id;
+  assert.ok((await prisma.document.findUniqueOrThrow({ where: { id: intakeDocumentId }, select: { receivedAt: true } })).receivedAt, "Belge kabul olayı raporlanabilir zaman damgası taşır.");
+
+  // Belge Kabul listesi alan üyeliğiyle yetinmez: belge gizliliği/ABAC uygulanır ve kayıt metadata'sı sızmaz.
+  const intakeViewer = await app.inject({ method: "POST", url: `/api/spaces/${intakeSpaceId}/members`, headers: headersFor(admin), payload: { userId: ids.intakeViewer, role: "VIEWER" } });
+  assert.equal(intakeViewer.statusCode, 201, intakeViewer.body);
+  const intakeAsViewer = await app.inject({ method: "GET", url: `/api/dms/intake/${intakeSpaceId}`, headers: { cookie: intakeViewerSession.cookie } });
+  assert.equal(intakeAsViewer.statusCode, 200, intakeAsViewer.body);
+  assert.ok(!intakeAsViewer.json<{ documents: Array<{ id: string }> }>().documents.some((entry) => entry.id === intakeDocumentId), "Çok gizli belge intake alanı görüntüleyicisine listelenmez.");
+
+  const visibleUpload = multipart({ spaceId: intakeSpaceId, metadata: JSON.stringify({ ...metadata, number: `YT-K-V-${suffix}`, confidentiality: "INTERNAL" }) }, { name: "gorunur-kabul.txt", content: `Görünür kabul ${suffix}`, type: "text/plain" });
+  const visibleCreated = await app.inject({ method: "POST", url: "/api/dms/documents", headers: headersFor(admin, { "content-type": visibleUpload.contentType }), payload: visibleUpload.payload });
+  assert.equal(visibleCreated.statusCode, 201, visibleCreated.body);
+  const visibleIntakeId = visibleCreated.json<{ id: string }>().id;
+  const intakeIdsFor = async (session: Session) => {
+    const response = await app.inject({ method: "GET", url: `/api/dms/intake/${intakeSpaceId}`, headers: { cookie: session.cookie } });
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json<{ documents: Array<{ id: string }> }>().documents.map((entry) => entry.id);
+  };
+  assert.ok((await intakeIdsFor(intakeViewerSession)).includes(visibleIntakeId), "Alan üyeliği INTERNAL belgeyi görünür kılar.");
+  const foreignIntake = await app.inject({ method: "GET", url: `/api/dms/intake/${intakeSpaceId}`, headers: { cookie: yabanci.cookie } });
+  assert.notEqual(foreignIntake.statusCode, 200, "Üyeliği veya rolü olmayan kullanıcı kabul envanterini açamaz.");
+  const denyIntake = await app.inject({ method: "POST", url: "/api/admin/access/overrides", headers: headersFor(admin), payload: { userId: ids.intakeViewer, permission: "document.view", scope: "ORGANIZATION", effect: "DENY", reason: "Kabul görünürlüğü regresyonu" } });
+  assert.equal(denyIntake.statusCode, 201, denyIntake.body);
+  assert.ok(!(await intakeIdsFor(intakeViewerSession)).includes(visibleIntakeId), "DENY alan üyeliğine rağmen kimlik ve metadata'yı gizler.");
+  const restoreIntake = await app.inject({ method: "DELETE", url: `/api/admin/access/overrides/${denyIntake.json<{ id: string }>().id}`, headers: headersFor(admin) });
+  assert.equal(restoreIntake.statusCode, 204);
+  assert.ok((await intakeIdsFor(intakeViewerSession)).includes(visibleIntakeId));
+  const deletedIntake = await app.inject({ method: "DELETE", url: `/api/dms/documents/${visibleIntakeId}`, headers: headersFor(admin), payload: { revision: 1 } });
+  assert.equal(deletedIntake.statusCode, 204, deletedIntake.body);
+  assert.ok(!(await intakeIdsFor(admin)).includes(visibleIntakeId), "Soft-deleted kayıt alan sahibine de listelenmez.");
+  assert.ok(!(await intakeIdsFor(intakeViewerSession)).includes(visibleIntakeId));
+
   const intakeCandidates = await app.inject({ method: "GET", url: `/api/dms/documents/${intakeDocumentId}/assignees`, headers: { cookie: admin.cookie } });
   assert.equal(intakeCandidates.statusCode, 200, intakeCandidates.body);
   const intakeList = intakeCandidates.json<Candidate[]>();
@@ -177,6 +214,9 @@ test("belge yetkilendirme: hiyerarşik iş akışı, gizlilik, görev ayrılığ
   const intakeAssign = await app.inject({ method: "POST", url: `/api/dms/documents/${intakeDocumentId}/assign`, headers: headersFor(admin), payload: { revision: 1, userId: ids.mudur, note: "Kabul kontrolü" } });
   assert.equal(intakeAssign.statusCode, 200, intakeAssign.body);
   assert.equal((await app.inject({ method: "GET", url: `/api/dms/documents/${intakeDocumentId}`, headers: { cookie: mudur.cookie } })).statusCode, 200, "Atanan kişi belgeyi görür.");
+  const assignedList = await app.inject({ method: "GET", url: `/api/dms/documents?space=${intakeSpaceId}`, headers: { cookie: mudur.cookie } });
+  assert.equal(assignedList.statusCode, 200, assignedList.body);
+  assert.ok(assignedList.json<{ documents: Array<{ id: string }> }>().documents.some((entry) => entry.id === intakeDocumentId), "Atama görünürlüğü merkez listesi ile belge detayında aynıdır.");
   const intakeAssignForeign = await app.inject({ method: "POST", url: `/api/dms/documents/${intakeDocumentId}/assign`, headers: headersFor(admin), payload: { revision: 2, userId: ids.yabanci, note: "" } });
   assert.equal(intakeAssignForeign.statusCode, 422, "Listede olmayan (göremeyecek) kullanıcıya atama reddedilir.");
 
@@ -187,10 +227,17 @@ test("belge yetkilendirme: hiyerarşik iş akışı, gizlilik, görev ayrılığ
   const assignSecond = await app.inject({ method: "POST", url: "/api/admin/access/assignments", headers: headersFor(admin), payload: { userId: sorumlu2Id, roleId: roles.get("SORUMLU"), unitId: secondUnitId, reason: "entegrasyon testi" } });
   assert.equal(assignSecond.statusCode, 201, assignSecond.body);
   const sorumlu2 = await login(`auth.sorumlu2.${suffix}`, password);
-  const transferUpload = multipart({ spaceId: departmentSpaceId, metadata: JSON.stringify({ ...metadata, number: `YT-T-${suffix}` }) }, { name: "yonlendir.txt", content: `Yönlendirme ${suffix}`, type: "text/plain" });
+  const transferContent = `Yönlendirme ${suffix}`;
+  const transferMetadata = { ...metadata, number: `YT-T-${suffix}` };
+  const transferUpload = multipart({ spaceId: departmentSpaceId, metadata: JSON.stringify(transferMetadata) }, { name: "yonlendir.txt", content: transferContent, type: "text/plain" });
   const transferCreated = await app.inject({ method: "POST", url: "/api/dms/documents", headers: headersFor(asistan, { "content-type": transferUpload.contentType }), payload: transferUpload.payload });
   assert.equal(transferCreated.statusCode, 201, transferCreated.body);
   const transferDocumentId = transferCreated.json<{ id: string }>().id;
+  const metadataVersion = await app.inject({ method: "POST", url: `/api/dms/documents/${transferDocumentId}/metadata`, headers: headersFor(asistan), payload: { revision: 1, metadata: { ...transferMetadata, notes: "Fiziksel dosya paylaşan metadata sürümü" } } });
+  assert.equal(metadataVersion.statusCode, 201, metadataVersion.body);
+  const transferVersions = await prisma.documentVersion.findMany({ where: { documentId: transferDocumentId }, orderBy: { sequence: "asc" } });
+  assert.equal(transferVersions.length, 2);
+  assert.equal(transferVersions[0].storagePath, transferVersions[1].storagePath, "Metadata sürümü aynı fiziksel nesneyi paylaşır.");
   const transferDetail = await app.inject({ method: "GET", url: `/api/dms/documents/${transferDocumentId}`, headers: { cookie: uzman.cookie } });
   assert.equal(transferDetail.statusCode, 200, transferDetail.body);
   assert.ok(transferDetail.json<{ access: { actions: string[] } }>().access.actions.includes("transfer"), "Uzman departmana yönlendirebilir.");
@@ -198,13 +245,20 @@ test("belge yetkilendirme: hiyerarşik iş akışı, gizlilik, görev ayrılığ
   assert.equal(transferTargetList.statusCode, 200, transferTargetList.body);
   const transferTargetIds = transferTargetList.json<Array<{ id: string }>>().map((target) => target.id);
   assert.ok(transferTargetIds.includes(secondDepartmentSpaceId) && !transferTargetIds.includes(departmentSpaceId) && !transferTargetIds.includes(intakeSpaceId), "Hedefler diğer departman alanlarıdır; kendi alanı ve belge kabul listelenmez.");
-  const asistanTransfer = await app.inject({ method: "POST", url: `/api/dms/documents/${transferDocumentId}/transfer`, headers: headersFor(asistan), payload: { revision: 1, targetSpaceId: secondDepartmentSpaceId, reason: "Yanlış departman" } });
+  const asistanTransfer = await app.inject({ method: "POST", url: `/api/dms/documents/${transferDocumentId}/transfer`, headers: headersFor(asistan), payload: { revision: 2, targetSpaceId: secondDepartmentSpaceId, reason: "Yanlış departman" } });
   assert.equal(asistanTransfer.statusCode, 403, "Asistanın departmana yönlendirme izni yoktur.");
-  const transferWithoutReason = await app.inject({ method: "POST", url: `/api/dms/documents/${transferDocumentId}/transfer`, headers: headersFor(uzman), payload: { revision: 1, targetSpaceId: secondDepartmentSpaceId, reason: "  " } });
+  const transferWithoutReason = await app.inject({ method: "POST", url: `/api/dms/documents/${transferDocumentId}/transfer`, headers: headersFor(uzman), payload: { revision: 2, targetSpaceId: secondDepartmentSpaceId, reason: "  " } });
   assert.equal(transferWithoutReason.statusCode, 400, "Gerekçesiz yönlendirme reddedilir.");
+  const sourceBytesBeforeTransfer = (await prisma.sharedSpace.findUniqueOrThrow({ where: { id: departmentSpaceId }, select: { usedBytes: true } })).usedBytes;
+  const targetBytesBeforeTransfer = (await prisma.sharedSpace.findUniqueOrThrow({ where: { id: secondDepartmentSpaceId }, select: { usedBytes: true } })).usedBytes;
   const transferReason = "Konu diğer departmanın sorumluluğunda";
-  const transferred = await app.inject({ method: "POST", url: `/api/dms/documents/${transferDocumentId}/transfer`, headers: headersFor(uzman), payload: { revision: 1, targetSpaceId: secondDepartmentSpaceId, reason: transferReason } });
+  const transferred = await app.inject({ method: "POST", url: `/api/dms/documents/${transferDocumentId}/transfer`, headers: headersFor(uzman), payload: { revision: 2, targetSpaceId: secondDepartmentSpaceId, reason: transferReason } });
   assert.equal(transferred.statusCode, 200, transferred.body);
+  const sourceBytesAfterTransfer = (await prisma.sharedSpace.findUniqueOrThrow({ where: { id: departmentSpaceId }, select: { usedBytes: true } })).usedBytes;
+  const targetBytesAfterTransfer = (await prisma.sharedSpace.findUniqueOrThrow({ where: { id: secondDepartmentSpaceId }, select: { usedBytes: true } })).usedBytes;
+  const physicalBytes = BigInt(Buffer.byteLength(transferContent));
+  assert.equal(sourceBytesAfterTransfer, sourceBytesBeforeTransfer - physicalBytes, "Kaynak kotadan fiziksel dosya yalnız bir kez düşülür.");
+  assert.equal(targetBytesAfterTransfer, targetBytesBeforeTransfer + physicalBytes, "Metadata sürümü hedef kotayı iki kez tüketmez.");
   const transferredRow = await prisma.document.findUniqueOrThrow({ where: { id: transferDocumentId } });
   assert.equal(transferredRow.spaceId, secondDepartmentSpaceId, "Belge hedef departmanın alanına taşınır.");
   assert.equal(transferredRow.status, "DRAFT");

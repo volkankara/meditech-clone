@@ -46,8 +46,8 @@ export class DocumentStorage {
     await this.nextcloud.putFile(mountPoint, storagePath, bytes, contentType);
   }
 
-  async get(mountPoint: string, storagePath: string): Promise<Response> {
-    return this.nextcloud.downloadFile(mountPoint, storagePath);
+  async get(mountPoint: string, storagePath: string, signal?: AbortSignal): Promise<Response> {
+    return this.nextcloud.downloadFile(mountPoint, storagePath, signal);
   }
 
   async delete(mountPoint: string, storagePath: string): Promise<void> {

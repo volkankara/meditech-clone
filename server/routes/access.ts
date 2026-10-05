@@ -23,7 +23,7 @@ import { requireSystemAdmin } from "../access/guard.js";
 import { invalidateUnitCache, loadSubject } from "../access/subject.js";
 import { ensureUnit } from "../access/units.js";
 import type { AppConfig } from "../config.js";
-import { documentTypes } from "../dms/domain.js";
+import { documentTypeCatalogue } from "../services/document-types.js";
 import { AppError, notFound } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
 import { writeAudit } from "../services/audit.js";
@@ -85,7 +85,7 @@ const workflowSchema = z.object({
   key: z.string().trim().regex(/^[a-z0-9_-]{2,60}$/, "Akış anahtarı küçük harf, rakam, tire ve alt çizgi içerebilir."),
   name: z.string().trim().min(2).max(120),
   description: z.string().trim().max(500).default(""),
-  documentType: z.enum(documentTypes).nullable().optional(),
+  documentType: z.string().trim().min(1).max(80).nullable().optional(),
   unitId: z.string().uuid().nullable().optional(),
   active: z.boolean().default(true),
   steps: z.array(workflowStepSchema).min(1).max(20),
@@ -147,7 +147,7 @@ export async function accessRoutes(app: FastifyInstance, config: AppConfig) {
     confidentiality: confidentialityLevels.map((value) => ({ value, label: confidentialityLabels[value], rank: confidentialityRank[value] })),
     statuses: documentStatuses.map((value) => ({ value, label: documentStatusLabels[value] })),
     actions: Object.entries(documentActions).map(([action, spec]) => ({ action, permission: spec.permission, statuses: spec.statuses })),
-    documentTypes: [...documentTypes],
+    documentTypes: (await documentTypeCatalogue()).map((type) => type.name),
   }));
 
   /** Oturum sahibinin etkin rolleri, birimleri ve vekaletleri (ayarlar ekranı ve arayüz görünürlüğü için). */
@@ -421,6 +421,7 @@ export async function accessRoutes(app: FastifyInstance, config: AppConfig) {
 
   app.post("/api/admin/access/workflows", { preHandler: [requireSystemAdmin, requireCsrf] }, async (request, reply) => {
     const body = workflowSchema.parse(request.body);
+    if (body.documentType && !(await documentTypeCatalogue()).some((type) => type.name === body.documentType)) throw new AppError(400, "DOCUMENT_TYPE_INVALID", "Açık belge türü seçin.");
     const steps = validateSteps(body.steps);
     await requireUnit(body.unitId ?? null);
     const existing = await prisma.workflowDefinition.findUnique({ where: { key: body.key } });
@@ -436,6 +437,7 @@ export async function accessRoutes(app: FastifyInstance, config: AppConfig) {
   app.patch("/api/admin/access/workflows/:id", { preHandler: [requireSystemAdmin, requireCsrf] }, async (request) => {
     const { id } = idParams.parse(request.params);
     const body = workflowUpdateSchema.parse(request.body);
+    if (body.documentType && !(await documentTypeCatalogue()).some((type) => type.name === body.documentType)) throw new AppError(400, "DOCUMENT_TYPE_INVALID", "Açık belge türü seçin.");
     const workflow = await prisma.workflowDefinition.findUnique({ where: { id }, include: { steps: true } });
     if (!workflow) throw notFound("İş akışı bulunamadı.");
     const steps = body.steps ? validateSteps(body.steps) : null;

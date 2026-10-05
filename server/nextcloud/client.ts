@@ -299,8 +299,8 @@ export class NextcloudClient {
     await this.request(this.groupFolderUrl(mountPoint, relativePath), { method: "DELETE" });
   }
 
-  async downloadFile(mountPoint: string, relativePath: string): Promise<Response> {
-    return this.request(this.groupFolderUrl(mountPoint, relativePath), { method: "GET" });
+  async downloadFile(mountPoint: string, relativePath: string, signal?: AbortSignal): Promise<Response> {
+    return this.request(this.groupFolderUrl(mountPoint, relativePath), { method: "GET", signal });
   }
 
   async createUpload(uploadId: string, mountPoint: string, targetPath: string): Promise<void> {

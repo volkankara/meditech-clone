@@ -88,8 +88,33 @@ test("belge yaşam döngüsü: yükleme, işleme, arama, onay, sürümleme, arş
   assert.equal(settings.statusCode, 200, settings.body);
   assert.ok(settings.json<{ documentTypes: string[] }>().documentTypes.includes("Kalite sertifikası"));
 
+  // Kota rezervasyonu transaction içinde atomiktir: iki paralel 6-byte yükleme 10-byte alanı birlikte aşamaz.
+  const quotaSpaceResponse = await app.inject({ method: "POST", url: "/api/spaces", headers: headersFor(owner), payload: { name: `Kota Test ${suffix}`, description: "Atomik kota testi", visibility: "PRIVATE", quotaBytes: String(1024 ** 3) } });
+  assert.equal(quotaSpaceResponse.statusCode, 201, quotaSpaceResponse.body);
+  const quotaSpaceId = quotaSpaceResponse.json<{ id: string }>().id;
+  await prisma.sharedSpace.update({ where: { id: quotaSpaceId }, data: { quotaBytes: 10n } });
+  const quotaUploads = ["A", "B"].map((label) => multipart(
+    { spaceId: quotaSpaceId, metadata: JSON.stringify({ title: `Kota ${label}`, number: `KOTA-${label}-${suffix}`, type: "Diğer" }) },
+    { name: `${label}.txt`, content: "123456", type: "text/plain" },
+  ));
+  const quotaResults = await Promise.all(quotaUploads.map((item) => app.inject({ method: "POST", url: "/api/dms/documents", headers: headersFor(owner, { "content-type": item.contentType }), payload: item.payload })));
+  assert.deepEqual(quotaResults.map((response) => response.statusCode).sort(), [201, 422]);
+  assert.equal(quotaResults.find((response) => response.statusCode === 422)!.json<{ error: { code: string } }>().error.code, "SPACE_QUOTA_EXCEEDED");
+  const quotaSpace = await prisma.sharedSpace.findUniqueOrThrow({ where: { id: quotaSpaceId }, select: { usedBytes: true } });
+  assert.equal(quotaSpace.usedBytes, 6n, "Kaybeden eşzamanlı yükleme kota sayacını artırmaz.");
+  assert.equal(await prisma.document.count({ where: { spaceId: quotaSpaceId } }), 1, "Kotayı aşan yükleme belge kaydı bırakmaz.");
+
   const content = "Kalite sertifikası. Ray bağlantı elemanları. İSTANBUL ğüşöç.\nBelge no: TEST-500";
   const metadata = { title: "Pilot kalite sertifikası", number: `PILOT-${suffix}`, type: "Kalite sertifikası", project: "Demiryolu pilotu", company: "Örnek tedarikçi", documentDate: "2026-09-08", expiry: "2027-09-08", confidentiality: "INTERNAL", tags: "ray, kalite", notes: "Sentetik test kaydı" };
+  const documentCountBeforeMalware = await prisma.document.count({ where: { spaceId } });
+  const eicarUpload = multipart(
+    { spaceId, metadata: JSON.stringify({ ...metadata, number: `EICAR-${suffix}` }) },
+    { name: "eicar.txt", content: "X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*", type: "text/plain" },
+  );
+  const malwareRejected = await app.inject({ method: "POST", url: "/api/dms/documents", headers: headersFor(owner, { "content-type": eicarUpload.contentType }), payload: eicarUpload.payload });
+  assert.equal(malwareRejected.statusCode, 422, malwareRejected.body);
+  assert.equal(malwareRejected.json<{ error: { code: string } }>().error.code, "DOCUMENT_MALWARE_DETECTED");
+  assert.equal(await prisma.document.count({ where: { spaceId } }), documentCountBeforeMalware, "Zararlı dosya belge veya sürüm kaydı bırakmaz.");
   const uploadId = randomUUID();
   const upload = multipart({ spaceId, uploadId, metadata: JSON.stringify(metadata) }, { name: "pilot.txt", content, type: "text/plain" });
   const created = await app.inject({ method: "POST", url: "/api/dms/documents", headers: headersFor(owner, { "content-type": upload.contentType }), payload: upload.payload });
@@ -164,9 +189,10 @@ test("belge yaşam döngüsü: yükleme, işleme, arama, onay, sürümleme, arş
   assert.equal(lockedMetadata.statusCode, 409, "Onaydaki belge düzenlenememeli.");
   const approve = await app.inject({ method: "POST", url: `/api/dms/documents/${document.id}/decision`, headers: headersFor(reviewer), payload: { revision: 2, action: "approve" } });
   assert.equal(approve.statusCode, 200, approve.body);
-  const approved = (await app.inject({ method: "GET", url: `/api/dms/documents/${document.id}`, headers: { cookie: owner.cookie } })).json<{ document: { status: string; releasedVersionId: string; revision: number } }>().document;
+  const approved = (await app.inject({ method: "GET", url: `/api/dms/documents/${document.id}`, headers: { cookie: owner.cookie } })).json<{ document: { status: string; releasedVersionId: string; publishedAt: string | null; revision: number } }>().document;
   assert.equal(approved.status, "APPROVED");
   assert.equal(approved.releasedVersionId, document.versionId);
+  assert.ok(approved.publishedAt, "Onaylanan belge yayın zamanı ve yayınlanan sürümle raporlanır.");
 
   const metadataUpdate = await app.inject({ method: "POST", url: `/api/dms/documents/${document.id}/metadata`, headers: headersFor(owner), payload: { revision: approved.revision, metadata: { ...metadata, title: "Güncellenmiş kalite sertifikası" } } });
   assert.equal(metadataUpdate.statusCode, 201, metadataUpdate.body);
@@ -180,11 +206,21 @@ test("belge yaşam döngüsü: yükleme, işleme, arama, onay, sürümleme, arş
   const staleUpdate = await app.inject({ method: "POST", url: `/api/dms/documents/${document.id}/metadata`, headers: headersFor(owner), payload: { revision: approved.revision, metadata } });
   assert.equal(staleUpdate.statusCode, 409, "Eski revizyon numarası üstveriyi ezememeli.");
 
-  const newVersion = multipart({ revision: String(drafted.document.revision) }, { name: "v2.txt", content: "Yeni içerik sürümü", type: "text/plain" });
+  const concurrentUpdates = await Promise.all([
+    app.inject({ method: "POST", url: `/api/dms/documents/${document.id}/metadata`, headers: headersFor(owner), payload: { revision: drafted.document.revision, metadata: { ...metadata, title: "Eşzamanlı güncelleme A" } } }),
+    app.inject({ method: "POST", url: `/api/dms/documents/${document.id}/metadata`, headers: headersFor(owner), payload: { revision: drafted.document.revision, metadata: { ...metadata, title: "Eşzamanlı güncelleme B" } } }),
+  ]);
+  assert.deepEqual(concurrentUpdates.map((response) => response.statusCode).sort(), [201, 409], "Aynı revision ile başlayan iki yazımdan yalnız biri kazanır.");
+  const rejectedUpdate = concurrentUpdates.find((response) => response.statusCode === 409)!;
+  assert.equal(rejectedUpdate.json<{ error: { code: string } }>().error.code, "DOCUMENT_CHANGED", "Sequence yarışması numara çakışması gibi raporlanmaz.");
+  assert.equal(await prisma.documentVersion.count({ where: { documentId: document.id } }), 3, "Yarışı kaybeden istek sürüm bırakmaz.");
+  const afterConcurrentUpdate = (await app.inject({ method: "GET", url: `/api/dms/documents/${document.id}`, headers: { cookie: owner.cookie } })).json<{ document: { revision: number } }>();
+
+  const newVersion = multipart({ revision: String(afterConcurrentUpdate.document.revision) }, { name: "v2.txt", content: "Yeni içerik sürümü", type: "text/plain" });
   const versionResponse = await app.inject({ method: "POST", url: `/api/dms/documents/${document.id}/versions`, headers: headersFor(owner, { "content-type": newVersion.contentType }), payload: newVersion.payload });
   assert.equal(versionResponse.statusCode, 201, versionResponse.body);
   const afterVersion = (await app.inject({ method: "GET", url: `/api/dms/documents/${document.id}`, headers: { cookie: owner.cookie } })).json<{ document: { revision: number }; versions: Array<{ id: string; processing: string; sequence: number }> }>();
-  assert.equal(afterVersion.versions.length, 3);
+  assert.equal(afterVersion.versions.length, 4);
   assert.equal(afterVersion.versions[0].processing, "QUEUED");
   const originalBytes = await app.inject({ method: "GET", url: `/api/dms/documents/${document.id}/file?version=${document.versionId}`, headers: { cookie: owner.cookie } });
   assert.equal(originalBytes.body, content, "Eski sürümün baytları korunmalı.");

@@ -4,7 +4,7 @@ import { FolderInput, LoaderCircle, Mail, RefreshCw, ScanLine } from "lucide-rea
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EmptyPanel, errorMessage, formatBytes, PageTitle, type ApiClient } from "../portal-ui";
 import { DocumentDetailModal } from "./document-detail";
-import { ProcessingBanner, useDocumentProcessor, type Notify } from "./documents-view";
+import { ProcessingBanner, UploadDocumentModal, useDocumentProcessor, type Notify } from "./documents-view";
 import {
   fallbackAccept,
   fallbackDocumentTypes,
@@ -56,8 +56,9 @@ export function IntakeCenter({ api, spaces, settings, search, notify, onSpacesCh
   const [ruleAutomatic, setRuleAutomatic] = useState(true);
   const [choices, setChoices] = useState<Record<string, { type: string; targetSpaceId: string }>>({});
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [typedUpload, setTypedUpload] = useState(false);
   const lock = useRef(false);
-  const { progress, processFile } = useDocumentProcessor(api, notify);
+  const { progress, processFile } = useDocumentProcessor(api, notify, settings);
   const types = settings?.documentTypes ?? fallbackDocumentTypes;
   const destinations = spaces.filter((space) => space.kind !== "INTAKE" && space.permissions?.includes("UPLOAD") && !space.closedAt);
   const ruleTargets = destinations.filter((space) => space.kind === "SHARED");
@@ -81,6 +82,12 @@ export function IntakeCenter({ api, spaces, settings, search, notify, onSpacesCh
 
   const refresh = useCallback(() => setTick((value) => value + 1), []);
 
+  useEffect(() => {
+    if (!settings?.serverProcessing || !inbox) return;
+    const timer = window.setInterval(() => { if (!lock.current && !document.hidden) refresh(); }, 5_000);
+    return () => window.clearInterval(timer);
+  }, [settings?.serverProcessing, inbox, refresh]);
+
   const run = useCallback(async (task: () => Promise<void>) => {
     if (lock.current) return;
     lock.current = true;
@@ -98,9 +105,14 @@ export function IntakeCenter({ api, spaces, settings, search, notify, onSpacesCh
 
   const processPending = useCallback(async (record: IntakeDocument) => {
     if (!record.currentVersion) throw new Error("Belgenin güncel sürümü bulunamadı.");
+    if (settings?.serverProcessing) {
+      await postJson(api, `/api/dms/documents/${record.id}/reprocess`, { versionId: record.currentVersion.id });
+      notify("success", "Belge sunucuda işleme kuyruğuna alındı.");
+      return;
+    }
     const file = await fetchVersionFile(record.id, record.currentVersion.id, record.currentVersion.filename, record.currentVersion.mime);
     await processFile(record.id, record.currentVersion.id, file);
-  }, [processFile]);
+  }, [api, notify, processFile, settings?.serverProcessing]);
 
   const setupDepartments = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -129,11 +141,11 @@ export function IntakeCenter({ api, spaces, settings, search, notify, onSpacesCh
     const result = await postJson<{ imported: Array<{ id: string }>; skipped: string[]; more: boolean }>(api, `/api/dms/intake/${inbox}/gmail`, {});
     const latest = await api<IntakeData>(`/api/dms/intake/${inbox}`);
     for (const record of latest.documents) {
-      if (record.currentVersion && record.currentVersion.processing !== "READY" && record.intake?.status !== "ROUTED") await processPending(record);
+      if (!settings?.serverProcessing && record.currentVersion && record.currentVersion.processing !== "READY" && record.intake?.status !== "ROUTED") await processPending(record);
     }
     if (result.skipped.length) notify("error", `Bazı ekler alınamadı: ${result.skipped.join(" · ")}`);
     else notify("success", `${result.imported.length} yeni Gmail eki alındı.${result.more ? " Sonraki kontrol diğer e-postaları alacak." : ""}`);
-  }), [api, inbox, notify, processPending, run]);
+  }), [api, inbox, notify, processPending, run, settings?.serverProcessing]);
 
   useEffect(() => {
     if (!autoSync || !data?.gmailConfigured || !data.canManage) return;
@@ -164,8 +176,9 @@ export function IntakeCenter({ api, spaces, settings, search, notify, onSpacesCh
     {inbox && !data && <p className="dms-muted">Belge kabul alanı yükleniyor…</p>}
     {inbox && data && <>
       {data.space.closedAt && <InlineNotice kind="info">Bu belge kabul alanı kapalı. Yeni belge kabulü ve yönlendirme için alan sahibi alanı yeniden açmalıdır.</InlineNotice>}
+      <button type="button" className="secondary-button" disabled={busy || !data.canUpload} onClick={() => setTypedUpload(true)}>Tür ve belge bilgileriyle yükle</button>
       <div className="dms-intake-grid">
-        <div className="management-card dms-panel"><div className="panel-heading"><div><h2><ScanLine size={19} /> Taranmış belge yükle</h2><p>PDF, Word veya tarama görseli. En fazla {formatBytes(settings?.maxDocumentBytes ?? 20 * 1024 * 1024)}. Tarayıcı OCR işlemi sırasında bu sekmeyi açık tutun.</p></div></div><label className="dms-inline-label">Dosya seç<input className="dms-input" aria-label="Belge kabul dosyası" type="file" disabled={busy || !data.canUpload || Boolean(progress)} accept={settings?.accept ?? fallbackAccept} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void uploadScan(file); }} /></label></div>
+        <div className="management-card dms-panel"><div className="panel-heading"><div><h2><ScanLine size={19} /> Taranmış belge yükle</h2><p>PDF, Word veya tarama görseli. En fazla {formatBytes(settings?.maxDocumentBytes ?? 20 * 1024 * 1024)}. {settings?.serverProcessing !== false ? "Metin sunucuda işlenir; yükleme bittikten sonra bu sekmeyi kapatabilirsiniz." : "Tarayıcı OCR işlemi sırasında bu sekmeyi açık tutun."}</p></div></div><label className="dms-inline-label">Dosya seç<input className="dms-input" aria-label="Belge kabul dosyası" type="file" disabled={busy || !data.canUpload || Boolean(progress)} accept={settings?.accept ?? fallbackAccept} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void uploadScan(file); }} /></label></div>
         <div className="management-card dms-panel"><div className="panel-heading"><div><h2><Mail size={19} /> Google Workspace / Gmail</h2><p>{data.gmailConfigured ? "Belge kabul etiketindeki ekleri alır. Alınmış ekler tekrar belge oluşturmaz." : "Bağlantı hazır değil. Google OAuth istemcisi, yenileme belirteci, posta kutusu, kabul etiketi ve bu alanın kimliği sunucuda tanımlanmalı."}</p></div></div><div className="dms-inline-actions start"><button type="button" className="secondary-button" disabled={busy || !data.gmailConfigured || !data.canManage} onClick={() => void syncGmail()}>{busy ? <LoaderCircle className="spin" size={16} /> : <RefreshCw size={16} />}Gmail eklerini al ve işle</button><label className="dms-checkbox-row"><input type="checkbox" checked={autoSync} disabled={!data.gmailConfigured || !data.canManage} onChange={(event) => setAutoSync(event.target.checked)} />Bu ekran açıkken her dakika otomatik kontrol et</label></div><p className="dms-muted">Gmail iletileri değiştirilmez, silinmez veya gönderilmez. Ekran kapalıyken sürekli alım için Google Pub/Sub ve sunucu işçisi gerekir.</p></div>
       </div>
 
@@ -193,6 +206,14 @@ export function IntakeCenter({ api, spaces, settings, search, notify, onSpacesCh
       </div>
     </>}
     <ProcessingBanner progress={progress} />
+    {typedUpload && <UploadDocumentModal api={api} spaces={inboxes.filter((space) => space.id === inbox)} defaultSpaceId={inbox} settings={settings} onClose={() => setTypedUpload(false)} onSubmit={async (input) => {
+      const form = new FormData();
+      form.set("spaceId", inbox); form.set("uploadId", input.uploadId); form.set("metadata", JSON.stringify(input.metadata)); form.set("file", input.file);
+      const created = await api<{ id: string; versionId: string; replayed: boolean }>("/api/dms/documents", { method: "POST", body: form });
+      setTypedUpload(false);
+      if (!created.replayed) await processFile(created.id, created.versionId, input.file, input.prepared);
+      refresh();
+    }} />}
     {detailId && <DocumentDetailModal key={detailId} api={api} id={detailId} settings={settings} onClose={() => setDetailId(null)} onChanged={async () => refresh()} notify={notify} processFile={processFile} />}
   </section>;
 }

@@ -13,6 +13,8 @@ import { accessRoutes } from "./routes/access.js";
 import { authRoutes } from "./routes/auth.js";
 import { contractReviewRoutes } from "./routes/contract-reviews.js";
 import { documentRoutes } from "./routes/documents.js";
+import { documentTypeRoutes } from "./routes/document-types.js";
+import { documentCodeRoutes } from "./routes/document-codes.js";
 import { fileRoutes } from "./routes/files.js";
 import { intakeRoutes } from "./routes/intake.js";
 import { managementRoutes } from "./routes/management.js";
@@ -107,6 +109,8 @@ export async function buildApp(config: AppConfig) {
   await uploadRoutes(app, config, nextcloud);
   await publicShareRoutes(app, config, nextcloud);
   await documentRoutes(app, config, nextcloud);
+  await documentTypeRoutes(app);
+  await documentCodeRoutes(app);
   await contractReviewRoutes(app, config, nextcloud);
   await intakeRoutes(app, config, nextcloud);
   await accessRoutes(app, config);
@@ -144,32 +148,41 @@ export async function buildApp(config: AppConfig) {
     return reply.code(500).send({ error: { code: "INTERNAL_ERROR", message: "İşlem tamamlanamadı.", requestId: request.id } });
   });
 
+  const pendingRequestAudits = new Set<Promise<void>>();
   app.addHook("onResponse", async (request, reply) => {
     if (reply.statusCode < 400 || !request.auth) return;
-    const rawId = (request.params as { id?: unknown } | null)?.id;
-    const possibleSpaceId = typeof rawId === "string" && /^[0-9a-f-]{36}$/i.test(rawId) ? rawId : null;
-    const space = possibleSpaceId ? await prisma.sharedSpace.findUnique({ where: { id: possibleSpaceId }, select: { id: true } }) : null;
-    try {
-      await prisma.activityLog.create({
-        data: {
-          userId: request.auth.userId,
-          spaceId: space?.id,
-          action: reply.statusCode === 401 || reply.statusCode === 403 ? "REQUEST_DENIED" : "REQUEST_FAILED",
-          objectType: "http_request",
-          objectName: `${request.method} ${request.routeOptions.url}`.slice(0, 500),
-          outcome: reply.statusCode === 401 || reply.statusCode === 403 ? "DENIED" : "FAILED",
-          ipAddress: request.ip,
-          requestId: request.id,
-          metadata: { statusCode: reply.statusCode, ...(request.accessDenial ? { denial: request.accessDenial } : {}) },
-        },
-      });
-    } catch (error) {
-      request.log.error({ err: error, requestId: request.id }, "failed to persist request audit event");
-    }
+    const task = (async () => {
+      try {
+        const rawId = (request.params as { id?: unknown } | null)?.id;
+        const possibleSpaceId = typeof rawId === "string" && /^[0-9a-f-]{36}$/i.test(rawId) ? rawId : null;
+        const space = possibleSpaceId ? await prisma.sharedSpace.findUnique({ where: { id: possibleSpaceId }, select: { id: true } }) : null;
+        await prisma.activityLog.create({
+          data: {
+            userId: request.auth!.userId,
+            spaceId: space?.id,
+            action: reply.statusCode === 401 || reply.statusCode === 403 ? "REQUEST_DENIED" : "REQUEST_FAILED",
+            objectType: "http_request",
+            objectName: `${request.method} ${request.routeOptions.url}`.slice(0, 500),
+            outcome: reply.statusCode === 401 || reply.statusCode === 403 ? "DENIED" : "FAILED",
+            ipAddress: request.ip,
+            requestId: request.id,
+            metadata: { statusCode: reply.statusCode, ...(request.accessDenial ? { denial: request.accessDenial } : {}) },
+          },
+        });
+      } catch (error) {
+        request.log.error({ err: error, requestId: request.id }, "failed to persist request audit event");
+      }
+    })();
+    pendingRequestAudits.add(task);
+    void task.finally(() => pendingRequestAudits.delete(task));
+    return task;
   });
 
   app.addHook("onClose", async () => {
     await archiveWorker.stop();
+    // The response may reach the client before onResponse has persisted a denial.
+    // Drain those writes before disconnecting Prisma during graceful shutdown.
+    while (pendingRequestAudits.size) await Promise.all([...pendingRequestAudits]);
     await prisma.$disconnect();
   });
   return app;

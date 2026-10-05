@@ -3,6 +3,7 @@ import { Prisma, type ContractReview } from "@prisma/client";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { AppConfig } from "../config.js";
+import { assertScannedVersion, MalwareScanner } from "../dms/malware.js";
 import { applyContractChanges, parseContractProfile, validateContractPages, type ContractPage, type ContractReport } from "../dms/contract-domain.js";
 import { buildContractDocx } from "../dms/contract-docx.js";
 import { reviewWithOpenAI } from "../dms/contract-provider.js";
@@ -95,7 +96,8 @@ export async function contractReviewRoutes(app: FastifyInstance, config: AppConf
     }
 
     const version = document.currentVersion;
-    if (!version || version.processing !== "READY") throw new AppError(400, "CONTRACT_TEXT_REQUIRED", "Önce belgenin metin çıkarımı / OCR işlemini tamamlayın.");
+    if (!version || version.malwareScan !== "CLEAN" || version.processing !== "READY") throw new AppError(400, "CONTRACT_TEXT_REQUIRED", "Önce zararlı içerik taramasını ve metin çıkarımı / OCR işlemini tamamlayın.");
+    assertScannedVersion(version, config);
     const pages = await sourcePages(version.id);
     validateContractPages(pages);
     const key = config.OPENAI_API_KEY ?? body.apiKey;
@@ -171,6 +173,7 @@ export async function contractReviewRoutes(app: FastifyInstance, config: AppConf
     const generatedPages: ValidatedPage[] = updated.map((page) => ({ number: page.number, text: page.text, confidence: null }));
     const selections = body.selections as Prisma.InputJsonValue;
     const result = await appendVersion(storage, {
+      scanner: new MalwareScanner(config),
       request,
       userId: auth.userId,
       document,

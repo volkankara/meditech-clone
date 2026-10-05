@@ -4,9 +4,10 @@ import type { FastifyRequest } from "fastify";
 import { confidentialityRank, confidentialPermissionThreshold } from "../access/catalog.js";
 import type { AppConfig } from "../config.js";
 import { classifyIntakeText, type IntakeClassification } from "../dms/ai-classification.js";
-import { documentTypes, metadataFromDocument, parseDocumentMetadata, type DocumentType } from "../dms/domain.js";
+import { metadataFromDocument, parseDocumentMetadata } from "../dms/domain.js";
 import { validateDocumentFile } from "../dms/files.js";
 import { fetchGmailAttachments, gmailConfigured, type GmailConfig } from "../dms/gmail.js";
+import { assertScannedVersion, MalwareScanner } from "../dms/malware.js";
 import type { DocumentStorage } from "../dms/storage.js";
 import { AppError } from "../lib/errors.js";
 import { hasPermission, Permission, RolePermissions } from "../lib/permissions.js";
@@ -14,8 +15,9 @@ import { prisma } from "../lib/prisma.js";
 import type { NextcloudClient } from "../nextcloud/client.js";
 import { getSpaceAccess } from "./access.js";
 import type { AuditRequestContext } from "./audit.js";
-import { appendVersion, auditEntry, createDocument, getDocumentAccess, requireMountPoint } from "./documents.js";
+import { appendVersion, auditEntry, createDocument, getDocumentAccess, physicalDocumentBytes, requireMountPoint, transferSpaceUsage } from "./documents.js";
 import { getEffectiveSystemSettings } from "./settings.js";
+import { documentTypeCatalogue, resolveDocumentMetadata } from "./document-types.js";
 import { assertSpaceAllowance, getSpaceAllowance, provisionSpace } from "./spaces.js";
 
 /** Çalışan kişisel alanı için varsayılan kota; kalan kullanıcı kotasıyla sınırlanır. */
@@ -137,7 +139,8 @@ export async function setupDepartments(
       departments.push({ id: existing.id, name: existing.name, department, created: false });
       continue;
     }
-    assertSpaceAllowance(await getSpaceAllowance(config, userId), quotaBytes);
+    // Kurumsal departman alanları merkezi sistem konfigürasyonudur; yöneticinin kişisel alan adet limitine girmez.
+    assertSpaceAllowance(await getSpaceAllowance(config, userId), quotaBytes, { ignoreSpaceCount: true });
     const result = await provisionSpace(nextcloud, {
       ownerId: userId,
       name: department,
@@ -165,7 +168,7 @@ export async function setupDepartments(
   let intake = await prisma.sharedSpace.findFirst({ where: { ownerId: userId, kind: "INTAKE", deletedAt: null }, select: { id: true, name: true } });
   let intakeCreated = false;
   if (!intake) {
-    assertSpaceAllowance(await getSpaceAllowance(config, userId), quotaBytes);
+    assertSpaceAllowance(await getSpaceAllowance(config, userId), quotaBytes, { ignoreSpaceCount: true });
     const result = await provisionSpace(nextcloud, {
       ownerId: userId,
       name: "Belge Kabul",
@@ -227,7 +230,8 @@ export async function classifyAndRoute(storage: DocumentStorage, config: AppConf
   if (space.kind !== "INTAKE") return { status: "not_intake" };
   if (document.status !== "DRAFT") return { status: "manual", reason: "Yalnızca taslak belgeler yönlendirilir." };
   const version = document.currentVersion;
-  if (!version || version.processing !== "READY") return { status: "pending" };
+  if (!version || version.malwareScan !== "CLEAN" || version.processing !== "READY") return { status: "pending" };
+  assertScannedVersion(version, config);
 
   const pages = await prisma.documentPage.findMany({ where: { versionId: version.id }, orderBy: { number: "asc" }, select: { text: true, confidence: true } });
   const departmentSpaces = await prisma.sharedSpace.findMany({
@@ -237,14 +241,15 @@ export async function classifyAndRoute(storage: DocumentStorage, config: AppConf
   });
   // Elle yönlendirmede tür kullanıcı seçimidir, model çağrılmaz; otomatik akışta ayar ve anahtar varsa model kullanılır.
   const settings = await getEffectiveSystemSettings(config);
-  const prediction = await classifyIntakeText(pages.map((page) => page.text).join("\n"), { filename: version.filename, departments: departmentSpaces.map((entry) => entry.department!) }, {
+  const types = (await documentTypeCatalogue()).map((type) => type.name);
+  const prediction = await classifyIntakeText(pages.map((page) => page.text).join("\n"), { filename: version.filename, departments: departmentSpaces.map((entry) => entry.department!), types }, {
     enabled: !choice && settings.aiClassification,
     apiKey: config.OPENAI_API_KEY,
     model: config.OPENAI_CLASSIFICATION_MODEL,
     log: (message, error) => request.log.warn({ err: error, documentId }, message),
   });
   const type = choice?.type ?? prediction.type;
-  if (!(documentTypes as readonly string[]).includes(type)) throw new AppError(400, "DOCUMENT_TYPE_INVALID", "Geçerli belge türü seçin.");
+  if (!types.includes(type)) throw new AppError(400, "DOCUMENT_TYPE_INVALID", "Açık bir belge türü seçin.");
   const rule = await prisma.routingRule.findUnique({ where: { intakeSpaceId_documentType: { intakeSpaceId: space.id, documentType: type } }, include: { targetSpace: { select: { name: true } } } });
   const suggested = prediction.department ? departmentSpaces.find((entry) => entry.department === prediction.department) ?? null : null;
   const suggestionConflicts = Boolean(rule && suggested && suggested.id !== rule.targetSpaceId);
@@ -287,13 +292,27 @@ export async function classifyAndRoute(storage: DocumentStorage, config: AppConf
   });
   if (!allowed || !target) return { status: "needs_review", ...prediction };
 
+  // A classifier cannot invent required business metadata or carry fields from a different type.
+  let routedMetadata;
+  try {
+    routedMetadata = (await resolveDocumentMetadata({ ...metadataFromDocument(document), type,
+      ...(type !== document.type ? { typeSchemaId: undefined, dynamicMetadata: {} } : {}),
+    }, { existing: document })).metadata;
+  } catch (error) {
+    if (choice) throw error;
+    if (!(error instanceof AppError)) throw error;
+    const reason = "Belge türünün zorunlu bilgilerini belge detayından doldurun; otomatik yönlendirme yapılmadı.";
+    await prisma.intakeRecord.update({ where: { documentId }, data: { reason, status: "NEEDS_REVIEW" } });
+    return { status: "needs_review", ...prediction, reason };
+  }
+
   const duplicate = await prisma.document.findFirst({ where: { spaceId: target.id, number: document.number }, select: { id: true } });
   if (duplicate) {
     if (choice) throw new AppError(409, "INTAKE_NUMBER_CONFLICT", "Hedef alanda bu belge numarası kullanılıyor.");
     await prisma.intakeRecord.update({ where: { documentId }, data: { reason: "Hedef alanda belge numarası çakışması var." } });
     return { status: "needs_review", ...prediction, reason: "Hedef alanda belge numarası çakışması var." };
   }
-  const totalBytes = (await prisma.documentVersion.aggregate({ where: { documentId }, _sum: { size: true } }))._sum.size ?? 0n;
+  const totalBytes = await physicalDocumentBytes(documentId);
   if (target.usedBytes + totalBytes > target.quotaBytes) {
     if (choice) throw new AppError(422, "SPACE_QUOTA_EXCEEDED", "Hedef alanın kullanılabilir alanı yetersiz.");
     await prisma.intakeRecord.update({ where: { documentId }, data: { reason: "Hedef alanın kotası yetersiz." } });
@@ -312,13 +331,12 @@ export async function classifyAndRoute(storage: DocumentStorage, config: AppConf
       space,
       expectedRevision: document.revision,
       content: { kind: "copy", source: version },
-      metadata: { ...metadataFromDocument(document), type: type as DocumentType },
+      metadata: routedMetadata,
       documentPatch: { spaceId: targetSpace.id, type },
       audit: { action: choice ? "DOCUMENT_ROUTED_MANUALLY" : "DOCUMENT_ROUTED_AUTOMATICALLY", metadata: { fromSpaceId: space.id, toSpaceId: targetSpace.id, type, confidence: prediction.confidence } },
       extend: async (tx) => {
         await tx.intakeRecord.update({ where: { documentId }, data: { status: "ROUTED", targetSpaceId: targetSpace.id } });
-        await tx.sharedSpace.update({ where: { id: space.id }, data: { usedBytes: { decrement: totalBytes } } });
-        await tx.sharedSpace.update({ where: { id: targetSpace.id }, data: { usedBytes: { increment: totalBytes } } });
+        await transferSpaceUsage(tx, space.id, targetSpace.id, totalBytes);
         await tx.activityLog.create({
           data: auditEntry(request, { action: "INTAKE_DOCUMENT_ROUTED", objectId: document.id, objectName: document.title, spaceId: space.id, userId, metadata: { toSpaceId: targetSpace.id, number: document.number, type } }),
         });
@@ -360,6 +378,7 @@ export async function importGmailAttachments(
   const page = await fetchGmailAttachments(gmail, state?.cursor ?? "", fetcher);
   const imported: GmailImportResult["imported"] = [];
   const skipped = [...page.skipped];
+  const malwareScanner = new MalwareScanner(config);
   for (const attachment of page.attachments) {
     const documentId = deterministicDocumentId(gmail.mailbox!, attachment.messageId, attachment.partId);
     const exists = await prisma.document.findUnique({ where: { id: documentId }, select: { id: true } });
@@ -377,7 +396,7 @@ export async function importGmailAttachments(
       notes: `Gmail eki · Gönderen: ${attachment.from}`.slice(0, 4000),
     });
     const space = await prisma.sharedSpace.findUniqueOrThrow({ where: { id: intakeSpaceId } });
-    const result = await createDocument(storage, { request, userId, space, file, metadata, documentId, source: "GMAIL" });
+    const result = await createDocument(storage, { request, userId, space, file, metadata, documentId, source: "GMAIL", scanner: malwareScanner });
     imported.push({ id: result.id, versionId: result.versionId, filename: file.filename });
   }
   await prisma.gmailCursor.upsert({

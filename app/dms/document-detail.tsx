@@ -465,7 +465,7 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
           </>}
           {tab === "metadata" && <form onSubmit={saveMetadata} className="dms-metadata-form">
             <fieldset disabled={!canEdit || busy} className="dms-fieldset">
-              <MetadataFields data={edit} onChange={setEdit} types={types} disabled={!canEdit || busy} />
+              <MetadataFields data={edit} onChange={setEdit} types={types} definitions={settings?.typeDefinitions} codeDefinitions={settings?.codeDefinitions} systemAdmin={settings?.canManageDocumentTypes} originalNumber={document.number} pinnedSchema={document.typeSchema} disabled={!canEdit || busy} />
               <div className="dms-inline-actions start"><button type="submit" className="primary-button" disabled={!canEdit || busy}>Bilgileri kaydet</button><button type="button" className="secondary-button" disabled={!canEdit || busy} onClick={() => void suggest()}><Sparkles size={15} />Metinden öner</button></div>
             </fieldset>
             <p className="dms-muted">{canEdit ? "Bilgi değişiklikleri sürümlenir." : document.status === "APPROVED" && governed ? "Onaylı belge değiştirilemez; değişiklik için revizyon oluşturun." : "Bu belgeyi düzenleme yetkiniz yok veya belge kilitli."} Gizlilik seviyesi kimlerin görebileceğini belirler: rol yetkisi seviyeyi karşılamayan kullanıcılar belgeyi listede göremez.</p>

@@ -221,7 +221,7 @@ export async function applyWorkflowTransition(input: TransitionInput): Promise<T
         assigneeId,
         workflowId,
         workflowStep,
-        ...(action === "approve" ? { releasedVersionId: document.currentVersionId } : {}),
+        ...(action === "approve" ? { releasedVersionId: document.currentVersionId, publishedAt: new Date() } : {}),
         ...(action === "cancel" ? { cancelledAt: new Date(), cancelReason: reason } : {}),
         revision: { increment: 1 },
       },

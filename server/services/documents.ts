@@ -1,17 +1,22 @@
 import { randomUUID } from "node:crypto";
 import { Prisma, type Document, type DocumentVersion, type SharedSpace } from "@prisma/client";
 import type { FastifyRequest } from "fastify";
+import type { AppConfig } from "../config.js";
 import { pendingStatuses, type DocumentStatusValue, type PermissionKey } from "../access/catalog.js";
 import { documentContext, loadDocumentAccess, type DocumentAccess, type DocumentWithVersion } from "../access/guard.js";
 import { canSee, findGrant, type DocumentContext } from "../access/policy.js";
 import { describeGrant, legacyGrants, loadSubject, type SubjectDetails } from "../access/subject.js";
-import { defaultDocumentNumber, normalizeSearchText, type DocumentMetadata, type ValidatedPage } from "../dms/domain.js";
+import { metadataAuditDiff, metadataFromDocument, normalizeSearchText, type DocumentMetadata, type ValidatedPage } from "../dms/domain.js";
+import { dynamicMetadataAuditDiff } from "../dms/dynamic-metadata.js";
 import type { ValidatedDocumentFile } from "../dms/files.js";
+import { hasTrustedScanEvidence, type MalwareScanner } from "../dms/malware.js";
 import { documentStoragePath, type DocumentStorage } from "../dms/storage.js";
 import { AppError, forbidden } from "../lib/errors.js";
 import { Permission } from "../lib/permissions.js";
 import { prisma } from "../lib/prisma.js";
 import { auditEntry } from "./audit.js";
+import { assertMetadataSchemaCurrent, resolveDocumentMetadata } from "./document-types.js";
+import { issueDocumentNumber } from "./document-codes.js";
 
 export { auditEntry } from "./audit.js";
 export type { DocumentAccess, DocumentWithVersion } from "../access/guard.js";
@@ -65,6 +70,61 @@ export function serializeVersion(version: DocumentVersion) {
   return { ...rest, size: size.toString() };
 }
 
+/**
+ * Belgenin fiziksel depolama tüketimi. Metadata/revizyon sürümleri aynı storagePath'i paylaşabildiği için
+ * sürüm boyutlarını doğrudan toplamak kotayı yapay olarak büyütür; her fiziksel nesne yalnız bir kez sayılır.
+ */
+export async function physicalDocumentBytes(documentId: string): Promise<bigint> {
+  const versions = await prisma.documentVersion.findMany({
+    where: { documentId },
+    select: { storagePath: true, size: true },
+  });
+  const objects = new Map<string, bigint>();
+  for (const version of versions) {
+    const previous = objects.get(version.storagePath);
+    if (previous === undefined || version.size > previous) objects.set(version.storagePath, version.size);
+  }
+  return [...objects.values()].reduce((total, size) => total + size, 0n);
+}
+
+/** Alan kullanımını kota ve negatif sayaç sınırları içinde tek SQL ifadesiyle atomik değiştirir. */
+export async function adjustSpaceUsage(tx: Prisma.TransactionClient, spaceId: string, delta: bigint): Promise<void> {
+  if (delta === 0n) return;
+  const changed = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+    UPDATE "SharedSpace"
+       SET "usedBytes" = "usedBytes" + ${delta}
+     WHERE "id" = ${spaceId}::uuid
+       AND "usedBytes" + ${delta} >= 0
+       AND "usedBytes" + ${delta} <= "quotaBytes"
+    RETURNING "id"
+  `);
+  if (changed.length) return;
+  const space = await tx.sharedSpace.findUnique({ where: { id: spaceId }, select: { id: true } });
+  if (!space) throw new AppError(404, "SPACE_NOT_FOUND", "Ortak alan bulunamadı.");
+  if (delta > 0n) throw new AppError(422, "SPACE_QUOTA_EXCEEDED", "Ortak alanın kullanılabilir alanı yetersiz.");
+  throw new AppError(409, "SPACE_USAGE_INCONSISTENT", "Ortak alan kullanım sayacı fiziksel dosya miktarıyla tutarlı değil.");
+}
+
+/** İki alanı sabit kimlik sırasında kilitleyerek byte kullanımını deadlock ve kota aşımı olmadan taşır. */
+export async function transferSpaceUsage(tx: Prisma.TransactionClient, sourceSpaceId: string, targetSpaceId: string, bytes: bigint): Promise<void> {
+  if (bytes === 0n || sourceSpaceId === targetSpaceId) return;
+  const ids = [sourceSpaceId, targetSpaceId].sort();
+  const spaces = await tx.$queryRaw<Array<{ id: string; usedBytes: bigint; quotaBytes: bigint }>>(Prisma.sql`
+    SELECT "id", "usedBytes", "quotaBytes"
+      FROM "SharedSpace"
+     WHERE "id" IN (${ids[0]}::uuid, ${ids[1]}::uuid)
+     ORDER BY "id"
+     FOR UPDATE
+  `);
+  const source = spaces.find((space) => space.id === sourceSpaceId);
+  const target = spaces.find((space) => space.id === targetSpaceId);
+  if (!source || !target) throw new AppError(404, "SPACE_NOT_FOUND", "Kaynak veya hedef ortak alan bulunamadı.");
+  if (source.usedBytes < bytes) throw new AppError(409, "SPACE_USAGE_INCONSISTENT", "Kaynak alan kullanım sayacı fiziksel dosya miktarıyla tutarlı değil.");
+  if (target.usedBytes + bytes > target.quotaBytes) throw new AppError(422, "SPACE_QUOTA_EXCEEDED", "Hedef alanın kullanılabilir alanı yetersiz.");
+  await tx.sharedSpace.update({ where: { id: sourceSpaceId }, data: { usedBytes: { decrement: bytes } } });
+  await tx.sharedSpace.update({ where: { id: targetSpaceId }, data: { usedBytes: { increment: bytes } } });
+}
+
 /** Alan düzeyinde belge oluşturma bağlamı: henüz belge yokken kullanıcının kendi belgesi gibi değerlendirilir. */
 export function spaceCreateContext(space: SharedSpace, subject: SubjectDetails, userId: string): DocumentContext {
   const template = { id: "", spaceId: space.id, createdById: userId, assigneeId: null, status: "DRAFT", confidentiality: "INTERNAL", unitId: space.unitId, hold: false, deletedAt: null } as unknown as Document;
@@ -114,7 +174,7 @@ async function visibleDocuments(userId: string, where: Prisma.DocumentWhereInput
       OR: [{ spaceId: { in: spaceIds } }, { createdById: userId }, { assigneeId: userId }],
     },
     include: {
-      currentVersion: { select: { id: true, filename: true, mime: true, size: true, pageCount: true, processing: true, error: true } },
+      currentVersion: { select: { id: true, filename: true, mime: true, size: true, pageCount: true, processing: true, error: true, malwareScan: true, scanEngine: true } },
       space: true,
       assignee: { select: { id: true, displayName: true } },
     },
@@ -137,7 +197,7 @@ const pageSize = 30;
  * güncel sürümlerinde aranır. `status` virgülle ayrılmış birden çok durum alabilir; `queue=pending` iş akışında
  * bekleyenleri, `queue=mine` kullanıcıya atananları listeler. Arşiv ve iptal edilenler yalnız açıkça istenince gelir.
  */
-export async function listDocuments(userId: string, query: DocumentListQuery) {
+export async function listDocuments(userId: string, query: DocumentListQuery, config: Pick<AppConfig, "NODE_ENV">) {
   const statuses = (query.status ?? "").split(",").map((value) => value.trim()).filter(Boolean) as DocumentStatusValue[];
   const statusFilter: Prisma.DocumentWhereInput = query.queue === "pending"
     ? { status: { in: [...pendingStatuses] } }
@@ -154,7 +214,7 @@ export async function listDocuments(userId: string, query: DocumentListQuery) {
   let matched = rows.map((row) => ({ ...row, matchPage: null as number | null, excerpt: null as string | null }));
   if (normalizedQuery) {
     const tokens = normalizedQuery.split(/\s+/).filter(Boolean);
-    const versionIds = rows.map((row) => row.currentVersionId).filter((id): id is string => Boolean(id));
+    const versionIds = rows.flatMap((row) => row.currentVersion?.processing === "READY" && hasTrustedScanEvidence(row.currentVersion, config) ? [row.currentVersion.id] : []);
     const hits = versionIds.length
       ? await prisma.documentPage.findMany({
         where: { searchText: { contains: normalizedQuery }, versionId: { in: versionIds } },
@@ -186,6 +246,26 @@ export async function listDocuments(userId: string, query: DocumentListQuery) {
     page,
     pages: pageCount,
   };
+}
+
+/**
+ * Belge Kabul kuyruğu için görünür kayıtlar. Alan üyeliği yalnız aday evreni belirler; her belge ayrıca merkezi
+ * RBAC/ABAC, gizlilik, DENY ve belge bazlı erişim kurallarından geçer. Böylece intake ekranı belge detay rotasının
+ * uyguladığı güvenlik sınırını atlayamaz. Kalıcı sayfalama/SQL policy push-down, ölçek fazında bu sorgunun yerini alacak.
+ */
+export async function listIntakeDocuments(userId: string, spaceId: string, take = 100) {
+  const { rows } = await visibleDocuments(userId, { spaceId }, 2000);
+  const visibleIds = rows.map((row) => row.id);
+  if (!visibleIds.length) return [];
+  return prisma.document.findMany({
+    where: { id: { in: visibleIds }, spaceId, deletedAt: null },
+    include: {
+      currentVersion: true,
+      intakeRecord: { include: { targetSpace: { select: { id: true, name: true } } } },
+    },
+    orderBy: { createdAt: "asc" },
+    take,
+  });
 }
 
 export async function documentStats(userId: string) {
@@ -262,7 +342,10 @@ function documentFields(metadata: DocumentMetadata, number: string) {
   return {
     title: metadata.title,
     number,
+    codeDepartment: metadata.codeDepartment,
     type: metadata.type,
+    typeSchemaId: metadata.typeSchemaId ?? null,
+    dynamicMetadata: metadata.dynamicMetadata ?? {},
     project: metadata.project,
     company: metadata.company,
     documentDate: metadata.documentDate,
@@ -273,8 +356,8 @@ function documentFields(metadata: DocumentMetadata, number: string) {
   };
 }
 
-function metadataJson(metadata: DocumentMetadata, number: string): Prisma.InputJsonValue {
-  return { ...metadata, number };
+function metadataJson(metadata: DocumentMetadata, number: string, codeSchemaId: string | null): Prisma.InputJsonValue {
+  return Object.fromEntries(Object.entries({ ...metadata, number, codeSchemaId }).filter(([key]) => key !== "numberReason" && key !== "numberSchemaId")) as Prisma.InputJsonValue;
 }
 
 function numberConflict(): AppError {
@@ -291,6 +374,7 @@ type CreateDocumentInput = {
   source?: "UPLOAD" | "GMAIL";
   intakeNote?: string;
   actorRole?: string | null;
+  scanner: MalwareScanner;
 };
 
 type CreateDocumentResult = {
@@ -306,7 +390,7 @@ type CreateDocumentResult = {
  * aynı içerikle yapılan tekrar yükleme yeni kayıt açmaz (idempotent yükleme).
  */
 export async function createDocument(storage: DocumentStorage, input: CreateDocumentInput): Promise<CreateDocumentResult> {
-  const { request, userId, space, file, metadata } = input;
+  const { request, userId, space, file } = input;
   const mountPoint = requireMountPoint(space);
   const documentId = input.documentId ?? randomUUID();
 
@@ -324,11 +408,14 @@ export async function createDocument(storage: DocumentStorage, input: CreateDocu
     }
   }
 
+  const resolved = await resolveDocumentMetadata(input.metadata);
+  const metadata = resolved.metadata;
+  const scan = await input.scanner.assertClean(file.bytes);
+
   if (space.usedBytes + BigInt(file.size) > space.quotaBytes) {
     throw new AppError(422, "SPACE_QUOTA_EXCEEDED", "Ortak alanın kullanılabilir alanı yetersiz.");
   }
 
-  const number = metadata.number || defaultDocumentNumber(documentId);
   const duplicate = await prisma.document.findFirst({
     where: { spaceId: space.id, deletedAt: null, currentVersion: { sha256: file.sha256 } },
     select: { id: true, title: true },
@@ -339,7 +426,11 @@ export async function createDocument(storage: DocumentStorage, input: CreateDocu
 
   try {
     await prisma.$transaction(async (tx) => {
-      await tx.document.create({ data: { id: documentId, spaceId: space.id, ...documentFields(metadata, number), createdById: userId } });
+      await assertMetadataSchemaCurrent(tx, resolved);
+      const issued = await issueDocumentNumber(tx, { metadata, documentId, userId, systemAdmin: request.auth?.role === "SYSTEM_ADMIN", spaceDepartment: space.department });
+      const number = issued.number;
+      const numberedMetadata = { ...metadata, number, codeDepartment: issued.department };
+      await tx.document.create({ data: { id: documentId, spaceId: space.id, ...documentFields(numberedMetadata, number), codeSchemaId: issued.schemaId, receivedAt: space.kind === "INTAKE" ? new Date() : null, createdById: userId } });
       await tx.documentVersion.create({
         data: {
           id: versionId,
@@ -350,13 +441,18 @@ export async function createDocument(storage: DocumentStorage, input: CreateDocu
           mime: file.mime,
           size: BigInt(file.size),
           sha256: file.sha256,
-          metadata: metadataJson(metadata, number),
+          metadata: metadataJson(numberedMetadata, number, issued.schemaId),
+          codeSchemaId: issued.schemaId,
+          typeSchemaId: resolved.schema.id,
+          malwareScan: "CLEAN",
+          scanEngine: scan.engine,
+          scannedAt: new Date(),
           createdById: userId,
         },
       });
       await tx.document.update({ where: { id: documentId }, data: { currentVersionId: versionId } });
       await tx.documentJob.create({ data: { versionId } });
-      await tx.sharedSpace.update({ where: { id: space.id }, data: { usedBytes: { increment: BigInt(file.size) } } });
+      await adjustSpaceUsage(tx, space.id, BigInt(file.size));
       if (space.kind === "INTAKE") {
         await tx.intakeRecord.create({ data: { documentId, sourceSpaceId: space.id, source: input.source ?? "UPLOAD", status: "PENDING" } });
       }
@@ -367,7 +463,8 @@ export async function createDocument(storage: DocumentStorage, input: CreateDocu
           objectName: metadata.title,
           spaceId: space.id,
           userId,
-          metadata: { number, type: metadata.type, filename: file.filename, size: file.size, sha256: file.sha256, source: input.source ?? "UPLOAD", duplicateOf: duplicate?.id ?? null, confidentiality: metadata.confidentiality },
+          metadata: { number, numbering: { schemaId: issued.schemaId, kind: issued.kind, sequence: issued.sequence }, type: metadata.type, filename: file.filename, size: file.size, sha256: file.sha256, source: input.source ?? "UPLOAD", duplicateOf: duplicate?.id ?? null, confidentiality: metadata.confidentiality },
+          reason: issued.reason || null,
           actorRole: input.actorRole ?? null,
           documentVersion: 1,
           nextStatus: "DRAFT",
@@ -402,6 +499,7 @@ type AppendVersionInput = {
   /** Yönetilen belgede onaylı sürüm doğrudan değiştirilemez; yalnız revizyon işlemi bu kilidi açar. */
   allowApproved?: boolean;
   governed?: boolean;
+  scanner?: MalwareScanner;
   extend?: (tx: Prisma.TransactionClient, versionId: string) => Promise<void>;
 };
 
@@ -414,7 +512,7 @@ const lockedStatuses: readonly string[] = [...pendingStatuses, "ARCHIVED", "CANC
  * eklenir, önceki sürüm `releasedVersionId` olarak korunur.
  */
 export async function appendVersion(storage: DocumentStorage, input: AppendVersionInput): Promise<{ versionId: string; sequence: number }> {
-  const { request, userId, document, space, expectedRevision, content, metadata } = input;
+  const { request, userId, document, space, expectedRevision, content } = input;
   const mountPoint = requireMountPoint(space);
   if (lockedStatuses.includes(document.status)) {
     throw new AppError(409, "DOCUMENT_LOCKED", "İş akışında bekleyen, iptal edilmiş veya arşivdeki belge değiştirilemez.");
@@ -425,14 +523,22 @@ export async function appendVersion(storage: DocumentStorage, input: AppendVersi
   if (expectedRevision !== document.revision) {
     throw new AppError(409, "DOCUMENT_CHANGED", "Belge değişti. Yenileyip tekrar deneyin.");
   }
+  const resolved = await resolveDocumentMetadata(input.metadata, {
+    existing: document,
+    historicalSchemaId: content.kind === "copy" && content.source.documentId === document.id ? content.source.typeSchemaId : undefined,
+  });
+  const metadata = resolved.metadata;
   const nextStatus: DocumentStatusValue = input.nextStatus ?? (document.status === "IN_REVISION" ? "IN_REVISION" : "DRAFT");
-  const number = metadata.number || document.number;
   const versionId = randomUUID();
   const uploaded = content.kind === "file"
     ? { bytes: content.file.bytes, filename: content.file.filename, mime: content.file.mime, sha256: content.file.sha256 }
     : content.kind === "generated"
       ? { bytes: content.bytes, filename: content.filename, mime: content.mime, sha256: content.sha256 }
       : null;
+  if (uploaded && !input.scanner) {
+    throw new AppError(503, "MALWARE_SCANNER_UNAVAILABLE", "Zararlı içerik tarama servisi olmadan dosya sürümü kabul edilemez.");
+  }
+  const scan = uploaded ? await input.scanner!.assertClean(uploaded.bytes) : null;
   const storagePath = uploaded ? documentStoragePath(document.id, versionId, uploaded.filename) : content.kind === "copy" ? content.source.storagePath : "";
   if (uploaded) {
     if (space.usedBytes + BigInt(uploaded.bytes.length) > space.quotaBytes) {
@@ -443,7 +549,30 @@ export async function appendVersion(storage: DocumentStorage, input: AppendVersi
 
   try {
     const sequence = await prisma.$transaction(async (tx) => {
-      const nextSequence = (await tx.documentVersion.count({ where: { documentId: document.id } })) + 1;
+      await assertMetadataSchemaCurrent(tx, resolved);
+      const issued = await issueDocumentNumber(tx, {
+        metadata, documentId: document.id, userId, systemAdmin: request.auth?.role === "SYSTEM_ADMIN", spaceDepartment: space.department, existing: document,
+        historicalNumber: content.kind === "copy" && content.source.documentId === document.id ? (content.source.metadata as { number?: string }).number : undefined,
+      });
+      const number = issued.number;
+      const numberedMetadata = { ...metadata, number, codeDepartment: issued.department };
+      // Belge satırını önce iyimser revision ile güncellemek PostgreSQL satır kilidini alır. Böylece aynı
+      // revision'dan başlayan iki istek aynı sequence'i üretemez; kaybeden istek kontrollü 409 alır.
+      const updated = await tx.document.updateMany({
+        where: { id: document.id, revision: expectedRevision },
+        data: {
+          ...documentFields(numberedMetadata, number),
+          codeSchemaId: issued.schemaId,
+          ...(input.documentPatch?.type ? { type: input.documentPatch.type } : {}),
+          ...(input.documentPatch?.spaceId ? { spaceId: input.documentPatch.spaceId } : {}),
+          status: nextStatus,
+          workflowStep: 0,
+          revision: { increment: 1 },
+        },
+      });
+      if (!updated.count) throw new AppError(409, "DOCUMENT_CHANGED", "Belge başka bir işlemle değişti.");
+      const latest = await tx.documentVersion.aggregate({ where: { documentId: document.id }, _max: { sequence: true } });
+      const nextSequence = (latest._max.sequence ?? 0) + 1;
       const source = content.kind === "copy" ? content.source : null;
       await tx.documentVersion.create({
         data: {
@@ -455,26 +584,19 @@ export async function appendVersion(storage: DocumentStorage, input: AppendVersi
           mime: uploaded?.mime ?? source!.mime,
           size: uploaded ? BigInt(uploaded.bytes.length) : source!.size,
           sha256: uploaded?.sha256 ?? source!.sha256,
-          metadata: metadataJson(metadata, number),
+          metadata: metadataJson(numberedMetadata, number, issued.schemaId),
+          codeSchemaId: issued.schemaId,
+          typeSchemaId: resolved.schema.id,
           pageCount: content.kind === "generated" ? content.pages.length : source?.pageCount ?? 0,
           processing: content.kind === "generated" ? "READY" : source ? source.processing : "QUEUED",
           processor: content.kind === "generated" ? content.processor : source?.processor ?? "",
+          malwareScan: content.kind === "copy" ? source!.malwareScan : "CLEAN",
+          scanEngine: content.kind === "copy" ? source!.scanEngine : scan!.engine,
+          scannedAt: content.kind === "copy" ? source!.scannedAt : new Date(),
           createdById: userId,
         },
       });
-      const updated = await tx.document.updateMany({
-        where: { id: document.id, revision: expectedRevision },
-        data: {
-          ...documentFields(metadata, number),
-          ...(input.documentPatch?.type ? { type: input.documentPatch.type } : {}),
-          ...(input.documentPatch?.spaceId ? { spaceId: input.documentPatch.spaceId } : {}),
-          currentVersionId: versionId,
-          status: nextStatus,
-          workflowStep: 0,
-          revision: { increment: 1 },
-        },
-      });
-      if (!updated.count) throw new AppError(409, "DOCUMENT_CHANGED", "Belge başka bir işlemle değişti.");
+      await tx.document.update({ where: { id: document.id }, data: { currentVersionId: versionId } });
       if (content.kind === "generated") {
         await tx.documentPage.createMany({
           data: content.pages.map((page) => ({ versionId, number: page.number, text: page.text, searchText: normalizeSearchText(page.text), confidence: page.confidence })),
@@ -490,7 +612,7 @@ export async function appendVersion(storage: DocumentStorage, input: AppendVersi
         await tx.documentJob.create({ data: { versionId } });
       }
       if (uploaded) {
-        await tx.sharedSpace.update({ where: { id: space.id }, data: { usedBytes: { increment: BigInt(uploaded.bytes.length) } } });
+        await adjustSpaceUsage(tx, space.id, BigInt(uploaded.bytes.length));
       }
       await tx.activityLog.create({
         data: auditEntry(request, {
@@ -499,12 +621,12 @@ export async function appendVersion(storage: DocumentStorage, input: AppendVersi
           objectName: metadata.title,
           spaceId: input.documentPatch?.spaceId ?? space.id,
           userId,
-          metadata: { sequence: nextSequence, versionId, ...(input.audit.metadata && typeof input.audit.metadata === "object" && !Array.isArray(input.audit.metadata) ? input.audit.metadata : {}) },
+          metadata: { ...(input.audit.metadata && typeof input.audit.metadata === "object" && !Array.isArray(input.audit.metadata) ? input.audit.metadata : {}), sequence: nextSequence, versionId, typeSchemaId: resolved.schema.id, numbering: { schemaId: issued.schemaId, kind: issued.kind, sequence: issued.sequence }, changes: metadataAuditDiff(documentMetadataOf(document), numberedMetadata), dynamicChanges: dynamicMetadataAuditDiff(document.dynamicMetadata, metadata.dynamicMetadata, resolved.fields, resolved.previousFields) },
           actorRole: input.audit.actorRole ?? null,
           documentVersion: nextSequence,
           previousStatus: document.status,
           nextStatus,
-          reason: input.audit.reason ?? null,
+          reason: input.audit.reason ?? (issued.reason || null),
           onBehalfOfUserId: input.audit.onBehalfOfUserId ?? null,
         }),
       });
@@ -549,18 +671,7 @@ export async function reviseDocument(storage: DocumentStorage, request: FastifyR
 }
 
 function documentMetadataOf(document: Document): DocumentMetadata {
-  return {
-    title: document.title,
-    number: document.number,
-    type: document.type as DocumentMetadata["type"],
-    project: document.project,
-    company: document.company,
-    documentDate: document.documentDate,
-    expiry: document.expiry,
-    confidentiality: document.confidentiality,
-    tags: document.tags,
-    notes: document.notes,
-  };
+  return metadataFromDocument(document);
 }
 
 /** Taslak silme: yalnız iş akışına hiç girmemiş taslaklar yumuşak silinir; dosya ve sürüm kayıtları korunur. */
@@ -688,32 +799,31 @@ type ProcessingInput = { pages: ValidatedPage[]; processor: string } | { error: 
  * yinelenebilir. Hazır sürüm ikinci kez işlenmez.
  */
 export async function recordProcessing(request: FastifyRequest, userId: string, access: { document: Document }, version: DocumentVersion, input: ProcessingInput): Promise<{ alreadyProcessed: boolean; pages: number }> {
-  if (version.processing === "READY") return { alreadyProcessed: true, pages: version.pageCount };
-  if ("error" in input) {
-    const error = input.error.slice(0, 300);
-    await prisma.$transaction([
-      prisma.documentVersion.updateMany({ where: { id: version.id, processing: { not: "READY" } }, data: { processing: "FAILED", error } }),
-      prisma.documentJob.updateMany({ where: { versionId: version.id, status: { not: "READY" } }, data: { status: "FAILED", error, attempts: { increment: 1 } } }),
-      prisma.activityLog.create({
-        data: auditEntry(request, { action: "DOCUMENT_PROCESSING_FAILED", objectId: access.document.id, objectName: access.document.title, spaceId: access.document.spaceId, userId, outcome: "FAILED", metadata: { versionId: version.id, error }, documentVersion: version.sequence }),
-      }),
-    ]);
-    return { alreadyProcessed: false, pages: 0 };
-  }
-  const rows = input.pages.map((page) => ({ versionId: version.id, number: page.number, text: page.text, searchText: normalizeSearchText(page.text), confidence: page.confidence }));
-  for (let index = 0; index < rows.length; index += 200) {
-    await prisma.documentPage.createMany({ data: rows.slice(index, index + 200), skipDuplicates: true });
-  }
-  await prisma.$transaction([
-    prisma.documentVersion.update({ where: { id: version.id }, data: { processing: "READY", pageCount: rows.length, processor: input.processor.slice(0, 100), error: "" } }),
-    prisma.documentJob.upsert({
-      where: { versionId: version.id },
-      create: { versionId: version.id, status: "READY", attempts: 1 },
-      update: { status: "READY", error: "", attempts: { increment: 1 } },
-    }),
-    prisma.activityLog.create({
-      data: auditEntry(request, { action: "DOCUMENT_PROCESSED", objectId: access.document.id, objectName: access.document.title, spaceId: access.document.spaceId, userId, metadata: { versionId: version.id, pages: rows.length, processor: input.processor.slice(0, 100) }, documentVersion: version.sequence }),
-    }),
-  ]);
-  return { alreadyProcessed: false, pages: rows.length };
+  return prisma.$transaction(async (tx) => {
+    await tx.documentJob.upsert({ where: { versionId: version.id }, create: { versionId: version.id }, update: {} });
+    await tx.$queryRaw`SELECT "id" FROM "DocumentJob" WHERE "versionId" = ${version.id}::uuid FOR UPDATE`;
+    const job = await tx.documentJob.findUniqueOrThrow({ where: { versionId: version.id } });
+    const fresh = await tx.documentVersion.findUniqueOrThrow({ where: { id: version.id } });
+    if (fresh.processing === "READY") return { alreadyProcessed: true, pages: fresh.pageCount };
+    if (job.leaseUntil && job.leaseUntil > new Date()) throw new AppError(409, "SERVER_PROCESSING_REQUIRED", "Belge sunucuda işleniyor.");
+    if (fresh.malwareScan !== "CLEAN") throw new AppError(423, "DOCUMENT_QUARANTINED", "Belge güvenlik taraması tamamlanmadı.");
+    const failed = "error" in input;
+    const error = failed ? input.error.slice(0, 300) : "";
+    const processor = failed ? "" : input.processor.slice(0, 100);
+    const rows = failed ? [] : input.pages.map((page) => ({ ...page, versionId: version.id, searchText: normalizeSearchText(page.text) }));
+    if (!failed) {
+      await tx.documentPage.deleteMany({ where: { versionId: version.id } });
+      for (let index = 0; index < rows.length; index += 200) await tx.documentPage.createMany({ data: rows.slice(index, index + 200) });
+    }
+    await tx.documentVersion.update({ where: { id: version.id }, data: {
+      processing: failed ? "FAILED" : "READY", error, ...(!failed ? { pageCount: rows.length, processor } : {}),
+    } });
+    await tx.documentJob.update({ where: { id: job.id }, data: { status: failed ? "FAILED" : "READY", error, attempts: { increment: 1 }, leaseToken: null, leaseUntil: null } });
+    await tx.activityLog.create({ data: auditEntry(request, {
+      action: failed ? "DOCUMENT_PROCESSING_FAILED" : "DOCUMENT_PROCESSED", objectId: access.document.id,
+      objectName: access.document.title, spaceId: access.document.spaceId, userId, outcome: failed ? "FAILED" : "SUCCESS",
+      metadata: failed ? { versionId: version.id, error } : { versionId: version.id, pages: rows.length, processor }, documentVersion: fresh.sequence,
+    }) });
+    return { alreadyProcessed: false, pages: rows.length };
+  });
 }

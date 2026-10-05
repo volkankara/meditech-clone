@@ -45,8 +45,8 @@ export async function getSpaceAllowance(config: AppConfig, ownerId: string): Pro
   };
 }
 
-export function assertSpaceAllowance(allowance: SpaceAllowance, quotaBytes: bigint): void {
-  if (allowance.spaceCount >= allowance.maxSpaces) {
+export function assertSpaceAllowance(allowance: SpaceAllowance, quotaBytes: bigint, options: { ignoreSpaceCount?: boolean } = {}): void {
+  if (!options.ignoreSpaceCount && allowance.spaceCount >= allowance.maxSpaces) {
     throw new AppError(422, "SPACE_LIMIT_REACHED", "Ortak alan oluşturma limitine ulaştınız.");
   }
   if (quotaBytes > allowance.remainingQuota) {

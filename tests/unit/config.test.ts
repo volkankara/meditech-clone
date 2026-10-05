@@ -45,3 +45,10 @@ test("üretimde giriş ipucu tanımlı olsa bile yok sayılır", () => {
   assert.equal(config.DEV_LOGIN_HINT_PASSWORD, undefined);
   assert.equal(devLoginHint(config), null);
 });
+
+test("production ortamı yalnız gerçek ClamAV veya fail-closed disabled moduna izin verir", () => {
+  assert.throws(() => loadConfig({ ...baseEnv, NODE_ENV: "production", DMS_MALWARE_SCANNER_MODE: "development" }), /production ortamında development olamaz/);
+  assert.equal(loadConfig({ ...baseEnv, NODE_ENV: "production", DMS_MALWARE_SCANNER_MODE: "clamav" }).DMS_MALWARE_SCANNER_MODE, "clamav");
+  assert.equal(loadConfig({ ...baseEnv, NODE_ENV: "production", DMS_SERVER_PROCESSING_ENABLED: "false" }).DMS_SERVER_PROCESSING_ENABLED, true);
+  assert.equal(loadConfig({ ...baseEnv, NODE_ENV: "development", DMS_SERVER_PROCESSING_ENABLED: "false" }).DMS_SERVER_PROCESSING_ENABLED, false);
+});
