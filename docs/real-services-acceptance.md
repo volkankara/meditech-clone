@@ -22,7 +22,7 @@ HTTP GET, metin için WebDAV PROPFIND'den farklı bir negotiated representation 
 
 Koşuda servis hesabı kullanımı 64.934.262 byte, kullanılabilir kota ise sınırsız/belirsiz olarak bildirildi. Bu sonuç sıfır boşluk veya sınırsız fiziksel disk kanıtı değildir. Grup kullanımı 77.064.632 byte ve kullanılabilir kota 996.677.192 byte olarak doğrulandı. Eşzamanlı kullanıcı işlemleri nedeniyle kesin kota artış/azalışı iddia edilmez.
 
-Host dosya sisteminde yaklaşık 133 GiB boşluk görüldü; bu, arşiv servis bütçesini kendiliğinden tanımlamaz. `ARCHIVE_SERVICE_CAPACITY_BYTES` canlıda tanımlı değildi. Yeni sürüm, sonlu sağlayıcı kapasitesi veya açık operatör bütçesi olmadan ZIP admission'ını güvenli biçimde reddeder. Kullanıcının seçtiği toplam arşiv bütçesi yayın environment planına ayrıca yazılacaktır; canlı ayar bu testte değiştirilmedi.
+Host dosya sisteminde yaklaşık 133 GiB boşluk görüldü; bu, arşiv servis bütçesini kendiliğinden tanımlamaz. `ARCHIVE_SERVICE_CAPACITY_BYTES` canlıda tanımlı değildi. Yeni sürüm, sonlu sağlayıcı kapasitesi veya açık operatör bütçesi olmadan ZIP admission'ını güvenli biçimde reddeder. Kullanıcı 6 Ekim 2026 tarihinde başlangıç bütçesini **20 GiB** olarak belirledi: yayın environment planında `ARCHIVE_SERVICE_CAPACITY_BYTES=21474836480` kullanılacak. Bu değer toplam servis kapasite bütçesidir; mevcut sağlayıcı kullanımı ve bekleyen rezervasyonlar düşülür, her işe ayrı 20 GiB verilmez. Canlı ayar değiştirilmedi.
 
 ## Kanıt ve temizlik
 
