@@ -6,6 +6,7 @@ import { EmptyPanel, errorMessage, formatBytes, formatDate, formatDateTime, useM
 import { ContractReviewPanel } from "./contract-review";
 import { DocumentPreview } from "./document-preview";
 import { DocumentRelationsPanel } from "./document-relations";
+import { DocumentRetentionPanel } from "./retention";
 import {
   actionLabels,
   applySuggestions,
@@ -36,7 +37,7 @@ import {
   type TransferTarget,
 } from "./shared";
 
-type DetailTab = "preview" | "metadata" | "relations" | "versions" | "history" | "comments" | "contract" | "activity" | "access";
+type DetailTab = "preview" | "metadata" | "relations" | "versions" | "history" | "comments" | "contract" | "activity" | "access" | "retention";
 type ReasonMode = "reject" | "return" | "cancel" | "revise" | null;
 type PickerMode = "assign" | "forward" | null;
 type CandidateGroup = { label: string | null; items: AssigneeCandidate[] };
@@ -454,6 +455,7 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
           <button type="button" role="tab" aria-selected={tab === "preview"} className={tab === "preview" ? "active" : ""} onClick={() => setTab("preview")}>Önizleme</button>
           <button type="button" role="tab" aria-selected={tab === "metadata"} className={tab === "metadata" ? "active" : ""} onClick={() => setTab("metadata")}>Belge bilgileri</button>
           <button type="button" role="tab" aria-selected={tab === "relations"} className={tab === "relations" ? "active" : ""} onClick={() => setTab("relations")}>İlişkiler</button>
+          <button type="button" role="tab" aria-selected={tab === "retention"} className={tab === "retention" ? "active" : ""} onClick={() => setTab("retention")}>Saklama</button>
           <button type="button" role="tab" aria-selected={tab === "versions"} className={tab === "versions" ? "active" : ""} onClick={() => setTab("versions")}>Sürümler ({detail.versions.length})</button>
           <button type="button" role="tab" aria-selected={tab === "history"} className={tab === "history" ? "active" : ""} onClick={() => setTab("history")}>Onay geçmişi</button>
           <button type="button" role="tab" aria-selected={tab === "comments"} className={tab === "comments" ? "active" : ""} onClick={() => setTab("comments")}><MessageSquare size={14} />Görüşler{detail.comments.length ? ` (${detail.comments.length})` : ""}</button>
@@ -477,6 +479,7 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
             {detail.isOwner && <button type="button" className="secondary-button" disabled={busy} onClick={() => void transition("hold", { hold: !document.hold }, "Saklama kilidi güncellendi.")}><LockKeyhole size={15} />{document.hold ? "Saklama kilidini kaldır" : "Saklama kilidi koy"}</button>}
           </form>}
           {tab === "relations" && <DocumentRelationsPanel key={id} api={api} document={document} canManage={can("manage_relations")} onChanged={refreshAll} onOpen={onOpenDocument} />}
+          {tab === "retention" && <DocumentRetentionPanel key={`${id}:${document.revision}`} api={api} document={document} onChanged={refreshAll} />}
           {tab === "versions" && <div className="dms-version-list">{detail.versions.map((item) => <article className="dms-version-card" key={item.id}>
             <div className="dms-version-head"><div><h3>Sürüm {item.sequence}{item.id === document.releasedVersionId && <span className="status-badge approved">Onaylı sürüm</span>}{item.id === document.currentVersionId && <span className="status-badge">Güncel</span>}</h3><p className="dms-muted">{item.filename} · {formatBytes(Number(item.size))} · {formatDateTime(item.createdAt)} · {item.createdBy?.displayName ?? "—"}</p><p className="dms-muted">{processingLabels[item.processing]}{item.pageCount ? ` · ${item.pageCount} sayfa` : ""}{item.processor ? ` · ${item.processor}` : ""}{item.error ? ` · ${item.error}` : ""}</p></div><History size={20} /></div>
             <details className="dms-version-details"><summary>Sürüm bilgileri ve dosya doğrulama</summary><p className="dms-muted">SHA-256: {item.sha256}</p><pre className="dms-json">{JSON.stringify(item.metadata, null, 2)}</pre></details>

@@ -454,6 +454,11 @@ model Document {
   incomingRelations DocumentRelation[]      @relation("DocumentRelationTarget")
   notifications     Notification[]
 
+  // Explicit policy pin, not a destructive job; legacy documents remain unassigned.
+  retentionSchemaId String?                 @db.Uuid
+  retentionStartAt  DateTime?
+  retentionSchema   RetentionPolicySchema?  @relation(fields: [retentionSchemaId], references: [id], onDelete: Restrict)
+
   @@unique([spaceId, number])
   @@index([number])
   @@index([spaceId, status, updatedAt])
@@ -529,6 +534,7 @@ model DocumentTypeDefinition {
   updatedAt      DateTime             @updatedAt
   schemas        DocumentTypeSchema[]
   codeDefinition DocumentCodeDefinition?
+  retentionPolicy RetentionPolicy?
 }
 
 model DocumentCodeDefinition {
@@ -665,6 +671,32 @@ model Notification {
   @@index([userId, createdAt, id])
   @@index([userId, readAt])
   @@index([documentId])
+}
+
+model RetentionPolicy {
+  id             String @id @default(uuid()) @db.Uuid
+  name           String @unique @db.VarChar(120)
+  typeId         String @unique @db.Uuid
+  active         Boolean @default(false)
+  currentVersion Int @default(1)
+  type           DocumentTypeDefinition @relation(fields: [typeId], references: [id], onDelete: Restrict)
+  schemas        RetentionPolicySchema[]
+}
+
+model RetentionPolicySchema {
+  id                String @id @default(uuid()) @db.Uuid
+  policyId          String @db.Uuid
+  version           Int
+  basis             String @db.VarChar(24)
+  disposition       String @db.VarChar(24)
+  retentionDays     Int?
+  requiredApprovals Int @default(2)
+  createdById       String @db.Uuid
+  createdAt         DateTime @default(dbgenerated("timezone('utc'::text, now())"))
+  policy            RetentionPolicy @relation(fields: [policyId], references: [id], onDelete: Restrict)
+  documents         Document[]
+
+  @@unique([policyId, version])
 }
 
 model NotificationPreference {

@@ -21,6 +21,7 @@ import { fileRoutes } from "./routes/files.js";
 import { intakeRoutes } from "./routes/intake.js";
 import { managementRoutes } from "./routes/management.js";
 import { notificationRoutes } from "./routes/notifications.js";
+import { retentionRoutes } from "./routes/retention.js";
 import { publicShareRoutes } from "./routes/public-shares.js";
 import { spaceRoutes } from "./routes/spaces.js";
 import { uploadRoutes } from "./routes/uploads.js";
@@ -120,6 +121,7 @@ export async function buildApp(config: AppConfig) {
   await intakeRoutes(app, config, nextcloud);
   await accessRoutes(app, config);
   await notificationRoutes(app);
+  await retentionRoutes(app);
 
   app.setNotFoundHandler((request, reply) => reply.code(404).send({ error: { code: "NOT_FOUND", message: "Endpoint bulunamadı.", requestId: request.id } }));
   app.setErrorHandler((error, request, reply) => {

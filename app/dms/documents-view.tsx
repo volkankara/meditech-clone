@@ -7,6 +7,7 @@ import { DocumentDetailModal } from "./document-detail";
 import { extractDocumentText, isAbortError, type ExtractionResult } from "./processing";
 import { DocumentTypeManager } from "./document-type-manager";
 import { DocumentCodeManager } from "./document-code-manager";
+import { RetentionPolicyManager, RetentionReport } from "./retention";
 import {
   applySuggestions,
   DocumentStatusPill,
@@ -109,6 +110,8 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
   const [uploadOpen, setUploadOpen] = useState(false);
   const [typesOpen, setTypesOpen] = useState(false);
   const [codesOpen, setCodesOpen] = useState(false);
+  const [retentionOpen, setRetentionOpen] = useState(false);
+  const [retentionReportOpen, setRetentionReportOpen] = useState(false);
   const [detail, setDetail] = useState<{ id: string; page: number } | null>(null);
   const [roleTargets, setRoleTargets] = useState<SpaceOption[] | null>(null);
   const { progress, processFile } = useDocumentProcessor(api, notify, settings);
@@ -241,7 +244,9 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
   const actions = <div className="heading-actions">{!embedded && <a className="secondary-button" href="/api/dms/export" title="Belge bilgileri, sürüm kimlikleri ve dosya özetlerini JSON olarak indirir"><ArrowDownToLine size={16} />Envanteri indir</a>}<button type="button" className="secondary-button" onClick={() => void refresh()} disabled={loading}><RefreshCw size={16} />Yenile</button><button type="button" className="primary-button" onClick={() => setUploadOpen(true)} disabled={!uploadTargets.length || Boolean(progress)}><Plus size={17} />Belge Yükle</button></div>;
 
   const body = <>
-    {settings?.canManageDocumentTypes && <div className="dms-inline-actions start"><button type="button" className="secondary-button" onClick={() => setTypesOpen(true)}>Belge türlerini yönet</button><button type="button" className="secondary-button" onClick={() => setCodesOpen(true)}>Belge kodlarını yönet</button></div>}
+    <div className="dms-inline-actions start">{settings?.canManageDocumentTypes && <><button type="button" className="secondary-button" onClick={() => setTypesOpen(true)}>Belge türlerini yönet</button><button type="button" className="secondary-button" onClick={() => setCodesOpen(true)}>Belge kodlarını yönet</button><button type="button" className="secondary-button" onClick={() => setRetentionOpen(true)}>Saklama politikalarını yönet</button></>}<button type="button" className="secondary-button" onClick={() => setRetentionReportOpen(true)}>Saklama aday raporu</button></div>
+    {retentionOpen && <RetentionPolicyManager api={api} types={settings?.typeDefinitions ?? []} onClose={() => setRetentionOpen(false)} />}
+    {retentionReportOpen && <RetentionReport api={api} spaceId={effectiveSpace || undefined} onClose={() => setRetentionReportOpen(false)} />}
     {typesOpen && <DocumentTypeManager api={api} onClose={() => setTypesOpen(false)} onChanged={onCatalogueChanged ?? onSpacesChanged} />}
     {codesOpen && <DocumentCodeManager api={api} types={settings?.typeDefinitions ?? []} onClose={() => setCodesOpen(false)} onChanged={onCatalogueChanged ?? onSpacesChanged} />}
     {embedded
