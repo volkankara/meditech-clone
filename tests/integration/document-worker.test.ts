@@ -31,6 +31,9 @@ test("server worker: concurrent claim, crash recovery, token fencing, retry, che
     await prisma.document.update({ where: { id: document.id }, data: { currentVersionId: version.id } });
     const job = await prisma.documentJob.create({ data: { versionId: version.id, createdAt: new Date(1000 + index++) } });
     assert.ok(Math.abs(job.nextAttemptAt.getTime() - Date.now()) < 2_000, "Queue defaults must use UTC on non-UTC PostgreSQL servers");
+    // TIMESTAMP(3) can round the default slightly ahead of transaction now(). Make only
+    // this fixture explicitly due after validating that default; priority alone is insufficient.
+    await prisma.documentJob.update({ where: { id: job.id }, data: { nextAttemptAt: new Date(0) } });
     stored.set(version.storagePath, bytes);
     return { document, version, job };
   };
@@ -39,8 +42,22 @@ test("server worker: concurrent claim, crash recovery, token fencing, retry, che
     await prisma.sharedSpace.update({ where: { id: space.id }, data: { deletedAt: new Date() } });
     await prisma.$disconnect();
   });
-  const storage = { get: async (_mount: string, storagePath: string) => new Response(new Uint8Array(stored.get(storagePath)!)) } as unknown as DocumentStorage;
+  const downloaded: string[] = [];
+  const storage = { get: async (_mount: string, storagePath: string) => {
+    downloaded.push(storagePath);
+    assert.ok(stored.has(storagePath), "Extraction fixture must never read a foreign job's storage");
+    return new Response(new Uint8Array(stored.get(storagePath)!));
+  } } as unknown as DocumentStorage;
   const worker = new ExtractionFixtureWorker(config, storage);
+  const processVersion = async (versionId: string) => {
+    const before = await prisma.documentJob.findUniqueOrThrow({ where: { versionId }, select: { id: true, status: true, attempts: true, nextAttemptAt: true } });
+    const version = await prisma.documentVersion.findUniqueOrThrow({ where: { id: versionId }, select: { storagePath: true } });
+    const offset = downloaded.length;
+    assert.equal(before.status, "QUEUED", JSON.stringify(before));
+    assert.ok(before.nextAttemptAt.getTime() <= Date.now(), JSON.stringify(before));
+    assert.equal(await worker.runOnce(), true, `Expected due fixture job ${before.id}`);
+    assert.deepEqual(downloaded.slice(offset), [version.storagePath], `Expected claim of fixture job ${before.id}; before=${JSON.stringify(before)}`);
+  };
 
   const routingLeaseToken = randomUUID();
   const routingLease = await prisma.dmsOutbox.create({ data: {
@@ -122,7 +139,7 @@ test("server worker: concurrent claim, crash recovery, token fencing, retry, che
   assert.equal(await failDocumentJob(a, 3, "stale failure", true, "ERROR"), false);
   assert.equal(await failDocumentJob(recovered, 3, "temporary"), true);
   await prisma.documentJob.update({ where: { id: recovered.id }, data: { nextAttemptAt: new Date(0) } });
-  assert.equal(await worker.runOnce(), true);
+  await processVersion(recovered.versionId);
   const processed = await prisma.documentVersion.findUniqueOrThrow({ where: { id: recovered.versionId }, include: { pages: true, job: true } });
   assert.equal(processed.processing, "READY");
   assert.equal(processed.malwareScan, "CLEAN");
@@ -137,7 +154,7 @@ test("server worker: concurrent claim, crash recovery, token fencing, retry, che
   await prisma.documentVersion.update({ where: { id: processed.id }, data: { malwareScan: "CLEAN" } });
 
   const mismatch = await fixture("changed storage", "0".repeat(64));
-  await worker.runOnce();
+  await processVersion(mismatch.version.id);
   const corrupt = await prisma.documentVersion.findUniqueOrThrow({ where: { id: mismatch.version.id }, include: { job: true, pages: true } });
   assert.equal(corrupt.malwareScan, "ERROR");
   assert.equal(corrupt.job?.status, "FAILED");
@@ -146,7 +163,7 @@ test("server worker: concurrent claim, crash recovery, token fencing, retry, che
   assert.ok(await prisma.dmsOutbox.findUnique({ where: { uniqueKey: `notification:processing-failed:${mismatch.job.id}:1` } }), "Permanent checksum failure commits a durable notification");
 
   const infected = await fixture("EICAR-STANDARD-ANTIVIRUS-TEST-FILE");
-  await worker.runOnce();
+  await processVersion(infected.version.id);
   assert.equal((await prisma.documentVersion.findUniqueOrThrow({ where: { id: infected.version.id } })).malwareScan, "INFECTED");
 
   const stalled = await fixture("download timeout fixture");
@@ -163,7 +180,7 @@ test("server worker: concurrent claim, crash recovery, token fencing, retry, che
   assert.equal(await prisma.dmsOutbox.count({ where: { uniqueKey: { startsWith: `notification:processing-failed:${stalled.job.id}` } } }), 0, "Transient failures do not spam notifications");
   assert.ok(retry.nextAttemptAt.getTime() > Date.now() + 1000, "A transient failure uses bounded backoff");
   await prisma.documentJob.update({ where: { id: retry.id }, data: { nextAttemptAt: new Date(0) } });
-  await worker.runOnce();
+  await processVersion(stalled.version.id);
   assert.equal((await prisma.documentVersion.findUniqueOrThrow({ where: { id: stalled.version.id } })).processing, "READY");
 
   const lastAttempt = await fixture();
@@ -178,7 +195,7 @@ test("server worker: concurrent claim, crash recovery, token fencing, retry, che
   await prisma.sharedSpace.update({ where: { id: space.id }, data: { kind: "INTAKE" } });
   await prisma.intakeRecord.create({ data: { documentId: intake.document.id, sourceSpaceId: space.id } });
   // The previous final-attempt sweep may have claimed an unrelated queued fixture; our item remains first by date.
-  await worker.runOnce();
+  await processVersion(intake.version.id);
   const event = await prisma.dmsOutbox.findUniqueOrThrow({ where: { uniqueKey: `intake-process:${intake.version.id}` } });
   const routingWorker = new DocumentWorker(config, storage);
   assert.equal(event.status, "QUEUED");
