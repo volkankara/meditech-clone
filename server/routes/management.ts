@@ -10,10 +10,12 @@ import { prisma } from "../lib/prisma.js";
 import type { NextcloudClient } from "../nextcloud/client.js";
 import { requireSpaceOwner } from "../services/access.js";
 import { archivePublicView } from "../dms/archive.js";
+import { storageCommitFingerprint } from "../dms/storage-commit-receipt.js";
 import { assertArchiveManifest } from "../services/archive-documents.js";
 import type { ArchiveWorker } from "../services/archives.js";
+import { archiveDeadlineMs, assertArchiveArtifact, cancelArchiveJob } from "../services/archive-operations.js";
 import { auditedActorVisibilityWhere, auditEntry, createActivityAudit, writeAudit } from "../services/audit.js";
-import { requireAuth, requireCsrf, requireRecentAuthentication } from "../services/auth.js";
+import { requireAuth, requireCsrf, requireRecentAuthentication, resolveSession } from "../services/auth.js";
 import { getEffectiveSystemSettings, settingKeys } from "../services/settings.js";
 
 const listQuery = z.object({ limit: z.coerce.number().int().min(1).max(200).default(80) });
@@ -206,28 +208,47 @@ export async function managementRoutes(app: FastifyInstance, config: AppConfig, 
     if (job.status !== "READY" || !job.resultRef) throw conflict("ARCHIVE_NOT_READY", "Arşiv henüz indirilmeye hazır değil.");
     if (job.expiresAt && job.expiresAt <= new Date()) throw new AppError(410, "ARCHIVE_EXPIRED", "Arşivin indirme süresi dolmuş.");
     await assertArchiveManifest(job.dmsManifest, job.spaceId, request.auth!.userId, config, request);
-    const response = await nextcloud.downloadServiceFile(job.resultRef);
-    const filename = `${job.space.name.replace(/["\r\n/\\]/g, "_")}.zip`;
-    reply.header("Content-Type", "application/zip");
-    reply.header("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`);
-    const contentLength = response.headers.get("content-length");
-    if (contentLength) reply.header("Content-Length", contentLength);
-    await writeAudit(request, { spaceId: job.spaceId, action: "ARCHIVE_DOWNLOADED", objectType: "archive", objectId: job.id, objectName: job.space.name, metadata: { sizeBytes: job.sizeBytes?.toString() ?? contentLength } });
-    if (!response.body) return reply.code(204).send();
-    return reply.send(Readable.fromWeb(response.body as import("node:stream/web").ReadableStream));
+    const controller = new AbortController(), abort = () => controller.abort();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(archiveDeadlineMs)]);
+    const release = () => { request.raw.off("aborted", abort); reply.raw.off("close", abort); };
+    request.raw.once("aborted", abort); reply.raw.once("close", abort);
+    let response: Response | undefined;
+    try {
+      const etag = await assertArchiveArtifact(nextcloud, job, signal);
+      // Hash verification may take time: session, state and document grants must still be current.
+      request.auth = await resolveSession(request, config); await requireAuth(request);
+      const fresh = await prisma.archiveJob.findFirst({ where: { id, status: "READY", resultRef: job.resultRef, sizeBytes: job.sizeBytes,
+        OR: [{ requestedById: request.auth!.userId }, { space: { ownerId: request.auth!.userId } }] } });
+      if (!fresh || storageCommitFingerprint(fresh.dmsManifest) !== storageCommitFingerprint(job.dmsManifest)) throw conflict("ARCHIVE_NOT_READY", "Arşiv indirme sırasında değişti veya iptal edildi.");
+      if (fresh.expiresAt && fresh.expiresAt <= new Date()) throw new AppError(410, "ARCHIVE_EXPIRED", "Arşivin indirme süresi dolmuş.");
+      await assertArchiveManifest(fresh.dmsManifest, fresh.spaceId, request.auth!.userId, config, request);
+      response = await nextcloud.downloadServiceFile(job.resultRef, signal, etag);
+      if (response.headers.get("etag") !== etag) throw conflict("ARCHIVE_OBJECT_CHANGED", "Arşiv dosyası indirme sırasında değişti.");
+      const filename = `${job.space.name.replace(/["\r\n/\\]/g, "_")}.zip`;
+      reply.header("Content-Type", "application/zip");
+      reply.header("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`);
+      const contentLength = response.headers.get("content-length");
+      if (contentLength) reply.header("Content-Length", contentLength);
+      await writeAudit(request, { spaceId: job.spaceId, action: "ARCHIVE_DOWNLOADED", objectType: "archive", objectId: job.id, objectName: job.space.name, metadata: { sizeBytes: job.sizeBytes?.toString() ?? contentLength } });
+      if (!response.body) { release(); return reply.code(204).send(); }
+      const stream = Readable.fromWeb(response.body as import("node:stream/web").ReadableStream);
+      stream.once("close", release);
+      return reply.send(stream);
+    } catch (error) {
+      abort(); await response?.body?.cancel().catch(() => undefined); release(); throw error;
+    }
   });
 
   app.delete("/api/archives/:id", { preHandler: [requireAuth, requireCsrf] }, async (request, reply) => {
     const { id } = archiveParams.parse(request.params);
     const job = await prisma.archiveJob.findFirst({
       where: { id, OR: [{ requestedById: request.auth!.userId }, { space: { ownerId: request.auth!.userId } }] },
-      include: { space: { select: { name: true } } },
+      select: { id: true },
     });
     if (!job) throw notFound("Arşiv işi bulunamadı.");
-    if (["EXPIRED", "CANCELLED"].includes(job.status)) return reply.code(204).send();
-    if (job.status === "READY" && job.resultRef) await nextcloud.deleteServiceFile(job.resultRef);
-    await prisma.archiveJob.update({ where: { id }, data: { status: "CANCELLED", resultRef: null, completedAt: new Date() } });
-    await writeAudit(request, { spaceId: job.spaceId, action: "ARCHIVE_CANCELLED", objectType: "archive", objectId: job.id, objectName: job.space.name, metadata: { previousStatus: job.status } });
+    // Persist cancellation, audit and cleanup intent before any physical file mutation.
+    await cancelArchiveJob(request, id);
+    archiveWorker.wake();
     return reply.code(204).send();
   });
 
