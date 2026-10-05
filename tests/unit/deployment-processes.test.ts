@@ -11,8 +11,8 @@ test("prepared PM2 process definitions load environment directly and allow bound
     assert.equal(app.node_args, app.name === "dosya-merkezi-portal" ? "--env-file=/etc/filehub/filehub.env" : "--env-file=/etc/filehub/filehub.env --import tsx");
   }
   const portal = apps.find((app) => app.name === "dosya-merkezi-portal")!;
-  assert.equal(portal.script, "node_modules/vinext/dist/cli.js");
-  assert.equal(portal.args, "start --hostname 127.0.0.1 --port 4200");
+  assert.equal(portal.script, "scripts/start-portal.mjs");
+  assert.equal(portal.args, "--hostname 127.0.0.1 --port 4200");
   assert.equal(portal.kill_timeout, 30_000);
   assert.equal(apps.find((app) => app.name === "dosya-merkezi-api")!.kill_timeout, 30_000);
   assert.equal(apps.find((app) => app.name === "dosya-merkezi-dms-worker")!.kill_timeout, 310_000);
