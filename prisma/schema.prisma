@@ -296,6 +296,24 @@ model StorageOperation {
   @@index([documentId, createdAt])
 }
 
+// Actor-free technical evidence of one atomic storage/domain commit. No cascading relations:
+// operational receipts survive journal/domain restores and are never user activity records.
+model StorageCommitReceipt {
+  operationId      String   @id @db.Uuid
+  documentId       String   @db.Uuid
+  sourceSpaceId    String?  @db.Uuid
+  targetSpaceId    String   @db.Uuid
+  kind            String   @db.VarChar(12)
+  bytes           BigInt
+  documentRevision Int
+  currentVersionId String  @db.Uuid
+  snapshot        Json
+  sha256          String   @db.Char(64)
+  committedAt     DateTime @default(dbgenerated("timezone('utc'::text, now())"))
+
+  @@index([documentId, committedAt])
+}
+
 model SharedSpace {
   id                    String             @id @default(uuid()) @db.Uuid
   name                  String             @db.VarChar(120)

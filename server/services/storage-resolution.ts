@@ -2,16 +2,18 @@ import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import type { DocumentStorage } from "../dms/storage.js";
 import { activeStorageOperationStatuses } from "../dms/storage-operations.js";
+import { buildStorageCommitSnapshot, storageCommitFingerprint, storageCommitSnapshotSchema, storageReceiptUnproven } from "../dms/storage-commit-receipt.js";
 import { AppError } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
 import type { NextcloudClient } from "../nextcloud/client.js";
 import { lockStorageSpaces } from "./storage-operations.js";
+import { createActivityAudit } from "./audit.js";
 
 /** Server-side operations only; there is deliberately no browser bypass of private-document ACLs. */
 async function assertOperator(tx: Prisma.TransactionClient, actorId: string, reason: string): Promise<void> {
   if (reason.trim().length < 3 || reason.length > 1000) throw new AppError(400, "REASON_REQUIRED", "Kurtarma çözümü için açık bir gerekçe zorunludur.");
-  const actor = await tx.user.findUnique({ where: { id: actorId }, select: { role: true, status: true } });
-  if (actor?.role !== "SYSTEM_ADMIN" || actor.status !== "ACTIVE") throw new AppError(403, "STORAGE_OPERATOR_REQUIRED", "Bu sunucu operasyonu etkin sistem yöneticisi gerektirir.");
+  const actor = await tx.user.findUnique({ where: { id: actorId }, select: { role: true, status: true, deletedAt: true } });
+  if (actor?.role !== "SYSTEM_ADMIN" || actor.status !== "ACTIVE" || actor.deletedAt) throw new AppError(403, "STORAGE_OPERATOR_REQUIRED", "Bu sunucu operasyonu etkin sistem yöneticisi gerektirir.");
 }
 
 /** Retry after a human has corrected/restored locations. The recovery algorithm still fails closed. */
@@ -20,7 +22,7 @@ export async function retryStorageReview(operationId: string, actorId: string, r
     await assertOperator(tx, actorId, reason);
     const rows = await tx.$queryRaw<Array<{ documentId: string; targetSpaceId: string }>>(Prisma.sql`UPDATE "StorageOperation" SET "status" = 'RECOVERING', "leaseToken" = ${randomUUID()}::uuid, "leaseExpiresAt" = timezone('utc', now()) - interval '1 second', "nextAttemptAt" = timezone('utc', now()), "lastErrorCode" = NULL, "updatedAt" = timezone('utc', now()) WHERE "id" = ${operationId}::uuid AND "status" = 'REVIEW_REQUIRED' RETURNING "documentId", "targetSpaceId"`);
     if (!rows.length) throw new AppError(409, "STORAGE_REVIEW_NOT_PENDING", "Bu işlem operatör incelemesi beklemiyor.");
-    await tx.activityLog.create({ data: { userId: actorId, spaceId: rows[0].targetSpaceId, action: "DOCUMENT_STORAGE_RECOVERY_RETRIED", objectType: "document", objectId: rows[0].documentId, reason: reason.trim(), metadata: { operationId } } });
+    await createActivityAudit({ userId: actorId, spaceId: rows[0].targetSpaceId, action: "DOCUMENT_STORAGE_RECOVERY_RETRIED", objectType: "document", objectId: rows[0].documentId, reason: reason.trim(), metadata: { operationId } }, tx);
   });
 }
 
@@ -36,8 +38,22 @@ export async function resolveStorageReceipt(storage: DocumentStorage, nextcloud:
   if (operation.status !== "REVIEW_REQUIRED") throw new AppError(409, "STORAGE_REVIEW_NOT_PENDING", "Bu işlem operatör incelemesi beklemiyor.");
   const document = await prisma.document.findUnique({ where: { id: operation.documentId }, include: { versions: true } });
   if (!document || document.spaceId !== operation.targetSpaceId) throw new AppError(409, "STORAGE_RECEIPT_UNPROVEN", "Belge hedef alanda doğrulanmış bir kayıt olarak bulunamadı.");
-  const proof = await prisma.activityLog.findFirst({ where: { objectType: "document", objectId: document.id, outcome: "SUCCESS", metadata: { path: ["storageOperationId"], equals: operation.id } }, select: { id: true } });
-  if (!proof) throw new AppError(409, "STORAGE_RECEIPT_UNPROVEN", "Atomik belge işleminin denetim kanıtı bulunamadı.");
+  const technical = await prisma.storageCommitReceipt.findUnique({ where: { operationId } });
+  let evidenceAuditId: string | null = null;
+  if (technical) {
+    const parsed = storageCommitSnapshotSchema.safeParse(technical.snapshot);
+    const expected = buildStorageCommitSnapshot(operation, document, document.versions);
+    if (!parsed.success || storageCommitFingerprint(parsed.data) !== technical.sha256 || storageCommitFingerprint(expected) !== technical.sha256
+      || technical.documentId !== operation.documentId || technical.kind !== operation.kind || technical.bytes !== operation.bytes
+      || technical.sourceSpaceId !== operation.sourceSpaceId || technical.targetSpaceId !== operation.targetSpaceId
+      || technical.documentRevision !== document.revision || technical.currentVersionId !== document.currentVersionId) throw storageReceiptUnproven();
+  } else {
+    // Backward-compatible pre-receipt commits must retain their original atomic audit proof.
+    // Missing evidence is never replaced by a privileged actor or a synthetic system audit.
+    const proof = await prisma.activityLog.findFirst({ where: { objectType: "document", objectId: document.id, outcome: "SUCCESS", metadata: { path: ["storageOperationId"], equals: operation.id } }, select: { id: true } });
+    if (!proof) throw storageReceiptUnproven();
+    evidenceAuditId = proof.id;
+  }
   const signal = AbortSignal.timeout(60_000);
   if (operation.kind === "MOVE" && (await storage.folderExists(operation.sourceMount!, document.id, signal) || !await storage.folderExists(operation.targetMount, document.id, signal))) throw new AppError(409, "MOVE_LOCATION_UNCERTAIN", "Kaynak/hedef klasör yerleşimi tek ve tutarlı değil.");
   const objects = new Map<string, (typeof document.versions)[number]>();
@@ -82,9 +98,9 @@ export async function resolveStorageReceipt(storage: DocumentStorage, nextcloud:
         const physical = usages.find((item) => item.id === space.id)!.usage.usedBytes;
         if (physical === space.usedBytes) continue;
         await tx.sharedSpace.update({ where: { id: space.id }, data: { usedBytes: physical } });
-        await tx.activityLog.create({ data: { userId: actorId, spaceId: space.id, action: "DOCUMENT_STORAGE_QUOTA_RECONCILED", objectType: "space", objectId: space.id, reason: reason.trim(), metadata: { operationId, previousBytes: space.usedBytes.toString(), physicalBytes: physical.toString(), untrackedFilesDeleted: false } } });
+        await createActivityAudit({ userId: actorId, spaceId: space.id, action: "DOCUMENT_STORAGE_QUOTA_RECONCILED", objectType: "space", objectId: space.id, reason: reason.trim(), metadata: { operationId, previousBytes: space.usedBytes.toString(), physicalBytes: physical.toString(), untrackedFilesDeleted: false } }, tx);
       }
     }
-    await tx.activityLog.create({ data: { userId: actorId, spaceId: operation.targetSpaceId, action: "DOCUMENT_STORAGE_RECEIPT_RESOLVED", objectType: "document", objectId: document.id, reason: reason.trim(), metadata: { operationId, evidenceAuditId: proof.id, verifiedObjects: objects.size, verifiedBytes: operation.bytes.toString(), quotaCountersVerified: true } } });
+    await createActivityAudit({ userId: actorId, spaceId: operation.targetSpaceId, action: "DOCUMENT_STORAGE_RECEIPT_RESOLVED", objectType: "document", objectId: document.id, reason: reason.trim(), metadata: { operationId, evidenceAuditId, technicalReceiptId: technical?.operationId ?? null, verifiedObjects: objects.size, verifiedBytes: operation.bytes.toString(), quotaCountersVerified: true } }, tx);
   });
 }

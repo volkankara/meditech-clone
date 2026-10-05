@@ -4,6 +4,7 @@ import type { DocumentStorage } from "../dms/storage.js";
 import { moveRecoveryDecision, storageOperationLeaseMs } from "../dms/storage-operations.js";
 import { AppError } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
+import { createActivityAudit } from "./audit.js";
 
 type RecoveryOptions = { limit?: number; signal?: AbortSignal; operationId?: string };
 type RecoveryResult = { recovered: number; reviewRequired: number; failed: number; swept: number };
@@ -16,7 +17,7 @@ async function receipt(operation: StorageOperation, status: "ROLLED_BACK" | "REV
     // remains authoritative; normal installations retain an additional immutable activity entry.
     const space = await tx.sharedSpace.findUnique({ where: { id: operation.targetSpaceId }, select: { id: true } });
     const actor = operation.actorId ? await tx.user.findUnique({ where: { id: operation.actorId }, select: { id: true } }) : null;
-    await tx.activityLog.create({ data: { userId: actor?.id ?? null, spaceId: space?.id ?? null, action: status === "ROLLED_BACK" ? "DOCUMENT_STORAGE_RECOVERED" : "DOCUMENT_STORAGE_REVIEW_REQUIRED", objectType: "document", objectId: operation.documentId, outcome: status === "ROLLED_BACK" ? "SUCCESS" : "FAILED", metadata: { operationId: operation.id, kind: operation.kind, bytes: operation.bytes.toString(), result: status, errorCode: errorCode ?? null } } });
+    await createActivityAudit({ userId: actor?.id ?? null, spaceId: space?.id ?? null, action: status === "ROLLED_BACK" ? "DOCUMENT_STORAGE_RECOVERED" : "DOCUMENT_STORAGE_REVIEW_REQUIRED", objectType: "document", objectId: operation.documentId, outcome: status === "ROLLED_BACK" ? "SUCCESS" : "FAILED", metadata: { operationId: operation.id, kind: operation.kind, bytes: operation.bytes.toString(), result: status, errorCode: errorCode ?? null } }, tx);
   });
 }
 

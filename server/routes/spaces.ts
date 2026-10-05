@@ -5,8 +5,8 @@ import { AppError } from "../lib/errors.js";
 import { hasPermission, Permission, permissionNames, RolePermissions } from "../lib/permissions.js";
 import { prisma } from "../lib/prisma.js";
 import type { NextcloudClient } from "../nextcloud/client.js";
-import { getSpaceAccess, requireSpaceOwner } from "../services/access.js";
-import { writeAudit } from "../services/audit.js";
+import { getSpaceAccess, hasCoreFullAccess, requireSpaceOwner } from "../services/access.js";
+import { auditedActorVisibilityWhere, writeAudit } from "../services/audit.js";
 import { ensurePersonalSpace } from "../services/intake.js";
 import { assertSpaceAllowance, getSpaceAllowance, provisionSpace, reconcileSpace, serializeSpaceAccess } from "../services/spaces.js";
 import { requireAuth, requireCsrf } from "../services/auth.js";
@@ -59,8 +59,9 @@ function permissionsFor(body: z.infer<typeof updateMemberSchema>): number {
 export async function spaceRoutes(app: FastifyInstance, config: AppConfig, nextcloud: NextcloudClient) {
   app.get("/api/spaces", { preHandler: [requireAuth] }, async (request) => {
     const auth = request.auth!;
+    const protectedSystemAdmin = await hasCoreFullAccess(auth.userId);
     const spaces = await prisma.sharedSpace.findMany({
-      where: {
+      where: protectedSystemAdmin ? { deletedAt: null } : {
         deletedAt: null,
         OR: [
           { ownerId: auth.userId },
@@ -72,7 +73,9 @@ export async function spaceRoutes(app: FastifyInstance, config: AppConfig, nextc
       orderBy: { updatedAt: "desc" },
     });
     // Belge Merkezi ve yükleme ekranları, listede açık izin adlarına ihtiyaç duyar.
-    return spaces.map(({ members, ...space }) => ({ ...serializeSpace(space), ...serializeSpaceAccess(space, members[0]?.permissions ?? null, auth.userId) }));
+    return spaces.map(({ members, ...space }) => ({ ...serializeSpace(space), ...(protectedSystemAdmin
+      ? { permissions: permissionNames(RolePermissions.OWNER), isOwner: true }
+      : serializeSpaceAccess(space, members[0]?.permissions ?? null, auth.userId)) }));
   });
 
   app.post("/api/spaces", { preHandler: [requireAuth, requireCsrf] }, async (request, reply) => {
@@ -109,7 +112,7 @@ export async function spaceRoutes(app: FastifyInstance, config: AppConfig, nextc
     const { id } = spaceParams.parse(request.params);
     const { space, permissions, isOwner } = await getSpaceAccess(id, request.auth!.userId);
     const activityCount30d = await prisma.activityLog.count({
-      where: { spaceId: id, createdAt: { gte: new Date(Date.now() - 30 * 24 * 60 * 60_000) } },
+      where: { spaceId: id, createdAt: { gte: new Date(Date.now() - 30 * 24 * 60 * 60_000) }, AND: [auditedActorVisibilityWhere()] },
     });
     const usagePercent = space.quotaBytes > 0n ? Math.min(100, Number((space.usedBytes * 10_000n) / space.quotaBytes) / 100) : 0;
     return { ...serializeSpace(space), permissions: permissionNames(permissions), isOwner, usagePercent, activityCount30d };
@@ -200,6 +203,7 @@ export async function spaceRoutes(app: FastifyInstance, config: AppConfig, nextc
         userId: query.userId,
         outcome: query.outcome,
         createdAt: query.from || query.to ? { gte: query.from, lte: query.to } : undefined,
+        AND: [auditedActorVisibilityWhere()],
       },
       take: query.limit + 1,
       ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { Prisma, type SharedSpace, type StorageOperation } from "@prisma/client";
 import { activeStorageOperationStatuses, storageOperationLeaseMs } from "../dms/storage-operations.js";
+import { buildStorageCommitSnapshot, storageCommitFingerprint } from "../dms/storage-commit-receipt.js";
 import { AppError } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
 import type { DocumentStorage } from "../dms/storage.js";
@@ -100,6 +101,12 @@ export async function completeStorageOperation(tx: Prisma.TransactionClient, ope
   await assertStorageOperationLease(tx, operation);
   const spaces = await lockStorageSpaces(tx, [operation.targetSpaceId, ...(operation.sourceSpaceId ? [operation.sourceSpaceId] : [])]);
   if (spaces.some((space) => space.closedAt || space.deletedAt) || spaces.length !== (operation.sourceSpaceId ? 2 : 1)) throw new AppError(409, "SPACE_CLOSED", "Dosya işlemi sırasında ortak alan kapandı.");
+  const document = await tx.document.findUniqueOrThrow({ where: { id: operation.documentId }, select: { id: true, spaceId: true, revision: true, currentVersionId: true } });
+  const versions = await tx.documentVersion.findMany({ where: { documentId: operation.documentId }, select: { id: true, documentId: true, storagePath: true, sha256: true, size: true } });
+  const snapshot = buildStorageCommitSnapshot(operation, document, versions);
+  await tx.storageCommitReceipt.create({ data: { operationId: operation.id, documentId: operation.documentId, sourceSpaceId: operation.sourceSpaceId,
+    targetSpaceId: operation.targetSpaceId, kind: operation.kind, bytes: operation.bytes, documentRevision: document.revision,
+    currentVersionId: document.currentVersionId!, snapshot, sha256: storageCommitFingerprint(snapshot) } });
   await tx.storageOperation.update({ where: { id: operation.id }, data: { status: "COMMITTED", completedAt: new Date(), lastErrorCode: null } });
 }
 
