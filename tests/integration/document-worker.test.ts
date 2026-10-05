@@ -9,6 +9,12 @@ import { prisma } from "../../server/lib/prisma.js";
 import { claimDocumentJob, DocumentWorker, failDocumentJob, finishDocumentJob, renewDocumentJob, renewRoutingOutboxLease, type ClaimedDocumentJob } from "../../server/services/document-worker.js";
 import { listDocuments } from "../../server/services/documents.js";
 
+// This fixture's storage only contains its extraction files. Other integration tests may
+// leave valid routing events; they must not consume an extraction assertion's runOnce.
+class ExtractionFixtureWorker extends DocumentWorker {
+  override async runRoutingOutboxOnce(): Promise<boolean> { return false; }
+}
+
 test("server worker: concurrent claim, crash recovery, token fencing, retry, checksum and offline extraction", async (t) => {
   const config = loadConfig({ ...process.env, NODE_ENV: "test", DMS_MALWARE_SCANNER_MODE: "development", DMS_SERVER_PROCESSING_ENABLED: "true" });
   const owner = await prisma.user.findFirstOrThrow({ where: { role: "SYSTEM_ADMIN", status: "ACTIVE" } });
@@ -34,7 +40,7 @@ test("server worker: concurrent claim, crash recovery, token fencing, retry, che
     await prisma.$disconnect();
   });
   const storage = { get: async (_mount: string, storagePath: string) => new Response(new Uint8Array(stored.get(storagePath)!)) } as unknown as DocumentStorage;
-  const worker = new DocumentWorker(config, storage);
+  const worker = new ExtractionFixtureWorker(config, storage);
 
   const routingLeaseToken = randomUUID();
   const routingLease = await prisma.dmsOutbox.create({ data: {
@@ -145,7 +151,7 @@ test("server worker: concurrent claim, crash recovery, token fencing, retry, che
 
   const stalled = await fixture("download timeout fixture");
   let cancelled = false;
-  const stalledWorker = new DocumentWorker({ ...config, DMS_PROCESSING_TIMEOUT_MS: 1000 }, {
+  const stalledWorker = new ExtractionFixtureWorker({ ...config, DMS_PROCESSING_TIMEOUT_MS: 1000 }, {
     get: async () => new Response(new ReadableStream({ cancel: () => { cancelled = true; } })),
   } as unknown as DocumentStorage);
   const started = Date.now();
@@ -174,13 +180,14 @@ test("server worker: concurrent claim, crash recovery, token fencing, retry, che
   // The previous final-attempt sweep may have claimed an unrelated queued fixture; our item remains first by date.
   await worker.runOnce();
   const event = await prisma.dmsOutbox.findUniqueOrThrow({ where: { uniqueKey: `intake-process:${intake.version.id}` } });
+  const routingWorker = new DocumentWorker(config, storage);
   assert.equal(event.status, "QUEUED");
   await prisma.sharedSpace.update({ where: { id: space.id }, data: { closedAt: new Date() } });
-  assert.equal(await worker.runRoutingOutboxOnce(), true);
+  assert.equal(await routingWorker.runRoutingOutboxOnce(event.id), true);
   assert.equal((await prisma.dmsOutbox.findUniqueOrThrow({ where: { id: event.id } })).status, "QUEUED", "Closing intake must not silently drop the routing event");
   await prisma.sharedSpace.update({ where: { id: space.id }, data: { closedAt: null } });
   await prisma.dmsOutbox.update({ where: { id: event.id }, data: { nextAttemptAt: new Date(0) } });
-  assert.equal(await worker.runRoutingOutboxOnce(), true);
+  assert.equal(await routingWorker.runRoutingOutboxOnce(event.id), true);
   assert.equal((await prisma.dmsOutbox.findUniqueOrThrow({ where: { id: event.id } })).status, "READY");
   assert.equal((await prisma.intakeRecord.findUniqueOrThrow({ where: { documentId: intake.document.id } })).status, "NEEDS_REVIEW");
 });
