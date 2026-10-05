@@ -31,7 +31,7 @@ Production-ready kararı ancak aşağıdaki kapıların tamamı kapandığında 
 
 ### Kod ve veri modeli
 
-- `prisma/schema.prisma` ve 22 migration
+- `prisma/schema.prisma` ve 24 migration
 - `server/routes/documents.ts`, `server/routes/intake.ts`, `server/routes/contract-reviews.ts`
 - `server/services/documents.ts`, `server/services/intake.ts`, `server/services/transfer.ts`
 - `server/access/*`, `server/dms/*`, `server/services/audit.ts`
@@ -55,9 +55,11 @@ E2E sonucu uygulama davranışı hakkında bir başarısızlık kanıtı değild
 
 ### İyileştirme sonrası güncel kanıtlar
 
-5 Ekim 2026 tarihli son `npm run check:local` doğrulamasında 92 unit testi, production build ve SSR testi; 17 üst seviye entegrasyon senaryosu; altı CLI alt senaryosu içeren bir operasyon testi; 21 tarayıcı regresyonu ve ayrı sunucu işleme modunda iki E2E senaryosu geçti. Production dependency audit sıfır açık döndürdü. TypeScript, lint ve Prisma validate geçti. Prisma kontrolüne gerekli yerel `DATABASE_URL` açıkça sağlandı. Legacy paketteki iki worker testi bilerek atlanır ve hemen ardından ayrı worker modunda çalıştırılır; toplam 23 tarayıcı senaryosu doğrulanmıştır.
+5 Ekim 2026 tarihli son `npm run check:local` doğrulamasında 95 unit testi, production build ve SSR testi; 18 üst seviye entegrasyon senaryosu; altı CLI alt senaryosu içeren bir operasyon testi; 21 tarayıcı regresyonu ve ayrı sunucu işleme modunda iki E2E senaryosu geçti. Production dependency audit sıfır açık döndürdü. TypeScript, lint ve Prisma validate geçti. Prisma kontrolüne gerekli yerel `DATABASE_URL` açıkça sağlandı. Legacy paketteki iki worker testi bilerek atlanır ve hemen ardından ayrı worker modunda çalıştırılır; toplam 23 tarayıcı senaryosu doğrulanmıştır.
 
-Arama fazı 100.000 sentetik kayıtta 50.000 yetkili belgeyi eksiksiz sayar ve 4.000 güvenilir içerik eşleşmesini tavan olmadan bulur. Son yerel koşuda metadata servis araması 736 ms, içerik servis araması 50 ms sürdü; seçici, yetkili sorgunun doğal planında metadata trigram indeksi ve yaklaşık 20 ms execution görüldü. Aynı fixture'daki 50.000 kabul kaydı ve 4.002 bekleyen iş için sayfalama/arama çoklu sorgu paketi 820 ms sürdü. Bunlar tek yerel koşunun ölçümleridir; production SLA veya eşzamanlı yük kanıtı değildir. UI belge ve iş kuyruklarında üç sayfa/geri gezinmeyi 61, kabul kuyruğunda ikinci sayfa ve aramayı 31 gerçek HTTP yüklemesiyle doğrular. DMS query değerleri API request logunda redakte edilir; reverse proxy/APM kabulü ayrı production kapısıdır.
+Arama fazı 100.000 sentetik kayıtta 50.000 yetkili belgeyi eksiksiz sayar ve 4.000 güvenilir içerik eşleşmesini tavan olmadan bulur. Son yerel koşuda metadata servis araması 737 ms, içerik servis araması 50 ms sürdü; seçici, yetkili sorgunun doğal planında metadata trigram indeksi ve yaklaşık 20 ms execution görüldü. Aynı fixture'daki 50.000 kabul kaydı ve 4.002 bekleyen iş için sayfalama/arama çoklu sorgu paketi 827 ms sürdü. Bunlar tek yerel koşunun ölçümleridir; production SLA veya eşzamanlı yük kanıtı değildir. UI belge ve iş kuyruklarında üç sayfa/geri gezinmeyi 61, kabul kuyruğunda ikinci sayfa ve aramayı 31 gerçek HTTP yüklemesiyle doğrular. DMS query değerleri API request logunda redakte edilir; reverse proxy/APM kabulü ayrı production kapısıdır.
+
+Son export koşusu 50.000 belge ve 4.002 sürümden 40.087.259 byte v1 JSON'u hazırlık+taze yetki kontrolüyle 2.975 ms'de oluşturdu. Ayrı süreçte ölçülen heap artışı 27.100.768 byte (yaklaşık 25,8 MiB), RSS artışı 79.446.016 byte (yaklaşık 75,8 MiB) oldu; QA JSON parse ölçümden sonra yapıldı. Yerel bütçe sırasıyla 60 saniye, 96 MiB heap ve 192 MiB RSS artışıdır. Yavaş HTTP istemcisinde ikinci aynı-kullanıcı isteği `429` verir, DB transaction'ı açık kalmaz; aktif hazırlık/aktarım iptali ve yavaş aktarım sırasında API kapanışı özel dosyayı temizler. Tarayıcı E2E'si Envanteri indir bağlantısına tıklayıp gerçek download dosyasını ve v1 içeriğini doğrular. Bu kanıt gerçek production eşzamanlı yükü, disk doluluğu veya hedef pooler/runtime rolü kabulü değildir.
 
 Yeni senaryolar belge yükleyen sayfa kapandıktan sonra içerik aramasını ve Belge Kabul'den departmana otomatik yönlendirmeyi gerçek ayrı worker process ile kanıtlar. Entegrasyon paketi farklı süreçlerde claim, SIGKILL sonrası lease kurtarma, stale token reddi, UTC dışı PostgreSQL saat dilimi, geçici hata/backoff, kilitlenen indirme timeout'u, checksum/EICAR reddi ve kalıcı yönlendirme teslimatını kapsar. Karantinaya dönen sürümün daha önce çıkarılmış metni arama sonucuna sızmaz; geliştirme scanner kanıtı production içerik erişiminde kabul edilmez.
 
@@ -133,7 +135,7 @@ Durum sınıfları:
 | Belge ilişkileri | Eksik | — | Türlü ve çift yönlü `DocumentRelation` modeli/API/UI |
 | RECEIVED / PUBLISHED ayrımı | Mevcut fakat genişletilmeli | Intake status + document workflow | Yaşam döngüsü anlamları netleştirilecek; hard-code yerine workflow semantiği |
 | Arama | Mevcut fakat refactor gerekli | `DocumentPage.searchText` + metadata | DB tarafında yetkili, indeksli, cursor/sayfalı arama |
-| Listeleme | Mevcut fakat refactor gerekli | `visibleDocuments` | Bellek filtresi ve 2.000/5.000 tavanı kaldırılacak |
+| Listeleme ve envanter | Mevcut ve kullanılabilir | Merkezi SQL policy, cursor ve transaction-local export snapshot | Aday tavanları kaldırıldı; ilişki ölçeği ve production eşzamanlı yük kabulü açık |
 | Dosya doğrulama | Mevcut fakat genişletilmeli | Magic byte, DOCX ZIP/makro, boyut sınırı | Antivirüs, karantina ve tarama durumu |
 | Büyük dosya / chunk upload | Core'da mevcut, DMS'de kullanılmıyor | Genel upload servisi | DMS sınırı büyütülecekse ortak resumable upload ile entegrasyon |
 | Kota | Mevcut fakat refactor gerekli | `SharedSpace.usedBytes` | Fiziksel blob bazlı atomik rezervasyon ve reconciliation |
@@ -200,7 +202,7 @@ Kabul ölçütü:
 
 #### DMS-P0-02 — Belge Kabul listeleme belge ABAC'ını atlıyor
 
-**Durum (2026-10-05): Tamamlandı.** Intake listeleme merkezi `visibleDocuments` policy yolunu ve soft-delete filtresini kullanıyor. TOP_SECRET reddi, INTERNAL üyelik görünürlüğü, örgüt kapsamlı DENY/geri alma, yetkisiz alan erişimi, atama liste/detay tutarlılığı ve soft-deleted kaydın alan sahibi dahil listelerden çıkarılması entegrasyon testleriyle doğrulanır.
+**Durum (2026-10-05): Tamamlandı.** Intake listeleme merkezi Subject/policy'nin SQL projeksiyonunu ve soft-delete filtresini kullanıyor. TOP_SECRET reddi, INTERNAL üyelik görünürlüğü, örgüt kapsamlı DENY/geri alma, yetkisiz alan erişimi, atama liste/detay tutarlılığı ve soft-deleted kaydın alan sahibi dahil listelerden çıkarılması entegrasyon testleriyle doğrulanır.
 
 `GET /api/dms/intake/:id`, yalnız alan erişimini denetleyip alandaki ilk 100 `Document` kaydını doğrudan döndürüyor. `loadDocumentAccess`/`canSee` uygulanmadığı için gizlilik seviyesi, kullanıcı DENY istisnası ve belge bazlı kurallar bypass edilebilir. Soft-delete filtresi de yok.
 
@@ -282,7 +284,9 @@ Metadata, belge sayfası, oluşturan kullanıcı ve departman için `pg_trgm` in
 
 Belge Kabul ve iş kuyruğu da merkezi yetki projeksiyonuyla SQL'de count/limit uygular; 2.000/5.000 aday tavanları kaldırıldı. Yeni UI 30 kayıtlı, kullanıcı/kuyruk/alan/filtre/boyuta bağlı FIFO cursor kullanır; eski API şekilleri ve 100 kayıtlık sayfa boyutu korunur. Yetki iptali/expiry ve DENY sayıları anında daraltır; silinen/taşınan/tamamlanan anchor reddedilir. Aktif lease, INFECTED sürüm, edit DENY ve kapalı alan iş özeti yeniden işleme seçeneğini kapatır. 100k fixture'da 50k kabul ve 4.002 iş; API uyumluluk/gizlilik/cursor; gerçek tarayıcı gezinmesi test edildi. FIFO migration eski belge/iş satırlarını korur. Gmail tarayıcı fallback'i yalnız o alımın belge kimliklerini işler; ilk 100 kabul kaydını taramaz.
 
-**Açık kalan kapsam:** JSON envanter hâlâ eski `visibleDocuments` aday tavanını kullanır; ilişki aday/bağlantı araması kayıt başına guard yükler. Bunlar yeni SQL projeksiyonuna taşınıp kendi sayfalama/export ve 100k kabul testleriyle doğrulanmadan bu bulgu kapanmaz. UI dinamik filtreleri seçilen türün güncel şemasını açıkça pinler; geçmiş şema filtreleri API'de desteklenir, UI'da ayrı geçmiş şema seçimi yoktur. Gerçek veri kopyasında indeks kurulumu, eşzamanlı yük/latency bütçesi ve DB resource limitleri ayrıca açıktır.
+JSON envanter SQL yetkili kimlikleri transaction-local indeksli tabloda belirler; 5.000 aday tavanı ve eski bellek policy filtresi kaldırıldı. 25 satırlık batch'lerle özel dosyaya yazım ve HTTP stream v1 biçimini korur; sürüm/metadata/tarih/byte alanları aynı sözleşmeyle aktarılır, storage path/metin sayfaları dışa verilmez. Taze oturum/yetki ve belge güvenlik bağlamı kontrolü değişimde `409` verir; audit yazımı başarıyla tamamlanmadan dosya gönderilmez. 512 MiB dosya/128 KiB satır, iki global/bir kullanıcı export'u, DB ve istek süre limitleri vardır; taşma eksik manifest yerine açık hata üretir. 100k fixture'da 50k belge ve 4.002 sürüm ayrı heap sınırlı süreçte eksiksiz JSON olarak doğrulanır. Gerçek yavaş HTTP istemcisi, boşaltılmış DB transaction'ı, hazırlık/aktarım iptali ve `preClose` temizlik testleri; doğrudan grant, DENY/expiry, gizlilik değişimi, oversized eski snapshot ve DB audit arızası testleri eklendi. SIGKILL sonrası POSIX açılış temizliği canlı/işaretsiz klasörlere dokunmaz. Runtime TEMP yetkisi, pooler ve özel geçici disk kabulü production runbook'ta ayrı koşullardır.
+
+**Açık kalan kapsam:** İlişki aday/bağlantı araması kayıt başına guard yükler. Bu uçlar yeni SQL projeksiyonuna taşınıp kendi sayfalama ve 100k kabul testleriyle doğrulanmadan bu bulgu kapanmaz. UI dinamik filtreleri seçilen türün güncel şemasını açıkça pinler; geçmiş şema filtreleri API'de desteklenir, UI'da ayrı geçmiş şema seçimi yoktur. Gerçek veri kopyasında indeks kurulumu, eşzamanlı yük/latency bütçesi, DB resource limitleri ve export geçici disk/pooler kabulü ayrıca açıktır.
 
 Kabul ölçütü: Yetki adaylarını SQL'de daraltan sorgu, cursor pagination, `pg_trgm`/FTS indeksi, metadata/dinamik alan filtreleri ve 100k sentetik belge performans bütçesi.
 
@@ -457,14 +461,14 @@ Uygulanmış migration dosyaları değiştirilmeyecektir.
 
 ### Faz 4 — Ölçek ve intake otomasyonu
 
-- [x] Belge Merkezi için SQL tabanlı yetkili arama, istatistikler, gelişmiş filtreler ve cursor pagination (manifest/ilişki ölçeği açık).
+- [x] Belge Merkezi için SQL tabanlı yetkili arama, istatistikler, gelişmiş filtreler ve cursor pagination (ilişki ölçeği açık).
 - [ ] Gmail server worker veya Pub/Sub; token rotation.
 - [x] Kabul/iş listelerinde SQL yetki, FIFO cursor, arama ve API uyumluluğu; yeniden işleme aktif lease/zararlı dosya koruması (yönlendirme outbox dead-letter replay yönetimi ayrı açık iş).
-- [x] Belge Merkezi için 100k belge performans ve doğal sorgu planı testi; aynı fixture'da 50k kabul/4.002 iş sayfalaması (eşzamanlı production yükü ve manifest/ilişki ölçeği açık).
+- [x] Belge Merkezi için 100k belge performans ve doğal sorgu planı testi; aynı fixture'da 50k kabul/4.002 iş sayfalaması ve 50k belge/4.002 sürüm sınırlı bellekli tam JSON export (eşzamanlı production yükü ve ilişki ölçeği açık).
 
 ### Faz 5 — Production kanıtı
 
-- [x] Temiz yerel veritabanında 22 migration; tür/kod katalogları, belge ilişkileri, arama/FIFO indeksleri için izole eski-veri migration testleri (gerçek production veri kopyasında tatbikat açık).
+- [x] Temiz yerel veritabanında 24 migration; tür/kod katalogları, belge ilişkileri, arama/FIFO indeksleri ve export indeks geçişi için izole eski-veri migration testleri (gerçek production veri kopyasında tatbikat açık).
 - [ ] Gerçek Nextcloud staging kabul paketi.
 - [ ] Kullanılacaksa gerçek Gmail/OpenAI opt-in smoke.
 - [ ] Backup/restore ve storage reconciliation tatbikatı.
