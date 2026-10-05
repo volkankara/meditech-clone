@@ -2,6 +2,8 @@ import path from "node:path";
 import { mkdir } from "node:fs/promises";
 import { adminCredentials, apiClient, createReadyUser, createSpace, expect, expectLoggedIn, loginViaUi, selectUploadDocumentType, test, textFile, uniqueSuffix } from "./support";
 
+test.use({ deviceScaleFactor: 2 });
+
 test("document-only intake access: discover an authorized record without opening the shared area", async ({ page, playwright }) => {
   const baseURL = String(test.info().project.use.baseURL);
   const admin = await apiClient(playwright, baseURL, adminCredentials.username, adminCredentials.password);
