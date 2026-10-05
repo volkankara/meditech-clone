@@ -46,7 +46,7 @@ export type FakeNextcloud = {
   readServiceFile(relativePath: string): Buffer | null;
 };
 
-export type FakeNextcloudOptions = { port?: number; serviceUser?: string; statePath?: string };
+export type FakeNextcloudOptions = { port?: number; serviceUser?: string; statePath?: string; firstGroupFolderId?: number };
 
 function xmlEscape(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -170,6 +170,11 @@ export async function startFakeNextcloud(options: FakeNextcloudOptions = {}): Pr
   const serviceUser = options.serviceUser ?? "fileportal-service";
   const statePath = options.statePath ? path.resolve(options.statePath) : null;
   let store = statePath && existsSync(statePath) ? Store.restore(JSON.parse(readFileSync(statePath, "utf8")) as SerializedState) : new Store();
+  // Independent test instances can share a DB without colliding with its unique Nextcloud folder IDs.
+  if (!statePath && options.firstGroupFolderId !== undefined) {
+    if (!Number.isSafeInteger(options.firstGroupFolderId) || options.firstGroupFolderId < 1) throw new Error("Invalid fake group folder ID start");
+    store.nextFolderId = options.firstGroupFolderId;
+  }
   let saveTimer: NodeJS.Timeout | null = null;
   const persist = () => {
     if (!statePath) return;

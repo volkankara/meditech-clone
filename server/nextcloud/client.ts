@@ -266,12 +266,21 @@ export class NextcloudClient {
 
   /** Bellekteki küçük/orta boy içeriği tek PUT ile ortak alan klasörüne yazar (Belge Merkezi sürüm dosyaları). */
   async putFile(mountPoint: string, relativePath: string, body: Buffer, contentType: string): Promise<void> {
-    await this.request(this.groupFolderUrl(mountPoint, relativePath), {
-      method: "PUT",
-      headers: { "Content-Length": String(body.byteLength), "Content-Type": contentType },
-      // Kopya, ArrayBuffer destekli Uint8Array üretir; fetch BodyInit sözleşmesi bunu gerektirir.
-      body: new Uint8Array(body),
-    });
+    // Reuse the existing streaming request primitive. Buffer subarrays preserve the already-validated
+    // bytes without allocating another file-sized Uint8Array and fetch BodyInit copy. Object mode
+    // keeps Uint8Array views intact across Readable.toWeb; one 64 KiB chunk bounds its queue.
+    const stream = Readable.from((function* () {
+      for (let offset = 0; offset < body.length; offset += 64 * 1024) {
+        yield new Uint8Array(body.buffer, body.byteOffset + offset, Math.min(64 * 1024, body.length - offset));
+      }
+    })(), { objectMode: true, highWaterMark: 1 });
+    try {
+      await this.request(this.groupFolderUrl(mountPoint, relativePath), {
+        method: "PUT",
+        headers: { "Content-Length": String(body.byteLength), "Content-Type": contentType },
+        body: stream,
+      });
+    } finally { stream.destroy(); }
   }
 
   /** Aynı servis hesabının eriştiği iki Team Folder arasında öğe taşır (belge kabul yönlendirmesi). */

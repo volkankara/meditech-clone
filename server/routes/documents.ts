@@ -49,6 +49,7 @@ import { transferDocument, transferTargets } from "../services/transfer.js";
 import { getEffectiveSystemSettings } from "../services/settings.js";
 import { documentListQuery } from "../dms/search-query.js";
 import { queueQuery } from "../dms/queue-query.js";
+import { documentUploadAdmission } from "../dms/upload-admission.js";
 
 const documentParams = z.object({ id: z.string().uuid() });
 const grantParams = z.object({ id: z.string().uuid(), grantId: z.string().uuid() });
@@ -140,6 +141,8 @@ async function accessSummary(access: DocumentAccess, separationOfDuties: boolean
 export async function documentRoutes(app: FastifyInstance, config: AppConfig, nextcloud: NextcloudClient) {
   const storage = new DocumentStorage(nextcloud);
   const malwareScanner = new MalwareScanner(config);
+  const uploads = documentUploadAdmission(app, config);
+  const uploadHooks = { onRequest: [requireAuth, requireCsrf, uploads.onRequest], onError: uploads.onError, onSend: uploads.onSend };
   const orphans = await removeOrphanedManifests();
   if (orphans) app.log.info({ removed: orphans }, "orphaned private manifest files removed");
   const separationOfDuties = async () => (await getEffectiveSystemSettings(config)).separationOfDuties;
@@ -273,7 +276,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     return prisma.user.findMany({ where: { status: "ACTIVE" }, orderBy: { displayName: "asc" }, select: { id: true, username: true, displayName: true } });
   });
 
-  app.post("/api/dms/documents", { preHandler: [requireAuth, requireCsrf], config: { rateLimit: { max: 120, timeWindow: "1 hour" } } }, async (request, reply) => {
+  app.post("/api/dms/documents", { ...uploadHooks, preHandler: [requireAuth, requireCsrf], config: { rateLimit: { max: 120, timeWindow: "1 hour" } } }, uploads.run(async (request, reply) => {
     const auth = request.auth!;
     const { fields, file } = await readMultipart(request);
     const body = createFields.parse({ spaceId: fields.spaceId, metadata: fields.metadata, uploadId: fields.uploadId || undefined });
@@ -287,8 +290,9 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     const metadata = parseDocumentMetadata(parseJsonField(body.metadata));
     const validated = requireFile(file, config);
     const result = await createDocument(storage, { request, userId: auth.userId, space, file: validated, metadata, documentId: body.uploadId, source: "UPLOAD", actorRole: describeGrant(grant), scanner: malwareScanner });
-    return reply.code(result.replayed ? 200 : 201).send(result);
-  });
+    reply.code(result.replayed ? 200 : 201);
+    return result;
+  }));
 
   app.get("/api/dms/documents/:id", { preHandler: [requireAuth] }, async (request) => {
     const { id } = documentParams.parse(request.params);
@@ -424,7 +428,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     return { ok: true, ...result, routing };
   });
 
-  app.post("/api/dms/documents/:id/versions", { preHandler: [requireAuth, requireCsrf], config: { rateLimit: { max: 120, timeWindow: "1 hour" } } }, async (request, reply) => {
+  app.post("/api/dms/documents/:id/versions", { ...uploadHooks, preHandler: [requireAuth, requireCsrf], config: { rateLimit: { max: 120, timeWindow: "1 hour" } } }, uploads.run(async (request, reply) => {
     const { id } = documentParams.parse(request.params);
     const auth = request.auth!;
     const { fields, file } = await readMultipart(request);
@@ -443,8 +447,9 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
       governed: access.context.governed,
       audit: { action: "DOCUMENT_VERSION_ADDED", metadata: { filename: validated.filename, size: validated.size, sha256: validated.sha256 }, actorRole: describeGrant(access.grant), onBehalfOfUserId: access.grant?.onBehalfOf?.userId ?? null },
     });
-    return reply.code(201).send({ id, ...result });
-  });
+    reply.code(201);
+    return { id, ...result };
+  }));
 
   app.post("/api/dms/documents/:id/metadata", { preHandler: [requireAuth, requireCsrf] }, async (request, reply) => {
     const { id } = documentParams.parse(request.params);

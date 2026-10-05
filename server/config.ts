@@ -34,6 +34,10 @@ const envSchema = z.object({
   RATE_LIMIT_LOGIN_MAX: z.coerce.number().int().min(1).default(10),
   // Belge Merkezi: tek belge dosyası sınırı, sözleşme incelemesi ve Gmail belge kabul bağlantısı.
   DMS_MAX_DOCUMENT_BYTES: z.coerce.number().int().min(1024 * 1024).max(200 * 1024 ** 2).default(20 * 1024 ** 2),
+  DMS_MAX_CONCURRENT_UPLOADS: z.coerce.number().int().min(1).max(2).default(2),
+  DMS_MAX_PENDING_UPLOADS: z.coerce.number().int().min(0).max(64).default(32),
+  DMS_UPLOAD_QUEUE_TIMEOUT_MS: z.coerce.number().int().min(100).max(30_000).default(5000),
+  DMS_UPLOAD_RECEIVE_TIMEOUT_MS: z.coerce.number().int().min(1000).max(300_000).default(120_000),
   DMS_MALWARE_SCANNER_MODE: z.enum(["disabled", "clamav", "development"]).default("disabled"),
   DMS_CLAMAV_HOST: z.string().trim().min(1).default("127.0.0.1"),
   DMS_CLAMAV_PORT: z.coerce.number().int().min(1).max(65535).default(3310),
@@ -75,6 +79,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
 
   if (parsed.data.NODE_ENV === "production") {
+    if (parsed.data.DMS_MAX_DOCUMENT_BYTES > 20 * 1024 ** 2) {
+      throw new Error("Geçersiz ortam ayarı: production DMS_MAX_DOCUMENT_BYTES en fazla 20 MiB olabilir; daha büyük dosyalar resumable upload gerektirir.");
+    }
     parsed.data.DMS_SERVER_PROCESSING_ENABLED = true;
     if (parsed.data.DMS_MALWARE_SCANNER_MODE === "development") {
       throw new Error("Geçersiz ortam ayarı: DMS_MALWARE_SCANNER_MODE production ortamında development olamaz.");

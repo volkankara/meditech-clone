@@ -14,6 +14,19 @@ const baseEnv: NodeJS.ProcessEnv = {
   ARCHIVE_ENABLED: "true",
   TRUST_PROXY: "false",
 };
+test("DMS upload admission settings are bounded independently of core upload concurrency", () => {
+  const config = loadConfig(baseEnv);
+  assert.equal(config.DMS_MAX_CONCURRENT_UPLOADS, 2);
+  assert.equal(config.DMS_MAX_PENDING_UPLOADS, 32);
+  assert.equal(config.DMS_UPLOAD_QUEUE_TIMEOUT_MS, 5000);
+  assert.equal(config.DMS_UPLOAD_RECEIVE_TIMEOUT_MS, 120000);
+  for (const [key, value] of [["DMS_MAX_CONCURRENT_UPLOADS", "5"], ["DMS_MAX_PENDING_UPLOADS", "65"], ["DMS_UPLOAD_QUEUE_TIMEOUT_MS", "99"], ["DMS_UPLOAD_RECEIVE_TIMEOUT_MS", "999"]]) {
+    assert.throws(() => loadConfig({ ...baseEnv, [key]: value }), new RegExp(key));
+  }
+  assert.equal(loadConfig({ ...baseEnv, DMS_MAX_PENDING_UPLOADS: "0" }).DMS_MAX_PENDING_UPLOADS, 0);
+  assert.throws(() => loadConfig({ ...baseEnv, NODE_ENV: "production", DMS_MAX_DOCUMENT_BYTES: String(21 * 1024 ** 2) }), /resumable upload/);
+  assert.equal(loadConfig({ ...baseEnv, NODE_ENV: "production" }).DMS_MAX_DOCUMENT_BYTES, 20 * 1024 ** 2);
+});
 test("API shutdown deadline defaults to 25 seconds and accepts only bounded values", () => {
   assert.equal(loadConfig(baseEnv).SHUTDOWN_TIMEOUT_MS, 25_000);
   assert.equal(loadConfig({ ...baseEnv, SHUTDOWN_TIMEOUT_MS: "1000" }).SHUTDOWN_TIMEOUT_MS, 1000);
