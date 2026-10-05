@@ -44,4 +44,38 @@ Koşuda kullanılan SHA-256 değerleri:
 
 ## Yayın kabulünden farkı
 
-Bu koşu gerçek servis protokolünü ve scanner motorunu doğrular. İzole kabul veritabanıyla gerçek provider üzerinde journal/observer kurtarması, cross-mount yönlendirme ve aynı release SHA ile güvenli canlı-sürüm migration kabulü ayrıca izlenir. Uygulama veritabanına yazılmadığından bu işlemlerin yayın kabulü yapılmış sayılamaz. Sağlayıcı imajından restore tatbikatı kullanıcı kararıyla kapsam dışıdır; bu belge geri yüklenebilirlik veya sıfır veri kaybı garantisi vermez.
+İlk koşu gerçek servis protokolünü ve scanner motorunu doğrular. Aşağıdaki ikinci koşu gerçek provider üzerinde journal/observer kurtarması ve alanlar arası MOVE telafisini ayrıca doğrular. Canlı uygulama veritabanına yazılmadığından aynı release SHA ile gerçek canlı-sürüm migration, ERP/proxy ve PM2 yayın kabulü yapılmış sayılmaz. Canlı verinin kopyalanması kullanıcı tarafından reddedilmiştir; dump/clone/export alınmadı. Sağlayıcı imajından restore tatbikatı kullanıcı kararıyla kapsam dışıdır; bu belge geri yüklenebilirlik veya sıfır veri kaybı garantisi vermez.
+
+## Gerçek depolama journal ve observer kabulü
+
+6 Ekim 2026 01:20 Europe/Istanbul itibarıyla ikinci servis kabulü geçti. Güncel 35 migration yalnız boş, yeni yerel sentetik veritabanına uygulandı. Linux x64 Node v22.23.2 test bundle'ı bu veritabanına yalnız loopback SSH ters tüneli üzerinden bağlandı; Prisma v6.19.3 Linux engine kullanıldı. Canlı veritabanı kopyalanmadı, okunmadı veya değiştirilmedi. Gerçek Nextcloud ve ClamAV ayarları mevcut sunucu environment'ından okundu; secret yereldeki bundle'a taşınmadı.
+
+| Kontrol | Doğrulanan sonuç |
+|---|---|
+| PUT sonrası SQL rollback | Gerçek 97 byte dosya yazıldı; belge/sürüm/sayaç/teknik makbuz transaction'ı geri alındı. Scoped recovery dosyayı koşullu temizledi, rezervasyonu bıraktı ve journal `ROLLED_BACK` oldu. |
+| Recovery tekrarı | Aynı operation tekrar kurtarıldığında ikinci dosya veya sayaç mutasyonu oluşmadı. |
+| Commit sonrası kayıp yanıt | Gerçek ikinci PUT ve domain/immutable receipt birlikte commit edildi. Gecikmiş kurtarma commit edilmiş dosyayı ve makbuzu korudu; sayaç 97 byte, rezervasyon sıfır kaldı. |
+| Metadata sürümleri | İki metadata sürümü aynı fiziksel blob'u paylaştı. Observer tek fiziksel dosya saydı. |
+| Sınırlı gerçek observer | `COMPLETE`; beklenen, gözlenen ve bilinen dosya sayıları bir; eksik, boyut uyuşmazlığı ve bilinmeyen giriş sayıları sıfır. Kanıt ve DB fingerprint hash'leri doğrulandı; sayaç değiştirilmedi. |
+| Alanlar arası MOVE | Aynı sentetik belge klasörü iki gerçek Group Folder arasında taşındı. Domain commit olmadan recovery klasörü kaynağa döndürdü; kaynak sayacı 97, hedef sıfır, hedef rezervasyonu sıfır kaldı; journal `ROLLED_BACK` oldu. |
+| Son temizlik | Yalnız test aracının oluşturduğu dosyalar ve klasörler kaldırıldı. İki fixture root'unun 404 olduğu `2026-10-05T22:20:01.931Z` tarihinde ayrıca doğrulandı. |
+
+Bu koşu bütün canlı alanların byte/sayaç eşitliği veya büyük/eşzamanlı production yük garantisi değildir. Observer içerik checksum taraması değildir; bu fixture'ın dosya hash'leri ayrı GET kanıtıyla doğrulandı. İzole sentetik kayıtlar canlı veri migration provasının yerine geçmez.
+
+### Test klasörü temizliği sınırı
+
+Nextcloud 34'te dosya DELETE `If-Match` ile sürüm koşulunu uygular; klasör DELETE aynı güçlü DAV ETag ile 412 döndürdü. [Nextcloud stable34 Sabre precondition uygulaması](https://raw.githubusercontent.com/nextcloud/3rdparty/stable34/sabre/dav/lib/DAV/Server.php) ETag karşılaştırmasını yalnız `IFile` için yapar. Bu nedenle test aracı, açık `--allow-empty-fixture-directory-cleanup` seçeneğiyle yalnız kendi gerçek MKCOL 201 makbuzuna sahip UUID test klasörlerini; tekrar bounded boşluk, self/path ve değişmemiş DAV ETag kanıtından sonra normal DELETE ile temizledi. Altı boş fixture klasörü için kullanılan bu seçenek **atomik eşzamanlı klasör silme garantisi değildir**. Bilinmeyen çocuk, değişmiş etiket veya sahip olunmayan yol temizliği durdurur. Dosyalarda koşulsuz silme fallback'i yoktur; üretim belge/ZIP temizliği ve erişim kuralları değiştirilmedi.
+
+İlk başarısız journal denemesinin beş boş UUID klasörü de ayrı, açık kimlikli bounded boşluk kontrolünden sonra temizlendi; test blob'u bundan önce beklenen içerik ve güçlü DAV ETag ile koşullu silinmişti. Geçici bundle, engine ve schema dosyaları kaldırıldı, boş `/tmp` test dizini silindi. Ters tünel ve SSH master kapatıldı. Mevcut portal/API PID'leri değişmedi; deploy, servis restart veya canlı migration yapılmadı.
+
+### Yeniden üretilebilir kaynak
+
+Test aracı `server/scripts/accept-real-storage-recovery.ts`; güvenlik kaynak commit'i `bec3b7e`, fixture `FileHub-Acceptance-b88caa71-f9b9-4bea-9cd0-20de88f9a9f3` idi. Açık fixture izni, tam UUID, yalnız `acceptance_<32 hex>` yerel schema/veritabanı ve ters tünelin loopback portu zorunludur. Yeni migration kataloğu dışındaki her tablonun boş olduğu doğrulanır; mevcut kullanıcı veya alan sahiplenilmez. Dokuz unit koruması scope, percent-hex eşdeğerliği, gerçek dosya adı harf duyarlılığı, değişmiş içerik/ETag, bilinmeyen çocuk ve dosyada fallback reddini doğrular. Credential-bearing raw hata/URL/stack çıktıları bastırılır.
+
+| Kaynak | SHA-256 |
+|---|---|
+| Journal kabul aracı | `4c3db9021bbf3b8041cce556c781aa4717d960eb67256db49a70992f6b5262f0` |
+| Çalıştırılan journal bundle | `c9aafa3650182f8dbb20bc4a9e855d32e5158a63fabae8627e25730c93ceb1f0` |
+| Linux Prisma engine | `a2924eab1c78a0a7bb67edac5738939fa10589ef073af5542f53812a22e4a7d8` |
+
+Test aracının üst-seviye sayımları 10 MKCOL, iki PUT, 10 DELETE, dokuz PROPFIND ve iki MOVE'dur. Bunlar bütün telafi/stat/GET wire isteklerinin toplamı değildir; güvenlik wrapper'ının çağrı sayımlarıdır.
