@@ -278,6 +278,8 @@ Kullanıcı güvenli ERP merge'ini yetkilendirdi. Kaynak snapshot ayrı ignored 
 
 Kabul ölçütü: Tenant ile sabit ERP kimlik bağı, replay/eşzamanlı replay ve yerel fallback reddi, mevcut DMS/çekirdek negatif testleri, her iki şema başlangıcında migration/veri korunumu, kullanıcı/rol/kota/dosya envanteri eşitliği, aynı release SHA ile staging kabulü ve uygulanabilir rollback. Canlıya reset/seed/purge/migration veya restart yapılmadı.
 
+**6 Ekim canlı veri kararı:** Kullanıcı canlı verilerin kopyalanmasını açıkça reddetti. Gerçek uygulama veritabanı dump/clone/export alınmayacak; yerel kabul veritabanı yalnız yeni sentetik kayıtlar içerir. Bu karar sağlayıcı imajından restore tatbikatı istisnasından ayrıdır. Mevcut salt okunur envanter ve sentetik legacy-ledger migration testleri korunur; gerçek canlı verinin aynı release ile geçiş provası yapılmış sayılmaz. Yayın raporu bu ayrımı ve uygulanabilir maintenance/rollback koşullarını açıkça taşımalıdır.
+
 ### P1 — Production öncesi tamamlanması gerekenler
 
 #### DMS-P1-01 — Yönetilebilir belge türü ve dinamik metadata yok
