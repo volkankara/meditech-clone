@@ -32,11 +32,12 @@
     "@fastify/helmet": "^13.1.0",
     "@fastify/multipart": "^10.1.1",
     "@fastify/rate-limit": "^11.2.0",
+    "@napi-rs/canvas": "^1.0.8",
     "@node-rs/argon2": "^2.0.2",
     "@prisma/client": "^6.19.3",
     "archiver": "^8.0.0",
     "fast-xml-parser": "^5.10.1",
-    "fastify": "^5.11.3",
+    "fastify": "^5.12.5",
     "fflate": "^0.8.3",
     "lucide-react": "^0.468.0",
     "mammoth": "^1.12.2",
@@ -73,6 +74,9 @@
     "vinext": "^1.0.0-beta.5",
     "vite": "^8.2.1",
     "wrangler": "^4.120.1"
+  },
+  "overrides": {
+    "deepmerge-ts": "8.0.2"
   },
   "type": "module"
 }
