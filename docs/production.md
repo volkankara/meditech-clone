@@ -62,6 +62,10 @@ Kullanıcı iki özel hesabın kendisine ait olduğunu bildirdi ve bu hesapları
 
 ## ERP girişinin güvenli işletimi
 
+Gerçek servis kabulü 6 Ekim 2026 tarihinde ayrılmış sentetik test klasörlerinde geçti: Nextcloud 34.0.2 ve Linux x64 Node22.23.2 üzerinde yükleme/indirme/SHA, same-mount MOVE, güçlü ETag/koşullu ZIP ve ClamAV küçük/20 MiB CLEAN, EICAR ve scanner-unavailable fail-closed doğrulandı. Canlı kod/env/veritabanı değişmedi, servisler yeniden başlatılmadı. Son envanterde kalan sentetik klasör sayısı sıfırdı. [Gerçek servis kabul kanıtı](real-services-acceptance.md) test kapsamını ve hash'leri içerir; journal/observer/cross-mount ve güvenli sürüm geçişi kabulünü ikame etmez.
+
+Mevcut ClamAV yalnız Unix socket üzerinde dinliyor. Yeni sürümün API ve worker ortamında `DMS_MALWARE_SCANNER_MODE=clamav` ve `DMS_CLAMAV_SOCKET=/var/run/clamav/clamd.ctl` kullanılmalı; servis kullanıcısının socket erişimi doğrulanmalıdır. Socket ayarı verilirse hata halinde TCP'ye düşülmez. Mevcut sunucu ayarı bu testte değiştirilmedi. Boş socket ayarı, TCP tabanlı diğer kurulumların mevcut host/port davranışını korur.
+
 `ERP_AUTH_ENABLED=false` varsayılan kapalıdır. Canlıda kullanmak için mevcut ERP uç noktası ve secret yerinde korunarak açık opt-in gerekir; `ERP_API_URL` production'da HTTPS ve `ERP_SSO_SECRET` güçlü 32–512 karakter değer olmalıdır. Boş/örnek değer başlangıçta reddedilir; gerçek secret env veya secret yönetiminde kalır. `STEP_UP_TTL_MINUTES` varsayılan 15'tir. Yerel test fixture'ı canlı ERP hesabı değildir.
 
 Mevcut hesap ERP kullanıcı kimliği ve tenant kimliğiyle eşleşir; e-posta üzerinden kendiliğinden bağlama, hesap oluşturma, rol değiştirme veya kota yeniden atama yapılmaz. Bağlı hesap yerel parola fallback'i kullanmaz; parola ERP'de yönetilir. Kullanıcı yönetimine yalnız `erpManaged` gösterilir, ERP UUID'leri veya secret verilmez. SSO bileti kısa ömürlüdür; replay kaydı, profil, oturum ve audit transaction'ı birlikte commit olur. Giriş bileti frontend URL fragment'ından istekten önce kaldırılır; localStorage/sessionStorage'a yazılmaz veya sayfa yenilemesinde tekrar denenmez.
