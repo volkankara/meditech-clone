@@ -31,7 +31,7 @@ Production-ready kararı ancak aşağıdaki kapıların tamamı kapandığında 
 
 ### Kod ve veri modeli
 
-- `prisma/schema.prisma` ve 21 migration
+- `prisma/schema.prisma` ve 22 migration
 - `server/routes/documents.ts`, `server/routes/intake.ts`, `server/routes/contract-reviews.ts`
 - `server/services/documents.ts`, `server/services/intake.ts`, `server/services/transfer.ts`
 - `server/access/*`, `server/dms/*`, `server/services/audit.ts`
@@ -55,9 +55,9 @@ E2E sonucu uygulama davranışı hakkında bir başarısızlık kanıtı değild
 
 ### İyileştirme sonrası güncel kanıtlar
 
-5 Ekim 2026 tarihli son `npm run check:local` doğrulamasında 90 unit testi, production build ve SSR testi; 16 üst seviye entegrasyon senaryosu; altı CLI alt senaryosu içeren bir operasyon testi; 20 tarayıcı regresyonu ve ayrı sunucu işleme modunda iki E2E senaryosu geçti. Production dependency audit sıfır açık döndürdü. TypeScript, lint ve Prisma validate geçti. Prisma kontrolüne gerekli yerel `DATABASE_URL` açıkça sağlandı. Legacy paketteki iki worker testi bilerek atlanır ve hemen ardından ayrı worker modunda çalıştırılır; toplam 22 tarayıcı senaryosu doğrulanmıştır.
+5 Ekim 2026 tarihli son `npm run check:local` doğrulamasında 92 unit testi, production build ve SSR testi; 17 üst seviye entegrasyon senaryosu; altı CLI alt senaryosu içeren bir operasyon testi; 21 tarayıcı regresyonu ve ayrı sunucu işleme modunda iki E2E senaryosu geçti. Production dependency audit sıfır açık döndürdü. TypeScript, lint ve Prisma validate geçti. Prisma kontrolüne gerekli yerel `DATABASE_URL` açıkça sağlandı. Legacy paketteki iki worker testi bilerek atlanır ve hemen ardından ayrı worker modunda çalıştırılır; toplam 23 tarayıcı senaryosu doğrulanmıştır.
 
-Arama fazı 100.000 sentetik kayıtta 50.000 yetkili belgeyi eksiksiz sayar ve 4.000 güvenilir içerik eşleşmesini tavan olmadan bulur. Son yerel koşuda metadata servis araması 735 ms, içerik servis araması 54 ms sürdü; seçici, yetkili sorgunun doğal planında metadata/sayfa trigram indeksleri ve yaklaşık 20 ms execution görüldü. Bunlar tek yerel koşunun ölçümleridir; production SLA veya eşzamanlı yük kanıtı değildir. UI üç sayfa ve geri gezinmeyi 61 gerçek HTTP yüklemesiyle doğrular. DMS query değerleri API request logunda redakte edilir; reverse proxy/APM kabulü ayrı production kapısıdır.
+Arama fazı 100.000 sentetik kayıtta 50.000 yetkili belgeyi eksiksiz sayar ve 4.000 güvenilir içerik eşleşmesini tavan olmadan bulur. Son yerel koşuda metadata servis araması 736 ms, içerik servis araması 50 ms sürdü; seçici, yetkili sorgunun doğal planında metadata trigram indeksi ve yaklaşık 20 ms execution görüldü. Aynı fixture'daki 50.000 kabul kaydı ve 4.002 bekleyen iş için sayfalama/arama çoklu sorgu paketi 820 ms sürdü. Bunlar tek yerel koşunun ölçümleridir; production SLA veya eşzamanlı yük kanıtı değildir. UI belge ve iş kuyruklarında üç sayfa/geri gezinmeyi 61, kabul kuyruğunda ikinci sayfa ve aramayı 31 gerçek HTTP yüklemesiyle doğrular. DMS query değerleri API request logunda redakte edilir; reverse proxy/APM kabulü ayrı production kapısıdır.
 
 Yeni senaryolar belge yükleyen sayfa kapandıktan sonra içerik aramasını ve Belge Kabul'den departmana otomatik yönlendirmeyi gerçek ayrı worker process ile kanıtlar. Entegrasyon paketi farklı süreçlerde claim, SIGKILL sonrası lease kurtarma, stale token reddi, UTC dışı PostgreSQL saat dilimi, geçici hata/backoff, kilitlenen indirme timeout'u, checksum/EICAR reddi ve kalıcı yönlendirme teslimatını kapsar. Karantinaya dönen sürümün daha önce çıkarılmış metni arama sonucuna sızmaz; geliştirme scanner kanıtı production içerik erişiminde kabul edilmez.
 
@@ -280,7 +280,9 @@ Metadata, belge sayfası, oluşturan kullanıcı ve departman için `pg_trgm` in
 
 117 Subject varyantı ve 135 belgeyle SQL/policy karşılaştırması; 100.000 sentetik belge, 50.000 görünür belge, 4.000 güvenilir içerik eşleşmesi, tam istatistik, literal `%`/`_`, Unicode normalizasyonu, eski/yeni şema ayrımı ve UTC dışı cursor/süreli grant testleri geçti. Gerçek yetkili sorgunun doğal `EXPLAIN (ANALYZE, BUFFERS)` planında metadata trigram indeksi doğrulanır; planner zorlanmaz. İki servis araması için yerel regresyon bütçesi ayrı ayrı beş saniyedir; bu production SLA veya eşzamanlı yük kanıtı değildir. İzole migration eski belge, sayfa metni ve sürüm JSON'unu korur.
 
-**Açık kalan kapsam:** Belge Kabul listesi, iş kuyruğu ve JSON envanter hâlâ eski `visibleDocuments` aday tavanını kullanır; ilişki aday/bağlantı araması kayıt başına guard yükler. Bunlar yeni SQL projeksiyonuna taşınıp kendi sayfalama/export ve 100k kabul testleriyle doğrulanmadan bu bulgu kapanmaz. UI dinamik filtreleri seçilen türün güncel şemasını açıkça pinler; geçmiş şema filtreleri API'de desteklenir, UI'da ayrı geçmiş şema seçimi yoktur. Gerçek veri kopyasında indeks kurulumu, eşzamanlı yük/latency bütçesi ve DB resource limitleri ayrıca açıktır.
+Belge Kabul ve iş kuyruğu da merkezi yetki projeksiyonuyla SQL'de count/limit uygular; 2.000/5.000 aday tavanları kaldırıldı. Yeni UI 30 kayıtlı, kullanıcı/kuyruk/alan/filtre/boyuta bağlı FIFO cursor kullanır; eski API şekilleri ve 100 kayıtlık sayfa boyutu korunur. Yetki iptali/expiry ve DENY sayıları anında daraltır; silinen/taşınan/tamamlanan anchor reddedilir. Aktif lease, INFECTED sürüm, edit DENY ve kapalı alan iş özeti yeniden işleme seçeneğini kapatır. 100k fixture'da 50k kabul ve 4.002 iş; API uyumluluk/gizlilik/cursor; gerçek tarayıcı gezinmesi test edildi. FIFO migration eski belge/iş satırlarını korur. Gmail tarayıcı fallback'i yalnız o alımın belge kimliklerini işler; ilk 100 kabul kaydını taramaz.
+
+**Açık kalan kapsam:** JSON envanter hâlâ eski `visibleDocuments` aday tavanını kullanır; ilişki aday/bağlantı araması kayıt başına guard yükler. Bunlar yeni SQL projeksiyonuna taşınıp kendi sayfalama/export ve 100k kabul testleriyle doğrulanmadan bu bulgu kapanmaz. UI dinamik filtreleri seçilen türün güncel şemasını açıkça pinler; geçmiş şema filtreleri API'de desteklenir, UI'da ayrı geçmiş şema seçimi yoktur. Gerçek veri kopyasında indeks kurulumu, eşzamanlı yük/latency bütçesi ve DB resource limitleri ayrıca açıktır.
 
 Kabul ölçütü: Yetki adaylarını SQL'de daraltan sorgu, cursor pagination, `pg_trgm`/FTS indeksi, metadata/dinamik alan filtreleri ve 100k sentetik belge performans bütçesi.
 
@@ -455,14 +457,14 @@ Uygulanmış migration dosyaları değiştirilmeyecektir.
 
 ### Faz 4 — Ölçek ve intake otomasyonu
 
-- [x] Belge Merkezi için SQL tabanlı yetkili arama, istatistikler, gelişmiş filtreler ve cursor pagination (Kabul/iş/manifest/ilişki ölçeği açık).
+- [x] Belge Merkezi için SQL tabanlı yetkili arama, istatistikler, gelişmiş filtreler ve cursor pagination (manifest/ilişki ölçeği açık).
 - [ ] Gmail server worker veya Pub/Sub; token rotation.
-- [ ] Intake pagination, merkezi yetki, yeniden işleme ve hata kuyruğu (merkezi departman kurulum yetkisi tamamlandı).
-- [x] Belge Merkezi için 100k belge performans ve doğal sorgu planı testi (eşzamanlı production yükü ve diğer listeler açık).
+- [x] Kabul/iş listelerinde SQL yetki, FIFO cursor, arama ve API uyumluluğu; yeniden işleme aktif lease/zararlı dosya koruması (yönlendirme outbox dead-letter replay yönetimi ayrı açık iş).
+- [x] Belge Merkezi için 100k belge performans ve doğal sorgu planı testi; aynı fixture'da 50k kabul/4.002 iş sayfalaması (eşzamanlı production yükü ve manifest/ilişki ölçeği açık).
 
 ### Faz 5 — Production kanıtı
 
-- [x] Temiz yerel veritabanında 21 migration; tür/kod katalogları, belge ilişkileri ve arama indeksleri için izole eski-veri migration testleri (gerçek production veri kopyasında tatbikat açık).
+- [x] Temiz yerel veritabanında 22 migration; tür/kod katalogları, belge ilişkileri, arama/FIFO indeksleri için izole eski-veri migration testleri (gerçek production veri kopyasında tatbikat açık).
 - [ ] Gerçek Nextcloud staging kabul paketi.
 - [ ] Kullanılacaksa gerçek Gmail/OpenAI opt-in smoke.
 - [ ] Backup/restore ve storage reconciliation tatbikatı.
