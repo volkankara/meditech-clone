@@ -250,7 +250,7 @@ Kabul ölçütü:
 
 #### DMS-P0-05 — Gerçek tarayıcı release kapısı bu ortamda çalıştırılmadı
 
-**Durum (2026-10-05): Kısmen tamamlandı.** 29 işlevsel tarayıcı senaryosu ve native üretim CSP testi gerçek Chromium tabanlı Opera motorunda geçti. Yeni owner/department-user akışları üç genişlikte dinamik alan yükleme ve aynı belgeyle yönlendirmeyi, klavye sekmelerini, modal odağını ve mobil taşma kontrolünü doğrular. Kilitli CI Chromium bootstrap tanımlıdır; uzak CI ve bütün uygulama erişilebilirlik kapsamı açık kalır.
+**Durum (2026-10-06): Kısmen tamamlandı.** ERP uyumluluğu sonrası son tam yerel pakette 30 standart ve üç ayrı-worker işlevsel tarayıcı senaryosu ile native üretim CSP testi gerçek Chromium tabanlı Opera motorunda geçti. Yeni owner/department-user akışları üç genişlikte dinamik alan yükleme ve aynı belgeyle yönlendirmeyi, klavye sekmelerini, modal odağını ve mobil taşma kontrolünü doğrular. Kilitli CI Chromium bootstrap tanımlıdır; uzak CI ve bütün uygulama erişilebilirlik kapsamı açık kalır. Daha sonraki arşiv journal değişikliklerinin tam yerel paketi henüz bu kanıta dahil değildir.
 
 13 Playwright testinden hiçbiri Chromium eksikliği nedeniyle davranış aşamasına geçemedi.
 
