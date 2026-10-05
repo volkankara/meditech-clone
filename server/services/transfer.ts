@@ -10,6 +10,7 @@ import { AppError } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
 import { auditEntry } from "./audit.js";
 import { physicalDocumentBytes, requireMountPoint, transferSpaceUsage } from "./documents.js";
+import { assertMoveStorageManifest, assertStorageOperationLease, beginStorageOperation, completeStorageOperation, markStorageWritten, requestStorageRecovery } from "./storage-operations.js";
 
 export type TransferTarget = { id: string; name: string; department: string | null; unit: string | null };
 export type TransferInput = { revision: number; targetSpaceId: string; reason: string };
@@ -48,9 +49,13 @@ export async function transferDocument(storage: DocumentStorage, request: Fastif
   const metadata = { fromSpaceId: space.id, fromSpaceName: space.name, toSpaceId: target.id, toSpaceName: target.name, reason, previousStatus, nextStatus };
   const auditFields = { objectId: document.id, objectName: document.title, userId: subject.userId, metadata, actorRole, documentVersion: document.currentVersion?.sequence ?? null, previousStatus, nextStatus, reason, onBehalfOfUserId };
 
-  await storage.moveDocumentFolder(sourceMount, document.id, targetMount);
+  const operation = await beginStorageOperation({ kind: "MOVE", documentId: document.id, actorId: subject.userId, sourceSpaceId: space.id, targetSpaceId: target.id, sourceMount, targetMount, bytes: totalBytes, expectedRevision: input.revision });
   try {
+    await assertMoveStorageManifest(storage, operation);
+    await storage.moveDocumentFolder(sourceMount, document.id, targetMount);
+    await markStorageWritten(operation);
     await prisma.$transaction(async (tx) => {
+      await assertStorageOperationLease(tx, operation);
       const updated = await tx.document.updateMany({
         where: { id: document.id, revision: input.revision },
         data: { spaceId: target.id, status: nextStatus, assigneeId: null, workflowId: null, workflowStep: 0, revision: { increment: 1 } },
@@ -61,15 +66,14 @@ export async function transferDocument(storage: DocumentStorage, request: Fastif
           data: { documentId: document.id, versionId: document.currentVersionId, action: "TRANSFER", reason, actorId: subject.userId, onBehalfOfUserId, fromStatus: previousStatus, toStatus: nextStatus },
         });
       }
+      await completeStorageOperation(tx, operation);
       await transferSpaceUsage(tx, space.id, target.id, totalBytes);
       await tx.intakeRecord.updateMany({ where: { documentId: document.id }, data: { targetSpaceId: target.id } });
-      await tx.activityLog.create({ data: auditEntry(request, { action: "DOCUMENT_TRANSFERRED", spaceId: space.id, ...auditFields }) });
-      await tx.activityLog.create({ data: auditEntry(request, { action: "DOCUMENT_TRANSFER_RECEIVED", spaceId: target.id, ...auditFields }) });
+      await tx.activityLog.create({ data: auditEntry(request, { action: "DOCUMENT_TRANSFERRED", spaceId: space.id, ...auditFields, metadata: { ...metadata, storageOperationId: operation.id } }) });
+      await tx.activityLog.create({ data: auditEntry(request, { action: "DOCUMENT_TRANSFER_RECEIVED", spaceId: target.id, ...auditFields, metadata: { ...metadata, storageOperationId: operation.id } }) });
     });
   } catch (error) {
-    await storage.moveDocumentFolder(targetMount, document.id, sourceMount).catch((moveError) => {
-      request.log.error({ err: moveError, documentId: document.id }, "document folder could not be moved back after failed transfer");
-    });
+    await requestStorageRecovery(operation, error).catch((recoveryError) => request.log.error({ err: recoveryError, operationId: operation.id }, "transfer recovery intent remains pending after journal update failure"));
     throw error;
   }
   return { status: nextStatus, spaceId: target.id, spaceName: target.name };

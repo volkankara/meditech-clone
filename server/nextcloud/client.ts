@@ -193,18 +193,20 @@ export class NextcloudClient {
     await this.ocs(`/index.php/apps/groupfolders/folders/${folderId}`, { method: "DELETE" }, true);
   }
 
-  async updateGroupFolderQuota(folderId: number, quotaBytes: bigint): Promise<void> {
+  async updateGroupFolderQuota(folderId: number, quotaBytes: bigint, signal?: AbortSignal): Promise<void> {
     await this.ocs(`/index.php/apps/groupfolders/folders/${folderId}/quota`, {
       method: "POST",
+      signal,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ quota: Number(quotaBytes) }),
     }, true);
   }
 
-  async listFiles(mountPoint: string, relativePath = ""): Promise<DavEntry[]> {
+  async listFiles(mountPoint: string, relativePath = "", signal?: AbortSignal): Promise<DavEntry[]> {
     const requestPath = this.groupFolderUrl(mountPoint, relativePath);
     const response = await this.request(requestPath, {
       method: "PROPFIND",
+      signal,
       headers: { Depth: "1", "Content-Type": "application/xml; charset=utf-8" },
       body: `<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop><d:displayname/><d:getcontentlength/><d:getcontenttype/><d:getlastmodified/><d:getetag/><d:resourcetype/><oc:fileid/><oc:permissions/></d:prop></d:propfind>`,
     });
@@ -233,9 +235,10 @@ export class NextcloudClient {
     });
   }
 
-  async getStorageUsage(mountPoint: string): Promise<StorageUsage> {
+  async getStorageUsage(mountPoint: string, signal?: AbortSignal): Promise<StorageUsage> {
     const response = await this.request(this.groupFolderUrl(mountPoint), {
       method: "PROPFIND",
+      signal,
       headers: { Depth: "0", "Content-Type": "application/xml; charset=utf-8" },
       body: `<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:quota-used-bytes/><d:quota-available-bytes/></d:prop></d:propfind>`,
     });
@@ -255,9 +258,9 @@ export class NextcloudClient {
   }
 
   /** Klasör yoksa oluşturur; Nextcloud mevcut klasör için 405 döndürdüğünden bu durum başarı sayılır. */
-  async ensureFolder(mountPoint: string, relativePath: string): Promise<void> {
+  async ensureFolder(mountPoint: string, relativePath: string, signal?: AbortSignal): Promise<void> {
     try {
-      await this.request(this.groupFolderUrl(mountPoint, relativePath), { method: "MKCOL" });
+      await this.request(this.groupFolderUrl(mountPoint, relativePath), { method: "MKCOL", signal });
     } catch (error) {
       if (error instanceof AppError && error.code === "NEXTCLOUD_405") return;
       throw error;
@@ -265,7 +268,7 @@ export class NextcloudClient {
   }
 
   /** Bellekteki küçük/orta boy içeriği tek PUT ile ortak alan klasörüne yazar (Belge Merkezi sürüm dosyaları). */
-  async putFile(mountPoint: string, relativePath: string, body: Buffer, contentType: string): Promise<void> {
+  async putFile(mountPoint: string, relativePath: string, body: Buffer, contentType: string, signal?: AbortSignal): Promise<void> {
     // Reuse the existing streaming request primitive. Buffer subarrays preserve the already-validated
     // bytes without allocating another file-sized Uint8Array and fetch BodyInit copy. Object mode
     // keeps Uint8Array views intact across Readable.toWeb; one 64 KiB chunk bounds its queue.
@@ -277,6 +280,7 @@ export class NextcloudClient {
     try {
       await this.request(this.groupFolderUrl(mountPoint, relativePath), {
         method: "PUT",
+        signal,
         headers: { "Content-Length": String(body.byteLength), "Content-Type": contentType },
         body: stream,
       });
@@ -284,9 +288,10 @@ export class NextcloudClient {
   }
 
   /** Aynı servis hesabının eriştiği iki Team Folder arasında öğe taşır (belge kabul yönlendirmesi). */
-  async moveBetweenMounts(sourceMountPoint: string, sourcePath: string, destinationMountPoint: string, destinationPath: string): Promise<void> {
+  async moveBetweenMounts(sourceMountPoint: string, sourcePath: string, destinationMountPoint: string, destinationPath: string, signal?: AbortSignal): Promise<void> {
     await this.request(this.groupFolderUrl(sourceMountPoint, sourcePath), {
       method: "MOVE",
+      signal,
       headers: {
         Destination: `${this.baseUrl}${this.groupFolderUrl(destinationMountPoint, destinationPath)}`,
         Overwrite: "F",
@@ -304,8 +309,8 @@ export class NextcloudClient {
     });
   }
 
-  async delete(mountPoint: string, relativePath: string): Promise<void> {
-    await this.request(this.groupFolderUrl(mountPoint, relativePath), { method: "DELETE" });
+  async delete(mountPoint: string, relativePath: string, signal?: AbortSignal): Promise<void> {
+    await this.request(this.groupFolderUrl(mountPoint, relativePath), { method: "DELETE", signal });
   }
 
   async downloadFile(mountPoint: string, relativePath: string, signal?: AbortSignal): Promise<Response> {

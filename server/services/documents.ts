@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Prisma, type Document, type DocumentVersion, type SharedSpace } from "@prisma/client";
+import { Prisma, type Document, type DocumentVersion, type SharedSpace, type StorageOperation } from "@prisma/client";
 import type { FastifyRequest } from "fastify";
 import { pendingStatuses, type DocumentStatusValue, type PermissionKey } from "../access/catalog.js";
 import { documentContext, loadDocumentAccess, type DocumentAccess, type DocumentWithVersion } from "../access/guard.js";
@@ -17,6 +17,7 @@ import { auditEntry } from "./audit.js";
 import { assertMetadataSchemaCurrent, resolveDocumentMetadata } from "./document-types.js";
 import { issueDocumentNumber } from "./document-codes.js";
 import { enqueueProcessingFailureNotification } from "./notifications.js";
+import { assertNoActiveStorageOperation, assertStorageOperationLease, beginStorageOperation, completeStorageOperation, markStorageWritten, requestStorageRecovery, reservedStorageBytes } from "./storage-operations.js";
 
 export { auditEntry } from "./audit.js";
 export type { DocumentAccess, DocumentWithVersion } from "../access/guard.js";
@@ -77,12 +78,16 @@ export async function physicalDocumentBytes(documentId: string): Promise<bigint>
 /** Alan kullanımını kota ve negatif sayaç sınırları içinde tek SQL ifadesiyle atomik değiştirir. */
 export async function adjustSpaceUsage(tx: Prisma.TransactionClient, spaceId: string, delta: bigint): Promise<void> {
   if (delta === 0n) return;
+  // Admission and commit share the space lock. Other durable DMS reservations cannot be consumed
+  // by this writer; its own receipt has already transitioned to COMMITTED in the same transaction.
+  await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "SharedSpace" WHERE "id" = ${spaceId}::uuid FOR UPDATE`);
+  const reserved = await reservedStorageBytes(tx, spaceId);
   const changed = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
     UPDATE "SharedSpace"
        SET "usedBytes" = "usedBytes" + ${delta}
      WHERE "id" = ${spaceId}::uuid
        AND "usedBytes" + ${delta} >= 0
-       AND "usedBytes" + ${delta} <= "quotaBytes"
+       AND "usedBytes" + ${delta} + ${reserved} <= "quotaBytes"
     RETURNING "id"
   `);
   if (changed.length) return;
@@ -107,7 +112,7 @@ export async function transferSpaceUsage(tx: Prisma.TransactionClient, sourceSpa
   const target = spaces.find((space) => space.id === targetSpaceId);
   if (!source || !target) throw new AppError(404, "SPACE_NOT_FOUND", "Kaynak veya hedef ortak alan bulunamadı.");
   if (source.usedBytes < bytes) throw new AppError(409, "SPACE_USAGE_INCONSISTENT", "Kaynak alan kullanım sayacı fiziksel dosya miktarıyla tutarlı değil.");
-  if (target.usedBytes + bytes > target.quotaBytes) throw new AppError(422, "SPACE_QUOTA_EXCEEDED", "Hedef alanın kullanılabilir alanı yetersiz.");
+  if (target.usedBytes + bytes + await reservedStorageBytes(tx, targetSpaceId) > target.quotaBytes) throw new AppError(422, "SPACE_QUOTA_EXCEEDED", "Hedef alanın kullanılabilir alanı yetersiz.");
   await tx.sharedSpace.update({ where: { id: sourceSpaceId }, data: { usedBytes: { decrement: bytes } } });
   await tx.sharedSpace.update({ where: { id: targetSpaceId }, data: { usedBytes: { increment: bytes } } });
 }
@@ -206,10 +211,13 @@ export async function createDocument(storage: DocumentStorage, input: CreateDocu
   });
   const versionId = randomUUID();
   const storagePath = documentStoragePath(documentId, versionId, file.filename);
-  await storage.put(mountPoint, storagePath, file.bytes, file.mime);
+  const operation = await beginStorageOperation({ kind: "PUT", documentId, actorId: userId, targetSpaceId: space.id, targetMount: mountPoint, storagePath, versionId, bytes: BigInt(file.size) });
 
   try {
+    await storage.put(mountPoint, storagePath, file.bytes, file.mime);
+    await markStorageWritten(operation);
     await prisma.$transaction(async (tx) => {
+      await assertStorageOperationLease(tx, operation);
       await assertMetadataSchemaCurrent(tx, resolved);
       const issued = await issueDocumentNumber(tx, { metadata, documentId, userId, systemAdmin: request.auth?.role === "SYSTEM_ADMIN", spaceDepartment: space.department });
       const number = issued.number;
@@ -236,6 +244,7 @@ export async function createDocument(storage: DocumentStorage, input: CreateDocu
       });
       await tx.document.update({ where: { id: documentId }, data: { currentVersionId: versionId } });
       await tx.documentJob.create({ data: { versionId } });
+      await completeStorageOperation(tx, operation);
       await adjustSpaceUsage(tx, space.id, BigInt(file.size));
       if (space.kind === "INTAKE") {
         await tx.intakeRecord.create({ data: { documentId, sourceSpaceId: space.id, source: input.source ?? "UPLOAD", status: "PENDING" } });
@@ -247,7 +256,7 @@ export async function createDocument(storage: DocumentStorage, input: CreateDocu
           objectName: metadata.title,
           spaceId: space.id,
           userId,
-          metadata: { number, numbering: { schemaId: issued.schemaId, kind: issued.kind, sequence: issued.sequence }, type: metadata.type, filename: file.filename, size: file.size, sha256: file.sha256, source: input.source ?? "UPLOAD", duplicateOf: duplicate?.id ?? null, confidentiality: metadata.confidentiality },
+          metadata: { storageOperationId: operation.id, number, numbering: { schemaId: issued.schemaId, kind: issued.kind, sequence: issued.sequence }, type: metadata.type, filename: file.filename, size: file.size, sha256: file.sha256, source: input.source ?? "UPLOAD", duplicateOf: duplicate?.id ?? null, confidentiality: metadata.confidentiality },
           reason: issued.reason || null,
           actorRole: input.actorRole ?? null,
           documentVersion: 1,
@@ -256,7 +265,7 @@ export async function createDocument(storage: DocumentStorage, input: CreateDocu
       });
     });
   } catch (error) {
-    await storage.delete(mountPoint, storagePath).catch(() => undefined);
+    await requestStorageRecovery(operation, error).catch((recoveryError) => request.log.error({ err: recoveryError, operationId: operation.id }, "storage recovery intent remains pending after journal update failure"));
     if (isUniqueViolation(error)) throw numberConflict();
     throw error;
   }
@@ -284,6 +293,8 @@ type AppendVersionInput = {
   allowApproved?: boolean;
   governed?: boolean;
   scanner?: MalwareScanner;
+  /** Intake MOVE owns the physical operation; its copy-version/domain commit consumes this receipt. */
+  storageOperation?: StorageOperation;
   extend?: (tx: Prisma.TransactionClient, versionId: string) => Promise<void>;
 };
 
@@ -324,15 +335,23 @@ export async function appendVersion(storage: DocumentStorage, input: AppendVersi
   }
   const scan = uploaded ? await input.scanner!.assertClean(uploaded.bytes) : null;
   const storagePath = uploaded ? documentStoragePath(document.id, versionId, uploaded.filename) : content.kind === "copy" ? content.source.storagePath : "";
+  let operation = input.storageOperation;
   if (uploaded) {
     if (space.usedBytes + BigInt(uploaded.bytes.length) > space.quotaBytes) {
       throw new AppError(422, "SPACE_QUOTA_EXCEEDED", "Ortak alanın kullanılabilir alanı yetersiz.");
     }
-    await storage.put(mountPoint, storagePath, uploaded.bytes, uploaded.mime);
+    operation = await beginStorageOperation({ kind: "PUT", documentId: document.id, actorId: userId, targetSpaceId: space.id, targetMount: mountPoint, storagePath, versionId, bytes: BigInt(uploaded.bytes.length), expectedRevision });
   }
 
   try {
+    if (uploaded) {
+      await storage.put(mountPoint, storagePath, uploaded.bytes, uploaded.mime);
+      await markStorageWritten(operation!);
+    }
     const sequence = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "Document" WHERE "id" = ${document.id}::uuid FOR UPDATE`);
+      await assertNoActiveStorageOperation(tx, document.id, operation?.id);
+      if (operation) await assertStorageOperationLease(tx, operation);
       await assertMetadataSchemaCurrent(tx, resolved);
       const issued = await issueDocumentNumber(tx, {
         metadata, documentId: document.id, userId, systemAdmin: request.auth?.role === "SYSTEM_ADMIN", spaceDepartment: space.department, existing: document,
@@ -395,6 +414,7 @@ export async function appendVersion(storage: DocumentStorage, input: AppendVersi
       } else {
         await tx.documentJob.create({ data: { versionId } });
       }
+      if (operation) await completeStorageOperation(tx, operation);
       if (uploaded) {
         await adjustSpaceUsage(tx, space.id, BigInt(uploaded.bytes.length));
       }
@@ -405,7 +425,7 @@ export async function appendVersion(storage: DocumentStorage, input: AppendVersi
           objectName: metadata.title,
           spaceId: input.documentPatch?.spaceId ?? space.id,
           userId,
-          metadata: { ...(input.audit.metadata && typeof input.audit.metadata === "object" && !Array.isArray(input.audit.metadata) ? input.audit.metadata : {}), sequence: nextSequence, versionId, typeSchemaId: resolved.schema.id, numbering: { schemaId: issued.schemaId, kind: issued.kind, sequence: issued.sequence }, changes: metadataAuditDiff(documentMetadataOf(document), numberedMetadata), dynamicChanges: dynamicMetadataAuditDiff(document.dynamicMetadata, metadata.dynamicMetadata, resolved.fields, resolved.previousFields) },
+          metadata: { ...(input.audit.metadata && typeof input.audit.metadata === "object" && !Array.isArray(input.audit.metadata) ? input.audit.metadata : {}), ...(operation ? { storageOperationId: operation.id } : {}), sequence: nextSequence, versionId, typeSchemaId: resolved.schema.id, numbering: { schemaId: issued.schemaId, kind: issued.kind, sequence: issued.sequence }, changes: metadataAuditDiff(documentMetadataOf(document), numberedMetadata), dynamicChanges: dynamicMetadataAuditDiff(document.dynamicMetadata, metadata.dynamicMetadata, resolved.fields, resolved.previousFields) },
           actorRole: input.audit.actorRole ?? null,
           documentVersion: nextSequence,
           previousStatus: document.status,
@@ -419,7 +439,7 @@ export async function appendVersion(storage: DocumentStorage, input: AppendVersi
     });
     return { versionId, sequence };
   } catch (error) {
-    if (uploaded) await storage.delete(mountPoint, storagePath).catch(() => undefined);
+    if (operation) await requestStorageRecovery(operation, error).catch((recoveryError) => request.log.error({ err: recoveryError, operationId: operation.id }, "storage recovery intent remains pending after journal update failure"));
     if (isUniqueViolation(error)) throw numberConflict();
     throw error;
   }

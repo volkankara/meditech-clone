@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { SharedSpace } from "@prisma/client";
+import { Prisma, type SharedSpace } from "@prisma/client";
 import type { FastifyRequest } from "fastify";
 import { confidentialityRank, confidentialPermissionThreshold } from "../access/catalog.js";
 import type { AppConfig } from "../config.js";
@@ -20,6 +20,8 @@ import { appendVersion, auditEntry, createDocument, getDocumentAccess, physicalD
 import { getEffectiveSystemSettings } from "./settings.js";
 import { documentTypeCatalogue, resolveDocumentMetadata } from "./document-types.js";
 import { assertSpaceAllowance, getSpaceAllowance, provisionSpace } from "./spaces.js";
+import { assertMoveStorageManifest, beginStorageOperation, markStorageWritten, requestStorageRecovery } from "./storage-operations.js";
+import { storageWriteDeadlineMs } from "../dms/storage-operations.js";
 
 /** Çalışan kişisel alanı için varsayılan kota; kalan kullanıcı kotasıyla sınırlanır. */
 const personalSpaceQuotaBytes = 2n * 1024n ** 3n;
@@ -201,6 +203,14 @@ export async function setupDepartments(
 }
 
 type RoutingChoice = { targetSpaceId: string; type: string };
+export type RoutingLeaseContext = { outboxId: string; leaseToken: string; signal?: AbortSignal };
+
+async function assertRoutingLease(tx: Prisma.TransactionClient, context?: RoutingLeaseContext): Promise<void> {
+  context?.signal?.throwIfAborted();
+  if (!context) return;
+  const rows = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`UPDATE "DmsOutbox" SET "leaseToken" = "leaseToken" WHERE "id" = ${context.outboxId}::uuid AND "status" = 'PROCESSING' AND "leaseToken" = ${context.leaseToken}::uuid AND "leaseUntil" > timezone('utc', now()) RETURNING "id"`);
+  if (!rows.length) throw new AppError(409, "INTAKE_ROUTING_LEASE_LOST", "Belge kabul yönlendirmesinin çalışma hakkı değişti.");
+}
 export type RoutingResult =
   | { status: "not_intake" }
   | { status: "manual"; reason: string }
@@ -216,7 +226,12 @@ export type RoutingResult =
  * otomatik kurallar kişisel alanlara veya kabul alanlarına yönlendirmez. Dosyalar hedef alanın Nextcloud
  * klasörüne taşınır ve yeni üstveri sürümü oluşturulur.
  */
-export async function classifyAndRoute(storage: DocumentStorage, config: AppConfig, request: FastifyRequest, userId: string, documentId: string, choice?: RoutingChoice): Promise<RoutingResult> {
+export async function classifyAndRoute(storage: DocumentStorage, config: AppConfig, request: FastifyRequest, userId: string, documentId: string, choice?: RoutingChoice, context?: RoutingLeaseContext): Promise<RoutingResult> {
+  context?.signal?.throwIfAborted();
+  const updateRoutingRecord = (data: Prisma.IntakeRecordUpdateInput) => prisma.$transaction(async (tx) => {
+    await assertRoutingLease(tx, context);
+    return tx.intakeRecord.update({ where: { documentId }, data });
+  });
   const access = await getDocumentAccess(documentId, userId, Permission.EDIT);
   const { document, space } = access;
   if (space.kind !== "INTAKE") return { status: "not_intake" };
@@ -278,10 +293,9 @@ export async function classifyAndRoute(storage: DocumentStorage, config: AppConf
     ? `${prediction.reason} Yapay zekâ "${suggested.name}" alanını önerdi, kural "${rule.targetSpace.name}" diyor; kontrol gerekli.`
     : prediction.reason;
   const recordData = { predictedType: prediction.type, confidence: prediction.confidence, reason: reason.slice(0, 500), classifier: prediction.classifier, status: "NEEDS_REVIEW" as const, targetSpaceId: target?.id ?? null };
-  await prisma.intakeRecord.upsert({
-    where: { documentId },
-    create: { documentId, sourceSpaceId: space.id, ...recordData },
-    update: recordData,
+  await prisma.$transaction(async (tx) => {
+    await assertRoutingLease(tx, context);
+    await tx.intakeRecord.upsert({ where: { documentId }, create: { documentId, sourceSpaceId: space.id, ...recordData }, update: recordData });
   });
   if (!allowed || !target) return { status: "needs_review", ...prediction };
 
@@ -295,28 +309,34 @@ export async function classifyAndRoute(storage: DocumentStorage, config: AppConf
     if (choice) throw error;
     if (!(error instanceof AppError)) throw error;
     const reason = "Belge türünün zorunlu bilgilerini belge detayından doldurun; otomatik yönlendirme yapılmadı.";
-    await prisma.intakeRecord.update({ where: { documentId }, data: { reason, status: "NEEDS_REVIEW" } });
+    await updateRoutingRecord({ reason, status: "NEEDS_REVIEW" });
     return { status: "needs_review", ...prediction, reason };
   }
 
   const duplicate = await prisma.document.findFirst({ where: { spaceId: target.id, number: document.number }, select: { id: true } });
   if (duplicate) {
     if (choice) throw new AppError(409, "INTAKE_NUMBER_CONFLICT", "Hedef alanda bu belge numarası kullanılıyor.");
-    await prisma.intakeRecord.update({ where: { documentId }, data: { reason: "Hedef alanda belge numarası çakışması var." } });
+    await updateRoutingRecord({ reason: "Hedef alanda belge numarası çakışması var." });
     return { status: "needs_review", ...prediction, reason: "Hedef alanda belge numarası çakışması var." };
   }
   const totalBytes = await physicalDocumentBytes(documentId);
   if (target.usedBytes + totalBytes > target.quotaBytes) {
     if (choice) throw new AppError(422, "SPACE_QUOTA_EXCEEDED", "Hedef alanın kullanılabilir alanı yetersiz.");
-    await prisma.intakeRecord.update({ where: { documentId }, data: { reason: "Hedef alanın kotası yetersiz." } });
+    await updateRoutingRecord({ reason: "Hedef alanın kotası yetersiz." });
     return { status: "needs_review", ...prediction, reason: "Hedef alanın kotası yetersiz." };
   }
 
   const sourceMount = requireMountPoint(space);
   const targetMount = requireMountPoint(target);
   const targetSpace = target;
-  await storage.moveDocumentFolder(sourceMount, document.id, targetMount);
+  await prisma.$transaction((tx) => assertRoutingLease(tx, context));
+  const operation = await beginStorageOperation({ kind: "MOVE", documentId: document.id, actorId: userId, sourceSpaceId: space.id, targetSpaceId: targetSpace.id, sourceMount, targetMount, bytes: totalBytes, expectedRevision: document.revision });
   try {
+    const signal = context?.signal ? AbortSignal.any([context.signal, AbortSignal.timeout(storageWriteDeadlineMs)]) : AbortSignal.timeout(storageWriteDeadlineMs);
+    signal.throwIfAborted();
+    await assertMoveStorageManifest(storage, operation, signal);
+    await storage.moveDocumentFolder(sourceMount, document.id, targetMount, signal);
+    await markStorageWritten(operation);
     const result = await appendVersion(storage, {
       request,
       userId,
@@ -324,10 +344,12 @@ export async function classifyAndRoute(storage: DocumentStorage, config: AppConf
       space,
       expectedRevision: document.revision,
       content: { kind: "copy", source: version },
+      storageOperation: operation,
       metadata: routedMetadata,
       documentPatch: { spaceId: targetSpace.id, type },
       audit: { action: choice ? "DOCUMENT_ROUTED_MANUALLY" : "DOCUMENT_ROUTED_AUTOMATICALLY", metadata: { fromSpaceId: space.id, toSpaceId: targetSpace.id, type, confidence: prediction.confidence } },
       extend: async (tx) => {
+        await assertRoutingLease(tx, context);
         await tx.intakeRecord.update({ where: { documentId }, data: { status: "ROUTED", targetSpaceId: targetSpace.id } });
         await transferSpaceUsage(tx, space.id, targetSpace.id, totalBytes);
         await tx.activityLog.create({
@@ -337,9 +359,7 @@ export async function classifyAndRoute(storage: DocumentStorage, config: AppConf
     });
     return { status: "routed", type, targetSpaceId: targetSpace.id, versionId: result.versionId };
   } catch (error) {
-    await storage.moveDocumentFolder(targetMount, document.id, sourceMount).catch((moveError) => {
-      request.log.error({ err: moveError, documentId }, "document folder could not be moved back after failed routing");
-    });
+    await requestStorageRecovery(operation, error).catch((recoveryError) => request.log.error({ err: recoveryError, operationId: operation.id }, "intake recovery intent remains pending after journal update failure"));
     throw error;
   }
 }

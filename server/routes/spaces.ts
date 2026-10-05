@@ -10,6 +10,7 @@ import { writeAudit } from "../services/audit.js";
 import { ensurePersonalSpace } from "../services/intake.js";
 import { assertSpaceAllowance, getSpaceAllowance, provisionSpace, reconcileSpace, serializeSpaceAccess } from "../services/spaces.js";
 import { requireAuth, requireCsrf } from "../services/auth.js";
+import { hasActiveSpaceStorage, lockStorageSpaces } from "../services/storage-operations.js";
 
 const spaceParams = z.object({ id: z.string().uuid() });
 const createSpaceSchema = z.object({
@@ -130,9 +131,18 @@ export async function spaceRoutes(app: FastifyInstance, config: AppConfig, nextc
         throw new AppError(422, "QUOTA_EXCEEDED", "Yeni alan kotası kullanıcı kotanızın kalan kısmını aşıyor.", { fields: { quotaBytes: ["Diğer ortak alanlara ayrılan kotayı düşürün veya daha düşük bir değer girin."] } });
       }
       if (current.nextcloudFolderId === null) throw new AppError(409, "SPACE_NOT_PROVISIONED", "Ortak alan dosya servisine henüz bağlanmadı.");
-      await nextcloud.updateGroupFolderQuota(current.nextcloudFolderId, body.quotaBytes);
     }
-    const updated = await prisma.sharedSpace.update({ where: { id }, data: body });
+    const updated = await prisma.$transaction(async (tx) => {
+      const [locked] = await lockStorageSpaces(tx, [id]);
+      if (!locked || locked.deletedAt || locked.closedAt) throw new AppError(409, "SPACE_CLOSED", "Ortak alan kapalıdır.");
+      if (body.quotaBytes !== undefined && body.quotaBytes !== locked.quotaBytes) {
+        if (await hasActiveSpaceStorage(tx, id) || await tx.uploadSession.count({ where: { spaceId: id, status: { in: ["PENDING", "UPLOADING", "PAUSED"] } } })) throw new AppError(409, "SPACE_STORAGE_BUSY", "Dosya işlemi veya kurtarma sürerken alan kotası değiştirilemez.");
+        if (body.quotaBytes < locked.usedBytes) throw new AppError(422, "QUOTA_BELOW_USAGE", "Kota, kullanılan alan miktarından düşük olamaz.");
+        if (locked.nextcloudFolderId === null) throw new AppError(409, "SPACE_NOT_PROVISIONED", "Ortak alan dosya servisine henüz bağlanmadı.");
+        await nextcloud.updateGroupFolderQuota(locked.nextcloudFolderId, body.quotaBytes, AbortSignal.timeout(30_000));
+      }
+      return tx.sharedSpace.update({ where: { id }, data: body });
+    }, { timeout: 35_000 });
     await writeAudit(request, {
       spaceId: id,
       action: "SPACE_UPDATED",
@@ -204,8 +214,16 @@ export async function spaceRoutes(app: FastifyInstance, config: AppConfig, nextc
     const { id } = spaceParams.parse(request.params);
     const { space } = await getSpaceAccess(id, request.auth!.userId);
     if (space.closedAt) throw new AppError(409, "SPACE_CLOSED", "Kapalı ortak alanın depolama kullanımı yenilenemez.");
-    const usage = await nextcloud.getStorageUsage(space.nextcloudMountPoint!);
-    const updated = await prisma.sharedSpace.update({ where: { id }, data: { usedBytes: usage.usedBytes } });
+    const pending = await hasActiveSpaceStorage(prisma, id);
+    const usage = pending ? null : await nextcloud.getStorageUsage(space.nextcloudMountPoint!, AbortSignal.timeout(30_000));
+    const updated = await prisma.$transaction(async (tx) => {
+      const [current] = await lockStorageSpaces(tx, [id]);
+      if (!current) throw new AppError(404, "SPACE_NOT_FOUND", "Ortak alan bulunamadı.");
+      // A physical listing includes uncommitted PUT/MOVE bytes. Preserve the committed counter
+      // until recovery finishes, and discard any listing older than an intervening SQL write.
+      if (!usage || current.updatedAt.getTime() !== space.updatedAt.getTime() || await hasActiveSpaceStorage(tx, id)) return current;
+      return tx.sharedSpace.update({ where: { id }, data: { usedBytes: usage.usedBytes } });
+    });
     const usagePercent = updated.quotaBytes > 0n ? Math.min(100, Number((updated.usedBytes * 10_000n) / updated.quotaBytes) / 100) : 0;
     return {
       usedBytes: updated.usedBytes.toString(),

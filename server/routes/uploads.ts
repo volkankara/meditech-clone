@@ -13,6 +13,7 @@ import { requireSpacePermission } from "../services/access.js";
 import { writeAudit } from "../services/audit.js";
 import { getEffectiveSystemSettings } from "../services/settings.js";
 import { requireAuth, requireCsrf } from "../services/auth.js";
+import { assertStorageCapacity, lockStorageSpaces } from "../services/storage-operations.js";
 
 const createUploadSchema = z.object({
   spaceId: z.string().uuid(),
@@ -72,20 +73,16 @@ export async function uploadRoutes(app: FastifyInstance, config: AppConfig, next
       throw new AppError(429, "UPLOAD_CONCURRENCY_LIMIT", `Aynı anda en fazla ${settings.maxConcurrentUploads} yükleme sürdürebilirsiniz. Devam eden bir yüklemeyi tamamlayın veya iptal edin.`);
     }
 
-    const activeBytes = await prisma.uploadSession.aggregate({
-      where: { spaceId: body.spaceId, status: { in: ["PENDING", "UPLOADING", "PAUSED"] } },
-      _sum: { fileSize: true },
-    });
-    if (access.space.usedBytes + (activeBytes._sum.fileSize ?? 0n) + body.fileSize > access.space.quotaBytes) {
-      throw new AppError(422, "SPACE_QUOTA_EXCEEDED", "Ortak alanın kullanılabilir alanı yetersiz.");
-    }
-
     const existingEntries = await nextcloud.listFiles(access.space.nextcloudMountPoint!, directory);
     if (existingEntries.some((entry) => entry.name.normalize("NFC") === body.filename.normalize("NFC")) && body.conflictStrategy === "FAIL") {
       throw conflict("FILE_EXISTS", "Bu dosya zaten mevcut.", { options: ["REPLACE", "RENAME", "CANCEL"] });
     }
 
-    const upload = await prisma.uploadSession.create({
+    const upload = await prisma.$transaction(async (tx) => {
+      const [current] = await lockStorageSpaces(tx, [body.spaceId]);
+      if (!current || current.closedAt || current.deletedAt) throw new AppError(409, "SPACE_CLOSED", "Ortak alan kapalıdır.");
+      await assertStorageCapacity(tx, current, body.fileSize);
+      return tx.uploadSession.create({
       data: {
         userId: auth.userId,
         spaceId: body.spaceId,
@@ -98,6 +95,7 @@ export async function uploadRoutes(app: FastifyInstance, config: AppConfig, next
         chunkSize: config.UPLOAD_CHUNK_SIZE_BYTES,
         expiresAt: new Date(Date.now() + 23 * 60 * 60_000),
       },
+      });
     });
     try {
       await nextcloud.createUpload(upload.nextcloudUploadId, access.space.nextcloudMountPoint!, targetPath);
@@ -148,13 +146,17 @@ export async function uploadRoutes(app: FastifyInstance, config: AppConfig, next
     const upload = await prisma.uploadSession.findFirst({ where: { id, userId: auth.userId }, include: { space: true } });
     if (!upload) throw notFound("Upload oturumu bulunamadı.");
     await requireSpacePermission(upload.spaceId, auth.userId, Permission.UPLOAD);
+    if (upload.status === "COMPLETED") return reply.code(204).send();
+    if (upload.status !== "UPLOADING") throw conflict("UPLOAD_NOT_ACTIVE", "Upload şu anda aktif değil.");
     if (upload.uploadedBytes !== upload.fileSize) throw conflict("UPLOAD_INCOMPLETE", "Dosyanın tüm parçaları henüz yüklenmedi.");
     await nextcloud.finishUpload(upload.nextcloudUploadId, upload.fileSize, upload.space.nextcloudMountPoint!, upload.targetPath, upload.lastModified, true);
-    await prisma.$transaction([
-      prisma.uploadSession.update({ where: { id }, data: { status: "COMPLETED", completedAt: new Date() } }),
-      prisma.sharedSpace.update({ where: { id: upload.spaceId }, data: { usedBytes: { increment: upload.fileSize } } }),
-      prisma.activityLog.create({ data: { userId: auth.userId, spaceId: upload.spaceId, action: "FILE_UPLOADED", objectType: "file", objectId: upload.id, objectName: upload.filename, ipAddress: request.ip, requestId: request.id, metadata: { size: upload.fileSize.toString() } } }),
-    ]);
+    await prisma.$transaction(async (tx) => {
+      await lockStorageSpaces(tx, [upload.spaceId]);
+      const completed = await tx.uploadSession.updateMany({ where: { id, status: { not: "COMPLETED" } }, data: { status: "COMPLETED", completedAt: new Date() } });
+      if (!completed.count) return;
+      await tx.sharedSpace.update({ where: { id: upload.spaceId }, data: { usedBytes: { increment: upload.fileSize } } });
+      await tx.activityLog.create({ data: { userId: auth.userId, spaceId: upload.spaceId, action: "FILE_UPLOADED", objectType: "file", objectId: upload.id, objectName: upload.filename, ipAddress: request.ip, requestId: request.id, metadata: { size: upload.fileSize.toString() } } });
+    });
     return reply.code(204).send();
   });
 
@@ -173,7 +175,13 @@ export async function uploadRoutes(app: FastifyInstance, config: AppConfig, next
     const upload = await prisma.uploadSession.findFirst({ where: { id, userId: request.auth!.userId } });
     if (!upload) throw notFound("Upload oturumu bulunamadı.");
     if (upload.expiresAt <= new Date()) throw new AppError(410, "UPLOAD_EXPIRED", "Upload oturumunun süresi doldu.");
-    const active = await prisma.uploadSession.update({ where: { id }, data: { status: "UPLOADING" } });
+    if (!["PENDING", "UPLOADING", "PAUSED", "FAILED"].includes(upload.status)) throw conflict("UPLOAD_NOT_ACTIVE", "Upload tekrar başlatılamaz.");
+    const active = await prisma.$transaction(async (tx) => {
+      const [space] = await lockStorageSpaces(tx, [upload.spaceId]);
+      if (!space || space.closedAt || space.deletedAt) throw new AppError(409, "SPACE_CLOSED", "Ortak alan kapalıdır.");
+      await assertStorageCapacity(tx, space, upload.fileSize, id);
+      return tx.uploadSession.update({ where: { id }, data: { status: "UPLOADING" } });
+    });
     await writeAudit(request, { spaceId: upload.spaceId, action: "UPLOAD_RESUMED", objectType: "upload", objectId: id, objectName: upload.filename, metadata: { uploadedBytes: active.uploadedBytes.toString() } });
     return { status: active.status, uploadedBytes: active.uploadedBytes.toString(), nextChunk: active.nextChunk };
   });

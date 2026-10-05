@@ -2,6 +2,7 @@ import { AppError } from "../lib/errors.js";
 import { safePathSegments } from "../lib/path.js";
 import type { NextcloudClient } from "../nextcloud/client.js";
 import { sanitizeDocumentFilename } from "./files.js";
+import { storageWriteDeadlineMs } from "./storage-operations.js";
 
 /**
  * Belge Merkezi dosyaları ortak alanın Nextcloud Team Folder'ı içinde ayrılmış bir sistem klasöründe tutulur.
@@ -36,23 +37,23 @@ export function documentStoragePath(documentId: string, versionId: string, filen
 export class DocumentStorage {
   constructor(private readonly nextcloud: NextcloudClient) {}
 
-  async put(mountPoint: string, storagePath: string, bytes: Buffer, contentType: string): Promise<void> {
+  async put(mountPoint: string, storagePath: string, bytes: Buffer, contentType: string, signal = AbortSignal.timeout(storageWriteDeadlineMs)): Promise<void> {
     const segments = safePathSegments(storagePath);
     if (segments.length !== 3 || segments[0] !== documentRootFolder) {
       throw new AppError(500, "DOCUMENT_STORAGE_PATH_INVALID", "Belge depolama yolu beklenen biçimde değil.");
     }
-    await this.nextcloud.ensureFolder(mountPoint, documentRootFolder);
-    await this.nextcloud.ensureFolder(mountPoint, `${segments[0]}/${segments[1]}`);
-    await this.nextcloud.putFile(mountPoint, storagePath, bytes, contentType);
+    await this.nextcloud.ensureFolder(mountPoint, documentRootFolder, signal);
+    await this.nextcloud.ensureFolder(mountPoint, `${segments[0]}/${segments[1]}`, signal);
+    await this.nextcloud.putFile(mountPoint, storagePath, bytes, contentType, signal);
   }
 
   async get(mountPoint: string, storagePath: string, signal?: AbortSignal): Promise<Response> {
     return this.nextcloud.downloadFile(mountPoint, storagePath, signal);
   }
 
-  async delete(mountPoint: string, storagePath: string): Promise<void> {
+  async delete(mountPoint: string, storagePath: string, signal = AbortSignal.timeout(storageWriteDeadlineMs)): Promise<void> {
     try {
-      await this.nextcloud.delete(mountPoint, storagePath);
+      await this.nextcloud.delete(mountPoint, storagePath, signal);
     } catch (error) {
       if (error instanceof AppError && error.code === "NEXTCLOUD_404") return;
       throw error;
@@ -60,8 +61,18 @@ export class DocumentStorage {
   }
 
   /** Belgenin tüm sürüm dosyalarını başka bir ortak alanın klasörüne taşır (belge kabul yönlendirmesi). */
-  async moveDocumentFolder(sourceMountPoint: string, documentId: string, targetMountPoint: string): Promise<void> {
-    await this.nextcloud.ensureFolder(targetMountPoint, documentRootFolder);
-    await this.nextcloud.moveBetweenMounts(sourceMountPoint, documentFolderPath(documentId), targetMountPoint, documentFolderPath(documentId));
+  async moveDocumentFolder(sourceMountPoint: string, documentId: string, targetMountPoint: string, signal = AbortSignal.timeout(storageWriteDeadlineMs)): Promise<void> {
+    await this.nextcloud.ensureFolder(targetMountPoint, documentRootFolder, signal);
+    await this.nextcloud.moveBetweenMounts(sourceMountPoint, documentFolderPath(documentId), targetMountPoint, documentFolderPath(documentId), signal);
+  }
+
+  async folderExists(mountPoint: string, documentId: string, signal = AbortSignal.timeout(storageWriteDeadlineMs)): Promise<boolean> {
+    try { await this.nextcloud.listFiles(mountPoint, documentFolderPath(documentId), signal); return true; }
+    catch (error) { if (error instanceof AppError && error.code === "NEXTCLOUD_404") return false; throw error; }
+  }
+
+  async listDocumentFiles(mountPoint: string, documentId: string, signal = AbortSignal.timeout(storageWriteDeadlineMs)) {
+    try { return await this.nextcloud.listFiles(mountPoint, documentFolderPath(documentId), signal); }
+    catch (error) { if (error instanceof AppError && error.code === "NEXTCLOUD_404") return []; throw error; }
   }
 }
