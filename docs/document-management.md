@@ -113,6 +113,23 @@ Bildirim bir erişim izni değildir: teslimat ve liste/sayaç her seferinde gün
 
 Ayrı DMS worker'ı mevcut outbox'ı en fazla 50 alıcılık atomik partilerde teslim eder; olay/kullanıcı tekilliği tekrar bildirimi engeller. Geçerlilik tarihi hatırlatması UTC bugün ile yedi gün sonrası arasında tarih başına bir kez oluşturulur; bu hatırlatma saklama süresi veya imha kararı değildir. Portal görünürken 30 saniyelik sorgu ve odağa dönüş yenilemesi vardır. Worker'ın uzun dosya işi bildirim teslimatını geciktirebilir; kesin teslimat süresi garantisi verilmez. İşletim koşulları [production belgesinde](production.md#uygulama-içi-bildirim-işletimi) açıklanır.
 
+## Saklama politikaları ve aday değerlendirmesi
+
+Belge Merkezi'ndeki **Saklama politikalarını yönet** ekranı yalnız sistem yöneticisine açıktır. Tür başına bir politika tanımlanır; süre kurum tarafından gün olarak girilir, başlangıç ölçütü oluşturma, belge kabul, yayın veya belge tarihinden seçilir. Süresiz saklama da seçilebilir. Yeni politika başlangıçta kapalıdır; eski belgeye otomatik politika veya tahmini süre atanmaz. Gerekli farklı onaylayan sayısı 2–5 arasında tanımlanır, fakat bu sayı tek başına bir imha onayı veya çalışan imha süreci değildir.
+
+Her kayıt immutable politika sürümü oluşturur. Alan sahibi belge detayındaki **Saklama** sekmesinden etkin, türü eşleşen güncel politika sürümünü gerekçeyle bağlar. Bağlama mevcut belge revision'ını artırır ve denetim izine yazılır; dosya sürümü, onaylı pointer veya kota değiştirilmez. Başlangıç tarihi bağlama anında UTC gün olarak sabitlenir. Eksik/geçersiz tarih süreyi başlatmaz; belge kabul/yayın tarihi sonradan oluşursa alan sahibi yeniden değerlendirmelidir. Politika revizyonu, kapatma veya belge metadata değişikliği mevcut bağlantıyı sessizce yenilemez.
+
+**Saklama aday raporu** yalnız kullanıcının güncel erişebildiği belgeleri 30 kayıtlık cursor sayfalarında değerlendirir. Saklama kilidi önce gelir; kalıcı saklama, eksik başlangıç, tür değişikliği, sürenin dolmaması, aktif belge/iş akışı, bekleyen dosya işi ve kapalı alan ayrı nedenlerle gösterilir. Süresi dolmuş arşiv/iptal belgesi “İmha incelemesine aday — silinmez” olarak görünür. Aday olmak silme kararı değildir. Hold altındaki veya kapalı alandaki belgeye politika değişikliği yapılamaz; sistem yöneticisinin katalog yetkisi özel belgeye erişim vermez.
+
+| Uç | Açıklama |
+|---|---|
+| `GET /api/dms/retention-policies` | Etkin türlerin etkin politika kataloğu |
+| `GET/POST /api/admin/dms/retention-policies` · `POST /:id` | Yönetici kataloğu, yeni politika ve revision koşullu yeni sürüm |
+| `GET/POST /api/dms/documents/:id/retention` | Yetkili değerlendirme ve alan sahibinin gerekçeli bağlantısı |
+| `GET /api/dms/retention/dry-run?space&type&after` | Güncel erişime bağlı salt okunur aday raporu |
+
+Bu aşamada **fiziksel imha kapalıdır ve açılabilecek bir silme yürütücüsü yoktur**. Belge dosyası, metadata, sürümler, ilişkiler, audit, ZIP arşivi ve sağlayıcı yedeği silinmez. Çok kişi onayı, imha kanıtı ve yedekte kalan kopyaların yaşam döngüsü ayrıca tamamlanmalıdır; saklama altyapısı bunların tamamlandığı anlamına gelmez.
+
 ## Tarayıcı işleme motorları
 
 `npm run processors:prepare`, `pdfjs-dist` worker'ını, `tesseract.js` worker/çekirdeğini ve `tur`/`eng` dil verilerini `public/processors` altına kopyalar (dil verileri yalnız eksikse jsDelivr'den indirilir). Klasör Git'e eklenmez. Geliştirme ve `vinext start` CSP'si `worker-src 'self' blob:` ve WebAssembly için `script-src 'unsafe-eval'` içerir; Nginx önünde UI için ayrı bir CSP tanımlanacaksa aynı yönergeler korunmalıdır.
@@ -161,4 +178,4 @@ Belge detayı → "AI sözleşme incelemesi". Özellik varsayılan kapalıdır; 
 - Belge kabul yönlendirmesi dosyaları fiziksel olarak hedef alanın Nextcloud klasörüne taşır (pilotta R2 anahtarı paylaşılıyordu).
 - Kişisel alanlar üyelik eklenince en iyi çaba ile açılır; kota veya alan limiti yetersizse atlanır. Yerel yığında `seed-department-users.ts` de her departman kullanıcısı için aynı yolla kişisel alan açar ve sistem yöneticisini denetim üyesi yapar.
 - Belge numarası yönetilebilir atomik sıra kullanır; arama ve kuyruklarda yetki/filtre/sayfalama SQL'dedir. Yerel büyük veri kanıtı production eşzamanlı yük kabulünün yerine geçmez.
-- Kalıcı silme ve süreye bağlı imha politikası yoktur; saklama kilidi kayıt amaçlıdır. Antivirüs/karantina kapıları kod ve testlerde vardır; gerçek ClamAV kabulü henüz tamamlanmamıştır.
+- Saklama politikası sürümleri, açık belge bağlantısı ve salt okunur aday raporu vardır; fiziksel imha ve çok kişi onay yürütümü henüz yoktur. Saklama kilidi aday değerlendirmesini ve ilgili mevcut işlemleri engeller. Antivirüs/karantina kapıları kod ve testlerde vardır; gerçek ClamAV kabulü henüz tamamlanmamıştır.

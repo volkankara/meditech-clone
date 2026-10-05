@@ -14,6 +14,8 @@ Bu audit, Belge Merkezi ile Belge Kabul'ün birbirinden kopuk iki sistem olmadan
 
 Ortak alan, temel dosya işlemleri, kullanıcı yaşam döngüsü ve platform yönetimi daha önce test edilip sunucuda çalıştığı için bu alanlar yeniden tasarlanmayacaktır. Yalnız DMS değişikliklerinin regresyon riski taşıdığı sınırlar yeniden doğrulanacaktır.
 
+**5 Ekim 2026 kurum kararı:** Mevcut FileHub ortak alan ZIP arşivi ve sağlayıcının günlük sunucu yedeği yeniden kullanılacaktır; yeni bir yedekleme sistemi geliştirilmeyecektir. Kullanıcı depolama/kota tutarlılığı ve hata sonrası kurtarma çalışmalarının ertelenmemesini istemiştir; DMS-P1-05/P1-08 tam hedefte kalır. Günlük yedek anlık dosya/veritabanı uyumsuzluğunu otomatik onaran journal değildir. ZIP kapsamı ve DMS güvenlik sınırları yerelde; günlük yedeğin PostgreSQL/Nextcloud kapsamı ve geri dönüş prosedürü sunucu bilgileriyle yayın kabulünde doğrulanmalıdır.
+
 Production-ready kararı ancak aşağıdaki kapıların tamamı kapandığında verilecektir:
 
 - Açık P0 veya P1 bulgu kalmayacak.
@@ -31,7 +33,7 @@ Production-ready kararı ancak aşağıdaki kapıların tamamı kapandığında 
 
 ### Kod ve veri modeli
 
-- `prisma/schema.prisma` ve 25 migration
+- `prisma/schema.prisma` ve 26 migration
 - `server/routes/documents.ts`, `server/routes/intake.ts`, `server/routes/contract-reviews.ts`
 - `server/services/documents.ts`, `server/services/intake.ts`, `server/services/transfer.ts`
 - `server/access/*`, `server/dms/*`, `server/services/audit.ts`
@@ -55,11 +57,11 @@ E2E sonucu uygulama davranışı hakkında bir başarısızlık kanıtı değild
 
 ### İyileştirme sonrası güncel kanıtlar
 
-5 Ekim 2026 tarihli son tamamen başarılı `npm run check:local` doğrulamasında 115 unit testi, production build ve SSR testi; 23 üst seviye entegrasyon senaryosu; altı CLI alt senaryosu içeren bir operasyon testi; 21 tarayıcı regresyonu ve ayrı sunucu işleme modunda üç E2E senaryosu geçti. Production dependency audit sıfır açık döndürdü. TypeScript, lint ve Prisma validate geçti. Prisma kontrolüne gerekli yerel `DATABASE_URL` açıkça sağlandı. Legacy paketteki iki worker ve bir bildirim testi bilerek atlanır ve hemen ardından ayrı worker modunda çalıştırılır; toplam 24 tarayıcı senaryosu doğrulanmıştır. Sonrasında ret bildirimi ve reddedilmiş belgeye gecikmiş onay görevi kontrolü eklenen üç bildirim entegrasyonu, lint ve TypeScript ayrıca geçti; uygulama kodu değişmedi.
+5 Ekim 2026 tarihli son tamamen başarılı `npm run check:local` doğrulamasında 118 unit testi, production build ve SSR testi; 25 üst seviye entegrasyon senaryosu; altı CLI alt senaryosu içeren bir operasyon testi; 22 tarayıcı regresyonu ve ayrı sunucu işleme modunda üç E2E senaryosu geçti. Production dependency audit sıfır açık döndürdü. TypeScript, lint ve Prisma validate geçti. Prisma kontrolüne gerekli yerel `DATABASE_URL` açıkça sağlandı. Legacy paketteki iki worker ve bir bildirim testi bilerek atlanır ve hemen ardından ayrı worker modunda çalıştırılır; toplam 25 tarayıcı senaryosu doğrulanmıştır. Ret bildirimi, gecikmiş onay görevi ve yeni saklama politikası senaryoları bu tam pakete dahildir.
 
 Önceki local process-kapanış testindeki `kill EPERM` hatası düzeltildi. Sahip olunan group leader çıktıktan sonraki geçici izin hatası başarı sayılmaz; group gerçekten kaybolana kadar sınırlı sürede yeniden kontrol edilir. Kalıcı izin hatası ve ilk sinyalde izin reddi hata vermeye devam eder. Bu ayrımı üç regresyon testi ve tam kapı doğrular. İlişki UI kontrolü ek upload'larla ortak IP sınırını tüketmez; mevcut 61-belgeli arama corpus'unda 32 ilişkiyi iki, 60 adayı üç sayfada tekrarsız yükler. Production rate limit gevşetilmemiştir.
 
-Genel durum: 19 P0/P1 bulgunun on ikisi tamamlandı, altısı kısmen/büyük ölçüde tamamlandı, biri açıktır. P0 dağılımı iki tamamlanan ve üç kısmi; P1 dağılımı on tamamlanan, üç kısmi ve bir açık maddedir. Madde ağırlıkları farklı olduğundan bu sayılar toplam iş yüzdesi değildir. DMS-P1-09 uygulama içi bildirimle, DMS-P1-12 yükleme bütçesiyle, DMS-P1-13 kullanılmayan OpenAI/Gmail için açıkça kapalı API/UI profiliyle kapandı; gerçek sağlayıcıları açma kabulü yapılmadı. Kalan gerçek servis, tutarlılık, kurumsal kaynak/operasyon ve retention kabul kapıları nedeniyle goal tamamlanmış değildir. Yönetim ve departman kullanıcıları için sunum, uygulama geliştirmesi ve doğrulaması tamamen bittikten sonra hazırlanacaktır.
+Genel durum: 19 P0/P1 bulgunun on ikisi tamamlandı, yedisi kısmen/büyük ölçüde tamamlandı. P0 dağılımı iki tamamlanan ve üç kısmi; P1 dağılımı on tamamlanan ve dört kısmi maddedir. Kısmi maddeler yayın engelleyici olmaya devam eder. Madde ağırlıkları farklı olduğundan bu sayılar toplam iş yüzdesi değildir. DMS-P1-09 uygulama içi bildirimle, DMS-P1-12 yükleme bütçesiyle, DMS-P1-13 kullanılmayan OpenAI/Gmail için açıkça kapalı API/UI profiliyle kapandı; gerçek sağlayıcıları açma kabulü yapılmadı. DMS-P1-14 için versiyonlu saklama kuralları ve yetkili inceleme raporu tamamlandı; çoklu onay ve fiziksel imha kabulü açık kalır. Kalan gerçek servis, tutarlılık, kurumsal kaynak/operasyon ve retention kabul kapıları nedeniyle goal tamamlanmış değildir. Yönetim ve departman kullanıcıları için sunum, uygulama geliştirmesi ve doğrulaması tamamen bittikten sonra hazırlanacaktır.
 
 Arama fazı 100.000 sentetik kayıtta 50.000 yetkili belgeyi eksiksiz sayar ve 4.000 güvenilir içerik eşleşmesini tavan olmadan bulur. Son tam başarılı koşuda metadata servis araması 756 ms, içerik servis araması 50 ms sürdü; seçici, yetkili sorgunun doğal planında metadata trigram indeksi ve yaklaşık 15 ms execution görüldü. Aynı fixture'daki 50.000 kabul kaydı ve 4.002 bekleyen iş için sayfalama/arama çoklu sorgu paketi 830 ms sürdü. Bunlar tek yerel koşunun ölçümleridir; production SLA veya eşzamanlı yük kanıtı değildir. UI belge ve iş kuyruklarında üç sayfa/geri gezinmeyi 61, kabul kuyruğunda ikinci sayfa ve aramayı 31 gerçek HTTP yüklemesiyle doğrular. DMS query değerleri API request logunda redakte edilir; reverse proxy/APM kabulü ayrı production kapısıdır.
 
@@ -384,9 +386,15 @@ Kabul ölçütü: Özellik kullanılacaksa ayrı staging credentials ile opt-in 
 
 #### DMS-P1-14 — Saklama ve imha politikası tamamlanmamış
 
+**Durum (2026-10-05): Kısmen tamamlandı.** Tür başına yönetilebilir politika, immutable kural sürümleri, başlangıç ölçütü (oluşturma/kabul/yayın/belge tarihi), açık gün süresi veya süresiz saklama, 2–5 farklı onaylayan kuralı, varsayılan-kapalı yeni politika ve alan sahibinin revision/gerekçe koşullu belge bağlantısı eklendi. Bağlama UTC gün başlangıcını sabitler; politika güncellemesi, kapatma veya metadata değişimi eski pini sessizce değiştirmez. Legacy belgeler migrate edilirken atanmamış kalır. Hold altında ve kapalı alanda bağlama reddedilir; yönetici katalog yetkisi belge yetkisi değildir.
+
+Salt okunur rapor merkezi SQL görünürlüğünü sayım ve 30 kayıtlık cursor'dan önce uygular. Hold önceliği, süresiz saklama, tür değişikliği, eksik başlangıç, süre, aktif durum, bekleyen iş ve kapalı alan nedenleri gösterilir. Süresi dolmuş arşiv/iptal yalnız inceleme adayıdır. Unit, izole eski-veri/constraint/immutable migration ve gerçek dosya/kota korunumu, paralel şema/pin yarışı, yetki geri alma/cursor entegrasyonları geçti. Gerçek tarayıcı yönetici kuralını, sıradan alan sahibinin açık bağlantısını, eski sürümün korunmasını, süresiz saklama ve hold önceliğini doğruladı. Bütün saklama senaryoları son başarılı tam `check:local` paketinde doğrulandı.
+
+Fiziksel imha her yanıtta/UI'da kapalıdır; bunu açan executor, deployment bayrağı veya silme endpoint'i yoktur. Onay sayısı yalnız kuraldır: çok kişi onay işlemi, imha kanıtı ve ZIP/backup kopyalarına etkisi henüz tamamlanmamıştır. Bu madde kapsamı daraltılarak kapatılmayacaktır.
+
 **Kurum kararı (2026-10-05):** Onaylanmış saklama süreleri ve imha kuralları henüz yoktur. Politikalar yönetimden tanımlanabilir olacak; politika ve yürütme kabulü tamamlanana kadar fiziksel imha varsayılan kapalı kalacaktır. Kurumsal süre veya yasal kural geliştirme sırasında varsayılmayacaktır.
 
-`hold` silme/iptal/arşivi sınırlar; ancak retention class, süre başlangıcı, otomatik imha adayı, iki kişi onayı ve imha kanıtı yok.
+Başlangıçta `hold` silme/iptal/arşivi sınırlıyordu; retention class, süre başlangıcı, otomatik imha adayı, iki kişi onayı ve imha kanıtı yoktu.
 
 Kabul ölçütü: Kurumsal politika kararı, model, legal hold önceliği, dry-run raporu ve fiziksel imha/backup etkisinin açık sınırı.
 
@@ -497,7 +505,7 @@ Uygulanmış migration dosyaları değiştirilmeyecektir.
 
 ### Faz 5 — Production kanıtı
 
-- [x] Temiz yerel veritabanında 25 migration; tür/kod katalogları, belge ilişkileri, arama/FIFO indeksleri, export ve bildirim geçişi için izole eski-veri migration testleri (gerçek production veri kopyasında tatbikat açık).
+- [x] Temiz yerel veritabanında 26 migration; tür/kod katalogları, belge ilişkileri, arama/FIFO indeksleri, export, bildirim ve saklama geçişi için izole eski-veri migration testleri (gerçek production veri kopyasında tatbikat açık).
 - [ ] Gerçek Nextcloud staging kabul paketi.
 - [ ] Kullanılacaksa gerçek Gmail/OpenAI opt-in smoke.
 - [x] Kullanılmayan OpenAI/Gmail için bağımsız varsayılan-kapalı deployment bayrakları, API/worker servisinde sıfır dış ağ çağrısı ve kapalı UI kanıtı.

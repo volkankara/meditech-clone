@@ -101,6 +101,14 @@ Bildirim teslimatı ayrı DMS worker döngüsünde çalışır; API'nin hazır o
 
 UTC bugün ile yedi gün sonrasındaki geçerlilik tarihi hatırlatmaları 50 belgelik partilerle oluşturulur. Boş parti sonrası bir sonraki tarama en erken 60 saniye sonradır; gerçek çalışma aralığı worker işlerine bağlıdır. Aynı tarih için tekrar olay üretilmez; tarih değişmişse, geçmişse veya belge iptal/arşiv/ret durumundaysa eski olay teslim edilmez. Bu mekanizma retention süresi belirlemez ve fiziksel silme yapmaz. Kullanıcı kategori tercihini kapatabilir; böyle bir durumda işlem audit'i yine korunur. E-posta, harici push ve kurumsal alarm servisi bu kapsamda değildir.
 
+## Saklama politikası migration ve güvenli kapalı imha
+
+`20261005230000_document_retention_policies` expand migration'ı tür başına politika ve immutable politika sürümlerini, belgeye nullable politika/start-date pinlerini ekler. Eski belgeler, sürüm JSON'ları ve audit yeniden yazılmaz; hiçbir kurumsal süre seed edilmez ve yeni politikalar varsayılan kapalıdır. Politika, şema, belge bağlantısı ve audit aynı PostgreSQL yedeğinde korunmalıdır. Eski şema satırını UPDATE/DELETE etmek trigger'la reddedilir; migration veya bakım için trigger devre dışı bırakmayın.
+
+Yönetici politika kurallarını, alan sahibi belgeye bağlamayı yönetir. Katalog yetkisi özel belge erişimi değildir. Politika bağlama dosya sürümü üretmez ve mevcut/yayınlanan sürümü değiştirmez; belge revision'ını artırır. Başlangıç tarihinin UTC gün snapshot'ı alınır; sonraki metadata/yayın değişimi otomatik süre başlatmaz veya sıfırlamaz. Eksik başlangıç raporda engel olarak kalır. Aktif olmayan veya güncelliğini yitirmiş şema yeni bağlamada reddedilir; eski pinler ve geçmiş korunur.
+
+Rapor salt okunurdur ve fiziksel imha her yanıt/UI'da kapalıdır. Gün sayısı ve 2–5 farklı onaylayan kuralı tanımlamak bir yasal politika onayı veya imha yürütümü değildir; bu sürümde fiziksel silme endpoint'i, scheduler'ı veya açılabilir deployment bayrağı yoktur. Adaylık süresi dolan arşiv/iptal belgeleri için inceleme yardımcısıdır; hold, kapalı alan, aktif iş akışı veya eksik tarih engeli önceliklidir. Çok kişi onay kaydı, imha kanıtı ve backup/ZIP kopyalarının etkisi henüz tamamlanmış sayılmaz. Mevcut sağlayıcı günlük tam sunucu imajı yaklaşımı [arşiv ve veri koruma](backup-and-archive.md) belgesindedir.
+
 ## API kapanışı ve yeniden başlatma
 
 API SIGINT, SIGTERM veya SIGHUP aldığında Fastify kapanışını yalnız bir kez başlatır. Bekleyen istekler, arşiv işi ve erişim reddi audit yazımları mevcut `onClose` yolundan tamamlanır; ardından Prisma bağlantısı kapanır ve süreç `0` ile çıkar. `SHUTDOWN_TIMEOUT_MS` varsayılanı 25.000 ms, izin verilen aralık 1.000–120.000 ms'dir. Süre aşımı veya kapanış hatası `1` ile biter; zorunlu kapanış tamamlanmamış dış depolama işlemlerini atomik hale getirmez.
