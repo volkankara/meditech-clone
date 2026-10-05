@@ -110,7 +110,7 @@ export class ArchiveWorker {
   }
 
   private async collectEntries(mountPoint: string, signal: AbortSignal, directory = "", budget = { count: 0 }): Promise<ArchiveEntry[]> {
-    const entries = await this.nextcloud.listFiles(mountPoint, directory, signal);
+    const entries = await this.nextcloud.listFiles(mountPoint, directory, signal, { maxEntries: Math.min(20_000, Math.max(1, archiveEntryLimit - budget.count)), maxResponseBytes: 8 * 1024 ** 2 });
     const result: ArchiveEntry[] = [];
     for (const entry of entries) {
       budget.count += 1;
