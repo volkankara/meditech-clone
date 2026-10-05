@@ -240,6 +240,37 @@ model PasswordResetToken {
   @@index([createdAt])
 }
 
+// Journal intentionally retains scalar identifiers/mounts even before a Document exists or after
+// a space is closed. Domain records and COMMITTED state are written in the same SQL transaction.
+model StorageOperation {
+  id                String   @id @default(uuid()) @db.Uuid
+  documentId        String   @db.Uuid
+  actorId           String?  @db.Uuid
+  kind              String   @db.VarChar(12)
+  status            String   @default("PENDING") @db.VarChar(24)
+  sourceSpaceId     String?  @db.Uuid
+  targetSpaceId     String   @db.Uuid
+  sourceMount       String?  @db.VarChar(255)
+  targetMount       String   @db.VarChar(255)
+  storagePath       String?  @db.VarChar(2048)
+  versionId         String?  @db.Uuid
+  bytes             BigInt
+  expectedRevision  Int?
+  leaseToken        String   @db.Uuid
+  leaseExpiresAt    DateTime
+  nextAttemptAt     DateTime @default(dbgenerated("timezone('utc'::text, now())"))
+  attempts          Int      @default(0)
+  lastErrorCode     String?  @db.VarChar(80)
+  createdAt         DateTime @default(dbgenerated("timezone('utc'::text, now())"))
+  updatedAt         DateTime @updatedAt
+  completedAt       DateTime?
+
+  @@index([status, leaseExpiresAt, nextAttemptAt])
+  @@index([targetSpaceId, status])
+  @@index([sourceSpaceId, status])
+  @@index([documentId, createdAt])
+}
+
 model SharedSpace {
   id                    String             @id @default(uuid()) @db.Uuid
   name                  String             @db.VarChar(120)
@@ -699,6 +730,48 @@ model RetentionPolicySchema {
   documents         Document[]
 
   @@unique([policyId, version])
+}
+
+// Append-only review evidence. These audit identity snapshots survive lifecycle tombstones;
+// physical destruction is deliberately not implemented by this review workflow.
+model RetentionReviewRequest {
+  id                String @id @default(uuid()) @db.Uuid
+  clientKey         String @unique @db.Uuid
+  documentId        String @db.Uuid
+  requesterId       String @db.Uuid
+  requesterName     String @db.VarChar(120)
+  schemaId          String @db.Uuid
+  snapshotHash      String @db.Char(64)
+  snapshot          Json
+  requiredApprovals Int
+  reason            String @db.VarChar(1000)
+  createdAt         DateTime @default(dbgenerated("timezone('utc'::text, now())"))
+  decisions         RetentionReviewDecision[]
+  evidence          RetentionReviewEvidence?
+
+  @@index([documentId, createdAt, id])
+}
+
+model RetentionReviewDecision {
+  id          String @id @default(uuid()) @db.Uuid
+  requestId   String @db.Uuid
+  actorId     String @db.Uuid
+  actorName   String @db.VarChar(120)
+  decision    String @db.VarChar(12)
+  reason      String @db.VarChar(1000)
+  createdAt   DateTime @default(dbgenerated("timezone('utc'::text, now())"))
+  request     RetentionReviewRequest @relation(fields: [requestId], references: [id], onDelete: Restrict)
+
+  @@unique([requestId, actorId])
+}
+
+model RetentionReviewEvidence {
+  id          String @id @default(uuid()) @db.Uuid
+  requestId   String @unique @db.Uuid
+  manifest    Json
+  sha256      String @db.Char(64)
+  createdAt   DateTime @default(dbgenerated("timezone('utc'::text, now())"))
+  request     RetentionReviewRequest @relation(fields: [requestId], references: [id], onDelete: Restrict)
 }
 
 model NotificationPreference {
