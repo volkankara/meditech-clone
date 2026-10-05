@@ -43,6 +43,9 @@ test("ERP SSO binds existing tenant+sub only, consumes once atomically, preserve
   await prisma.user.update({ where: { id: linked.id }, data: { status: "ACTIVE" } });
   const first = ticket(erpId, tenant, linked.email!), success = await sso(first.token);
   assert.equal(success.statusCode, 200, success.body); assert.equal(success.json<{ user: { erpManaged: boolean } }>().user.erpManaged, true);
+  assert.equal(success.json<{ user: { email: string } }>().user.email, linked.email);
+  assert.equal(success.json<{ user: { quotaBytes: string } }>().user.quotaBytes, "123456789");
+  assert.ok(!success.body.includes(erpId) && !success.body.includes(tenant), "SSO response exposes no ERP identity keys");
   const headers = cookieHeaders(success);
   const stored = await prisma.user.findUniqueOrThrow({ where: { id: linked.id } });
   assert.equal(stored.role, "USER"); assert.equal(stored.quotaBytes, 123456789n); assert.equal(stored.passwordHash, admin.passwordHash);
@@ -117,6 +120,9 @@ test("ERP passwords fail closed on outages/disabled adapter; fresh/step-up sessi
   mode = "mismatch"; assert.equal((await login()).statusCode, 401);
   mode = "success"; const success = await login(); assert.equal(success.statusCode, 200, success.body);
   assert.equal(success.json<{ user: { erpManaged: boolean } }>().user.erpManaged, true);
+  assert.equal(success.json<{ user: { email: string } }>().user.email, email);
+  assert.equal(success.json<{ user: { quotaBytes: string } }>().user.quotaBytes, user.quotaBytes.toString());
+  assert.ok(!success.body.includes(erpId) && !success.body.includes(tenant), "Password response exposes no ERP identity keys");
   const headers = cookieHeaders(success);
   assert.equal((await app.inject({ method: "GET", url: "/api/fixture/recent-auth", headers })).statusCode, 200);
   const session = await prisma.session.findFirstOrThrow({ where: { userId: user.id, revokedAt: null } });
@@ -132,6 +138,8 @@ test("ERP passwords fail closed on outages/disabled adapter; fresh/step-up sessi
   const callsBefore = calls;
   const localSuccess = await login(local.username); assert.equal(localSuccess.statusCode, 200); assert.equal(calls, callsBefore);
   assert.equal(localSuccess.json<{ user: { erpManaged: boolean } }>().user.erpManaged, false);
+  assert.equal(localSuccess.json<{ user: { email: string | null } }>().user.email, local.email);
+  assert.equal(localSuccess.json<{ user: { quotaBytes: string } }>().user.quotaBytes, local.quotaBytes.toString());
   const disabled = await buildApp({ ...config, ERP_AUTH_ENABLED: false });
   try {
     const response = await disabled.inject({ method: "POST", url: "/api/auth/login", payload: { username: user.username, password: process.env.SYSTEM_ADMIN_TEST_PASSWORD } });

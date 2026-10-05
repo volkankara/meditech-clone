@@ -43,7 +43,7 @@ export async function authRoutes(app: FastifyInstance, config: AppConfig) {
     });
     setSessionCookie(reply, config, token, expiresAt);
     return {
-      user: { id: user.id, username: user.username, displayName: user.displayName, role: user.role, mustChangePassword: user.mustChangePassword, erpManaged: Boolean(user.erpUserId || user.erpTenantId) },
+      user: { id: user.id, username: user.username, email: user.email, displayName: user.displayName, role: user.role, quotaBytes: user.quotaBytes.toString(), mustChangePassword: user.mustChangePassword, erpManaged: Boolean(user.erpUserId || user.erpTenantId) },
       csrfToken,
       expiresAt: expiresAt.toISOString(),
     };
@@ -79,7 +79,7 @@ export async function authRoutes(app: FastifyInstance, config: AppConfig) {
       throw error;
     }
     setSessionCookie(reply, config, result.token, result.expiresAt);
-    return { user: { id: result.user.id, username: result.user.username, displayName: result.user.displayName, role: result.user.role, mustChangePassword: result.user.mustChangePassword, erpManaged: true }, csrfToken: result.csrfToken, expiresAt: result.expiresAt.toISOString() };
+    return { user: { id: result.user.id, username: result.user.username, email: result.user.email, displayName: result.user.displayName, role: result.user.role, quotaBytes: result.user.quotaBytes.toString(), mustChangePassword: result.user.mustChangePassword, erpManaged: true }, csrfToken: result.csrfToken, expiresAt: result.expiresAt.toISOString() };
   });
 
   app.post("/api/auth/step-up", {
