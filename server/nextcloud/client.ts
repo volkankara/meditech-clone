@@ -371,32 +371,58 @@ export class NextcloudClient {
     });
   }
 
-  async ensureServiceFolder(relativePath: string): Promise<void> {
+  async ensureServiceFolder(relativePath: string, signal?: AbortSignal): Promise<void> {
     try {
-      await this.request(this.serviceFilesUrl(relativePath), { method: "MKCOL" });
+      await this.request(this.serviceFilesUrl(relativePath), { method: "MKCOL", signal });
     } catch (error) {
       if (error instanceof AppError && error.code === "NEXTCLOUD_405") return;
       throw error;
     }
   }
 
-  async uploadServiceFile(relativePath: string, body: Readable, contentLength: number): Promise<void> {
+  async uploadServiceFile(relativePath: string, body: Readable, contentLength: number, signal?: AbortSignal, overwrite = true): Promise<void> {
     await this.request(this.serviceFilesUrl(relativePath), {
       method: "PUT",
+      signal,
       headers: {
         "Content-Length": String(contentLength),
         "Content-Type": "application/zip",
+        ...(!overwrite ? { "If-None-Match": "*" } : {}),
       },
       body,
     });
   }
 
-  async downloadServiceFile(relativePath: string): Promise<Response> {
-    return this.request(this.serviceFilesUrl(relativePath), { method: "GET" });
+  async downloadServiceFile(relativePath: string, signal?: AbortSignal, ifMatch?: string): Promise<Response> {
+    return this.request(this.serviceFilesUrl(relativePath), { method: "GET", signal, headers: ifMatch ? { "If-Match": ifMatch } : undefined });
   }
 
-  async deleteServiceFile(relativePath: string): Promise<void> {
-    await this.request(this.serviceFilesUrl(relativePath), { method: "DELETE" });
+  async deleteServiceFile(relativePath: string, signal?: AbortSignal, ifMatch?: string): Promise<void> {
+    await this.request(this.serviceFilesUrl(relativePath), { method: "DELETE", signal, headers: ifMatch ? { "If-Match": ifMatch } : undefined });
+  }
+
+  private async serviceProperties(relativePath: string, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    const response = await this.request(this.serviceFilesUrl(relativePath), { method: "PROPFIND", signal,
+      headers: { Depth: "0", "Content-Type": "application/xml; charset=utf-8" },
+      body: '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:getcontentlength/><d:getetag/><d:resourcetype/><d:quota-used-bytes/><d:quota-available-bytes/></d:prop></d:propfind>' });
+    const parsed = xmlParser.parse(await response.text()) as { multistatus?: { response?: Record<string, unknown> } };
+    const item = (asArray(parsed.multistatus?.response)[0] ?? {}) as Record<string, unknown>;
+    const successful = asArray(item.propstat as Record<string, unknown> | Array<Record<string, unknown>> | undefined).find((part) => String(part.status ?? "").includes(" 200 "));
+    if (!successful) throw new AppError(502, "ARCHIVE_PROVIDER_EVIDENCE_INVALID", "Arşiv depolama kanıtı dosya servisinden doğrulanamadı.");
+    return (successful.prop ?? {}) as Record<string, unknown>;
+  }
+
+  async getServiceStorageUsage(signal?: AbortSignal): Promise<StorageUsage> {
+    const prop = await this.serviceProperties("", signal), used = String(prop["quota-used-bytes"] ?? "");
+    if (!/^\d+$/.test(used)) throw new AppError(503, "ARCHIVE_SERVICE_CAPACITY_UNKNOWN", "Arşiv servis hesabının depolama kullanımı doğrulanamadı.");
+    const available = String(prop["quota-available-bytes"] ?? "");
+    return { usedBytes: BigInt(used), availableBytes: /^\d+$/.test(available) ? BigInt(available) : null };
+  }
+
+  async getServiceFileInfo(relativePath: string, signal?: AbortSignal): Promise<{ sizeBytes: bigint; etag: string }> {
+    const prop = await this.serviceProperties(relativePath, signal), size = String(prop.getcontentlength ?? ""), etag = String(prop.getetag ?? "");
+    if (!/^\d+$/.test(size) || !etag || etag.startsWith("W/") || etag.length > 255 || (typeof prop.resourcetype === "object" && prop.resourcetype !== null && "collection" in prop.resourcetype)) throw new AppError(409, "ARCHIVE_PROVIDER_EVIDENCE_INVALID", "Arşiv dosyasının boyut/ETag kanıtı doğrulanamadı.");
+    return { sizeBytes: BigInt(size), etag };
   }
 
   async createPublicShare(options: {

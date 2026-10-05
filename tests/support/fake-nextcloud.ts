@@ -46,7 +46,7 @@ export type FakeNextcloud = {
   readServiceFile(relativePath: string): Buffer | null;
 };
 
-export type FakeNextcloudOptions = { port?: number; serviceUser?: string; statePath?: string; firstGroupFolderId?: number };
+export type FakeNextcloudOptions = { port?: number; serviceUser?: string; statePath?: string; firstGroupFolderId?: number; serviceQuotaBytes?: number };
 
 function xmlEscape(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -201,10 +201,10 @@ export async function startFakeNextcloud(options: FakeNextcloudOptions = {}): Pr
   const propfindEntry = (target: DavTarget, segments: string[], node: Node): string => {
     const href = `${target.prefix}/${encodePath(segments)}${node.kind === "dir" ? "/" : ""}`;
     const name = segments.at(-1) ?? "";
-    const quotaParts = node.kind === "dir" && target.mountPoint
+    const quotaParts = node.kind === "dir" && (target.mountPoint || target.root === store.filesRoot)
       ? (() => {
-          const quota = store.quotaFor(target.mountPoint);
-          const used = store.usage(store.resolve(store.groupRoot, [target.mountPoint]).node ?? node);
+          const quota = target.mountPoint ? store.quotaFor(target.mountPoint) : options.serviceQuotaBytes ?? 1024 ** 4;
+          const used = target.mountPoint ? store.usage(store.resolve(store.groupRoot, [target.mountPoint]).node ?? node) : store.usage(store.filesRoot);
           return `<d:quota-used-bytes>${used}</d:quota-used-bytes><d:quota-available-bytes>${quota > 0 ? Math.max(0, quota - used) : -3}</d:quota-available-bytes>`;
         })()
       : "";
@@ -273,19 +273,22 @@ export async function startFakeNextcloud(options: FakeNextcloudOptions = {}): Pr
     }
     if (method === "PUT") {
       const content = await readBody(request);
-      const status = putFile(target, content, request.headers["content-type"]?.split(";")[0] ?? "application/octet-stream", true);
+      if (!target.mountPoint && options.serviceQuotaBytes && store.usage(store.filesRoot) - (node?.kind === "file" ? node.content.length : 0) + content.length > options.serviceQuotaBytes) return plain(response, 507, "Quota exceeded");
+      const status = putFile(target, content, request.headers["content-type"]?.split(";")[0] ?? "application/octet-stream", request.headers["if-none-match"] !== "*");
       scheduleSave();
       return plain(response, status, status >= 400 ? "Failed" : "OK");
     }
     if (method === "GET") {
       if (!node) return plain(response, 404, "Not Found");
       if (node.kind === "dir") return plain(response, 405, "Method Not Allowed");
+      if (request.headers["if-match"] && request.headers["if-match"] !== `"${etagOf(node)}"`) return plain(response, 412, "Changed");
       response.writeHead(200, { "Content-Type": node.contentType, "Content-Length": String(node.content.length), ETag: `"${etagOf(node)}"` });
       response.end(node.content);
       return;
     }
     if (method === "DELETE") {
       if (!node || !parent) return plain(response, 404, "Not Found");
+      if (request.headers["if-match"] && request.headers["if-match"] !== `"${etagOf(node)}"`) return plain(response, 412, "Changed");
       parent.children.delete(name);
       scheduleSave();
       return plain(response, 204);

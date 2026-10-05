@@ -434,11 +434,61 @@ model ArchiveJob {
   startedAt    DateTime?
   completedAt  DateTime?
   expiresAt    DateTime?
+  leaseToken   String?       @db.Uuid
+  leaseUntil   DateTime?
+  attempts     Int          @default(0)
   space        SharedSpace   @relation(fields: [spaceId], references: [id], onDelete: Cascade)
   requestedBy  User          @relation(fields: [requestedById], references: [id], onDelete: Restrict)
 
   @@index([status, createdAt])
   @@index([spaceId, createdAt])
+}
+
+// Service-account ZIP objects have a separate quota ledger, never SharedSpace.usedBytes.
+model ArchiveObjectOperation {
+  id                   String   @id @default(uuid()) @db.Uuid
+  archiveJobId         String   @db.Uuid
+  parentOperationId    String?  @db.Uuid
+  kind                 String   @db.VarChar(12)
+  phase                String   @default("PENDING") @db.VarChar(32)
+  resultRef            String   @db.VarChar(2048)
+  sizeBytes            BigInt
+  sha256               String?  @db.Char(64)
+  etag                 String?  @db.VarChar(255)
+  reservedBytes        BigInt   @default(0)
+  providerWriteCompleted Boolean @default(false)
+  leaseToken           String   @db.Uuid
+  leaseUntil           DateTime
+  nextAttemptAt        DateTime @default(dbgenerated("timezone('utc'::text, now())"))
+  attempts             Int      @default(0)
+  errorCode            String?  @db.VarChar(80)
+  createdAt            DateTime @default(dbgenerated("timezone('utc'::text, now())"))
+  updatedAt            DateTime @updatedAt
+  completedAt          DateTime?
+
+  @@index([phase, nextAttemptAt, leaseUntil])
+  @@index([archiveJobId, kind])
+  @@index([resultRef])
+}
+
+// Actor-free immutable evidence that a verified ZIP + READY domain state committed together.
+model ArchivePublicationReceipt {
+  operationId    String   @id @db.Uuid
+  archiveJobId   String   @unique @db.Uuid
+  resultRef      String   @unique @db.VarChar(2048)
+  sizeBytes      BigInt
+  sha256         String   @db.Char(64)
+  etag           String   @db.VarChar(255)
+  manifestSha256 String   @db.Char(64)
+  publishedAt    DateTime @default(dbgenerated("timezone('utc'::text, now())"))
+}
+
+// Actor-free, immutable proof of an operator-confirmed provider-idle recovery boundary.
+model ArchiveRecoveryReceipt {
+  operationId String @id @db.Uuid
+  evidence Json
+  sha256 String @db.Char(64)
+  confirmedAt DateTime @default(dbgenerated("timezone('utc'::text, now())"))
 }
 
 model ActivityLog {
