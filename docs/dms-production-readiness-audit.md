@@ -202,7 +202,9 @@ Hedef: Kota ve taşıma hesabı benzersiz fiziksel `storagePath`/blob üzerinden
 
 #### DMS-P0-01 — Production bağımlılık açıkları
 
-**Durum (2026-10-05): Kısmi, tam envanter kabulü yeniden açık.** `fastify` 5.12.5, kontrollü transitive güncellemeler ve scoped override'lar sonrası `npm audit --omit=dev` sıfır bulgu veriyor. Vinext 1.0.1/RSC 0.5.35 native Node profili tam yerel pakette geçti. Tam envanterde `braces <=3.0.3` kaynaklı glob/build/lint zincirinde yedi high kayıt var; [upstream düzeltme yayımlanmamış](https://github.com/advisories/GHSA-vfj7-8cjw-p6xm). Kurulumda dev dependency'ler runtime başlatıcılarını da içerir. Erişilebilirlik analizi ve yetkili süreli risk kabulü olmadan kapatılmaz; `audit fix --force` ile framework downgrade uygulanmaz.
+**Durum (2026-10-06): Süreli koşullu risk kabulü.** `fastify` 5.12.5, kontrollü transitive güncellemeler ve scoped override'lar sonrası `npm audit --omit=dev` sıfır bulgu veriyor. Vinext 1.0.1/RSC 0.5.35 native Node profili tam yerel pakette geçti. Tam envanterde `braces <=3.0.3` kaynaklı glob/build/lint zincirinde yedi high kayıt var; [upstream düzeltme yayımlanmamış](https://github.com/advisories/GHSA-vfj7-8cjw-p6xm). Kurulumda dev dependency'ler runtime başlatıcılarını da içerir. Kullanıcı 6 Ekim tarihinde 14 günlük koşullu risk kabulünü açıkça onayladı. Kabul sahibi bu çalışmayı talep eden kullanıcıdır; geçerlilik sonu en geç **20 Ekim 2026 00:00 Europe/Istanbul** (`2026-10-20T00:00:00+03:00`). Açık giderilmiş veya audit temiz sayılmaz; `audit fix --force` ile framework downgrade uygulanmaz.
+
+Kabul yalnız güvenilir kaynak ve kilitli bağımlılıklar ile build/lint yapılması, production başlatıcısının ayrılmış build yolunu kullanması ve mevcut API/worker/portal sınır testlerinin korunması koşuluyla geçerlidir. Güvenilmeyen kaynak, glob kalıbı veya kullanıcı girdisi build/lint zincirine verilemez. Yayımlanmış düzeltme çıktığında kontrollü güncelleme ve tam test kapısı yeniden uygulanır. Süre dolmadan risk yeniden değerlendirilir; süre dolduğunda yeni yayın için düzeltme veya yeni açık yetkili kabul gerekir. Bu karar başka yayın kapılarını kaldırmaz, otomatik uzamaz ve bakımı bize ait bir paket yamasının geliştirildiği anlamına gelmez.
 
 `npm audit --omit=dev`, 6 high ve 1 moderate production bulgusu bildirdi. Doğrudan `fastify` bağımlılığı; doğrulama atlama, malformed URL ile auth sınırı ve header/body validation sınıfında yayımlanmış açıkların etkilenen aralığında.
 
@@ -486,7 +488,7 @@ Uygulanmış migration dosyaları değiştirilmeyecektir.
 
 ### Faz 0 — Güvenli baseline ve release kapısı
 
-- [ ] DMS-P0-01 tam dependency envanterindeki kalan açığın erişilebilirlik/risk kabulünü tamamla.
+- [x] DMS-P0-01 için 6 Ekim kullanıcı kararıyla 14 günlük koşullu risk kabulü kaydedildi; açık sürüyor, son tarih 20 Ekim 2026 00:00 Europe/Istanbul.
 - [x] DMS-P0-02 intake ABAC/soft-delete açığını kapat ve negatif test ekle.
 - [x] Yapılandırılabilir Chromium executable desteğiyle mevcut 13 E2E testini çalıştır (CI bootstrap ve viewport kapsamı açık).
 - [x] Lint, TypeScript, Prisma validate, unit, integration ve E2E baseline'ını tek komutta raporlayan `check:local` kontrolünü ve CI bootstrap'ını tanımla (CI çalıştırma kanıtı açık).

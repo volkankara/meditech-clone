@@ -50,6 +50,10 @@ Bu kontrol listesi yayın veya restore yapıldığına kanıt değildir. Açık 
 
 ## Canlı kurulum karşılaştırması
 
+### Süreli bağımlılık risk kabulü
+
+Kullanıcı 6 Ekim 2026 tarihinde `GHSA-vfj7-8cjw-p6xm` için 14 günlük koşullu risk kabulünü onayladı. Kabul en geç **20 Ekim 2026 00:00 Europe/Istanbul** tarihinde sona erer; kendiliğinden uzamaz. Tam dependency audit'indeki yedi high zincir kaydı açık kalır. Yalnız güvenilir kaynak ve kilitli bağımlılıklarla build/lint yapılabilir; güvenilmeyen glob kalıbı veya kullanıcı girdisi derleme zincirine verilemez. Ayrılmış production başlatıcısı ve API/worker/portal sınır testleri korunur. Düzeltme yayımlandığında kontrollü güncelleme ve tam test kapısı gerekir; süre sonunda yeni yayın için düzeltme veya yeniden açık yetkili kabul alınır. Bu karar gerçek servis, migration ve veri korunumu kapılarını kaldırmaz. Kabul sahibi çalışmayı talep eden kullanıcıdır; ayrıntılı kayıt [audit içindedir](dms-production-readiness-audit.md#dms-p0-01--production-bağımlılık-açıkları).
+
 5 Ekim salt okunur kontrolde Ubuntu 22.04.3 LTS, Node 22.23.2, PM2 7.0.3, PostgreSQL 16.14 UTF8, Nextcloud 34.0.2 ve aktif ClamAV servisi görüldü. `pg_trgm` ve `und-x-icu` mevcut. Canlı iki servis `/home/filehub/apps/file-hub-buray` altında eski standalone portal ve derlenmiş API kullanıyor; hazırlanmış üç süreçli şablon bu kurulumla aynı değildir. Bunlar servis envanteridir; gerçek DMS tarama/yükleme/kurtarma kabulünün yerine geçmez.
 
 Canlı checkout `b3e116f6d5898b5ace6e7e2836f8c610a3a3a628` üzerinde commitlenmemiş ERP/core değişiklikleri ve yerelde bulunmayan dokuz uygulanmış migration içerir. Yerel geliştirme bu değişiklikleri ezerek dağıtılamaz. Secret içermeyen kaynak kopyası ayrı yerel alana alınmıştır. Structure-only ERP köprüsü eski şema ve mevcut yerel zincirde kullanıcı/kota/oturum/migration geçmişini koruyan izole testlerden geçti; bütün eksik DMS migration'larıyla canlı başlangıç provası ayrıca gerekir. Canlı veritabanı/env değiştirilmemiş, servis yeniden başlatılmamıştır. Kullanıcı, kota ve audit politikalarını değiştiren eski bakım/sync script'leri bir yayın adımı değildir.
