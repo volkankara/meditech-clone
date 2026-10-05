@@ -7,6 +7,7 @@ const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   HOST: z.string().default("127.0.0.1"),
   PORT: z.coerce.number().int().min(1).max(65535).default(4100),
+  SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).default(25_000),
   DATABASE_URL: z.string().min(1),
   NEXTCLOUD_URL: z.string().url(),
   NEXTCLOUD_SERVICE_USER: z.string().min(1),

@@ -21,7 +21,7 @@
 3. Group Folders ve gerekli çekirdek uygulamaları etkinleştirin.
 4. Portal release'ini `/opt/filehub/releases/<sha>` altına alın, env dosyasını symlink ile bağlayın.
 5. `npm ci`, `npm run processors:prepare` (tarayıcı OCR/PDF motorları; dil verileri için tek seferlik dış erişim veya önceden hazırlanmış `public/processors` kopyası), Prisma migrate deploy ve build çalıştırın.
-6. PM2 ecosystem dosyasıyla API'yi ve ayrı DMS worker'ını `filehub` kullanıcısı altında başlatın. Worker, Node `--env-file` ile `/etc/filehub/filehub.env` ayarlarını okur; environment dosyasında `NODE_ENV=production` ve gerçek ClamAV bağlantısı olmalıdır. Bu doküman dağıtım talimatıdır; mevcut geliştirme çalışmasında deploy yapılmaz.
+6. PM2 ecosystem dosyasıyla API'yi ve ayrı DMS worker'ını `filehub` kullanıcısı altında başlatın. Her iki süreç Node `--env-file` ile `/etc/filehub/filehub.env` ayarlarını okur; environment dosyasında `NODE_ENV=production` ve gerçek ClamAV bağlantısı olmalıdır. Bu doküman dağıtım talimatıdır; mevcut geliştirme çalışmasında deploy yapılmaz.
 7. Nginx konfigürasyonunu test edip reload edin.
 8. `/healthz`, `/readyz`, login, 10 MiB test upload ve download smoke testlerini çalıştırın.
 
@@ -53,7 +53,13 @@ Worker ayarları ve yerel doğrulama [geliştirme belgesinde](development.md#kal
 
 Hata kuyruğundaki dosya işi, belge düzenleme yetkisi olan kullanıcı tarafından UI veya `POST /api/dms/documents/:id/reprocess` ile yeniden kuyruğa alınır. Aktif lease ve `INFECTED` sürüm reddedilir. Kabul yönlendirme dead-letter olayının yönetim/replay arayüzü ve storage reconciliation henüz tamamlanmamıştır; DB satırlarını incelemeden topluca sıfırlamayın.
 
-Child process V8 heap limiti native parser/OCR belleğini sınırlamaz ve environment minimizasyonu dosya sistemi/ağ izolasyonu sağlamaz. Üretim kabulünden önce işletim sistemi düzeyinde bellek/CPU/process/ağ sınırları, worker restart ve kurtarma tatbikatı gereklidir. PM2 process tanımı yerelde gözden geçirilmiştir; production'da çalıştırıldığı veya audit'in kapandığı iddia edilmez.
+Child process V8 heap limiti native parser/OCR belleğini sınırlamaz ve environment minimizasyonu dosya sistemi/ağ izolasyonu sağlamaz. Yerelde gerçek API/worker süreçlerinin yeniden başlatılması ve SIGKILL sonrası dosya işi kurtarması test edilmiştir; depolama Nextcloud test çiftidir ve scanner geliştirme modundadır. Üretim kabulünden önce işletim sistemi düzeyinde bellek/CPU/process/ağ sınırları, gerçek servislerle uzun yönlendirme/telafi ve backup/restore tatbikatı gereklidir. PM2 process tanımı yerelde gözden geçirilmiştir; production'da çalıştırıldığı veya audit'in kapandığı iddia edilmez.
+
+## API kapanışı ve yeniden başlatma
+
+API SIGINT, SIGTERM veya SIGHUP aldığında Fastify kapanışını yalnız bir kez başlatır. Bekleyen istekler, arşiv işi ve erişim reddi audit yazımları mevcut `onClose` yolundan tamamlanır; ardından Prisma bağlantısı kapanır ve süreç `0` ile çıkar. `SHUTDOWN_TIMEOUT_MS` varsayılanı 25.000 ms, izin verilen aralık 1.000–120.000 ms'dir. Süre aşımı veya kapanış hatası `1` ile biter; zorunlu kapanış tamamlanmamış dış depolama işlemlerini atomik hale getirmez.
+
+Hazırlanmış PM2 tanımında API `kill_timeout=30000`, worker `kill_timeout=310000` kullanır. Bunlar varsayılan API kapanış ve dosya işleme sürelerinden uzundur; süre ayarlarını artırırsanız supervisor grace süresini de uyumlu değiştirin. Uzun kabul yönlendirmesi henüz aynı süre/lease kanıtına sahip değildir. PM2 restart, gerçek servis arızası ve host kaybı yerel süreç testinin kapsamında değildir; production runbook kabulünde ayrıca doğrulanmalıdır.
 
 ## Disk eşiği
 

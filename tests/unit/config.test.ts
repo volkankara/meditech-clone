@@ -14,6 +14,11 @@ const baseEnv: NodeJS.ProcessEnv = {
   ARCHIVE_ENABLED: "true",
   TRUST_PROXY: "false",
 };
+test("API shutdown deadline defaults to 25 seconds and accepts only bounded values", () => {
+  assert.equal(loadConfig(baseEnv).SHUTDOWN_TIMEOUT_MS, 25_000);
+  assert.equal(loadConfig({ ...baseEnv, SHUTDOWN_TIMEOUT_MS: "1000" }).SHUTDOWN_TIMEOUT_MS, 1000);
+  for (const value of ["999", "120001", "-1", "invalid"]) assert.throws(() => loadConfig({ ...baseEnv, SHUTDOWN_TIMEOUT_MS: value }), /SHUTDOWN_TIMEOUT_MS/);
+});
 
 test("boş opsiyonel Nextcloud yönetici bilgilerini tanımsız kabul eder", () => {
   const config = loadConfig(baseEnv);
