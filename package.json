@@ -26,6 +26,7 @@
     "processors:prepare": "node scripts/prepare-processors.mjs",
     "stack:local": "node scripts/local-stack.mjs",
     "test:local": "node scripts/run-local-tests.mjs",
+    "test:local-lifecycle": "node --test tests/operations/local-stack-lifecycle.test.mjs",
     "check:local": "node scripts/check-local.mjs",
     "test:e2e": "playwright test"
   },
