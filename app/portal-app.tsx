@@ -113,7 +113,7 @@ type PortalView = "overview" | "spaces" | "documents" | "intake" | "activity" | 
 type FileFilter = "all" | "files" | "folders";
 type Notice = { kind: "success" | "error" | "info"; message: string };
 type ActivityItem = { id: string; action: string; objectType: string; objectName?: string; outcome?: "SUCCESS" | "DENIED" | "FAILED"; createdAt: string; user?: { id: string; username?: string; displayName: string }; space?: { id: string; name: string } };
-type ArchiveItem = { id: string; status: "QUEUED" | "PROCESSING" | "READY" | "FAILED" | "EXPIRED" | "CANCELLED"; progress: number; sizeBytes: string | null; errorCode?: string; createdAt: string; completedAt?: string; expiresAt?: string; space: { id: string; name: string }; requestedBy: { id: string; displayName: string } };
+type ArchiveItem = { id: string; status: "QUEUED" | "PROCESSING" | "READY" | "FAILED" | "EXPIRED" | "CANCELLED"; progress: number; sizeBytes: string | null; errorCode?: string; requiresRebuild?: boolean; createdAt: string; completedAt?: string; expiresAt?: string; space: { id: string; name: string }; requestedBy: { id: string; displayName: string } };
 type ManagedUser = { id: string; username: string; email?: string; displayName: string; role: "USER" | "SYSTEM_ADMIN"; status: "ACTIVE" | "DISABLED"; quotaBytes: string; mustChangePassword?: boolean; passwordResetPending?: boolean; createdAt: string; updatedAt?: string; _count?: { ownedSpaces: number; memberships: number } };
 type ManagedUserDetail = ManagedUser & {
   failedLoginCount: number;
@@ -1405,7 +1405,27 @@ function ActivityView({ items, search, isAdmin, hasMore, onRefresh, onLoadMore }
 function ArchivesView({ items, search, onRefresh, onCancel }: { items: ArchiveItem[]; search: string; onRefresh: () => void; onCancel: (item: ArchiveItem) => void }) {
   const query = search.toLocaleLowerCase("tr-TR");
   const filtered = items.filter((item) => item.space.name.toLocaleLowerCase("tr-TR").includes(query));
-  return <section className="content"><PageTitle eyebrow="UZUN SÜRELİ SAKLAMA" title="Arşivler" description="Talep edilen arşiv paketlerinin durumunu takip edin; hazır paketler 7 gün boyunca indirilebilir." action={<button className="secondary-button" onClick={onRefresh}><RefreshCw size={16}/>Yenile</button>}/><div className="management-card">{filtered.length ? <table className="management-table archive-table"><thead><tr><th>Ortak alan</th><th>Talep eden</th><th>Durum</th><th>İlerleme</th><th>Oluşturulma</th><th>Boyut</th><th>İşlem</th></tr></thead><tbody>{filtered.map((item) => <tr key={item.id}><td><strong>{item.space.name}</strong>{item.status === "FAILED" && <small className="archive-error">{item.errorCode || "Arşiv hazırlanamadı"}</small>}</td><td>{item.requestedBy.displayName}</td><td><StatusBadge value={item.status}/></td><td><div className="archive-progress"><i style={{ width: `${item.progress}%` }}/></div><small>%{item.progress}</small></td><td>{formatDateTime(item.createdAt)}</td><td>{item.sizeBytes ? formatBytes(Number(item.sizeBytes)) : "—"}</td><td><div className="row-actions">{item.status === "READY" && <button className="table-action" onClick={() => window.open(`/api/archives/${item.id}/download`, "_blank")}><ArrowDownToLine size={14}/>İndir</button>}{["QUEUED", "PROCESSING", "READY"].includes(item.status) && <button className="table-action danger-text" onClick={() => onCancel(item)}>İptal</button>}</div></td></tr>)}</tbody></table> : <EmptyPanel icon={<Archive size={28}/>} title="Arşiv işi bulunmuyor" text="Alan sahibi, ortak alan ayarlarından gerçek bir ZIP arşivi talep edebilir."/>}</div></section>;
+  const errors: Record<string, string> = {
+    DOCUMENT_QUARANTINED: "Belge taraması tamamlanmadığı veya karantina nedeniyle arşiv hazırlanamadı.",
+    PERMISSION_DENIED: "Arşivdeki tüm belgeleri indirme yetkiniz bulunmuyor.",
+    NOT_FOUND: "Arşivdeki belgeye erişim artık doğrulanamıyor.",
+    ARCHIVE_DOCUMENT_CHANGED: "Belge dosyaları doğrulanamadı. Alanı kontrol edip arşivi yeniden oluşturun.",
+    ARCHIVE_DOCUMENT_CHECKSUM: "Belge dosyasının bütünlüğü doğrulanamadı. Sistem yöneticisine bildirin.",
+    ARCHIVE_SOURCE_SIZE_CHANGED: "Dosya boyutu doğrulanamadı. Alanı kontrol edip arşivi yeniden oluşturun.",
+    ARCHIVE_TOO_MANY_FILES: "Arşiv dosya sayısı sistem sınırını aşıyor.",
+    SPACE_CLOSED: "Ortak alan kapalı olduğu için arşiv hazırlanamadı.",
+  };
+  return <section className="content">
+    <PageTitle eyebrow="ZIP ARŞİVLERİ" title="Arşivler" description="Hazır paketler 7 gün boyunca, güncel alan ve belge erişiminiz doğrulanarak indirilebilir. ZIP, tam sunucu yedeğinin veya belge saklama politikasının yerine geçmez." action={<button className="secondary-button" onClick={onRefresh}><RefreshCw size={16}/>Yenile</button>}/>
+    <div className="management-card">{filtered.length ? <table className="management-table archive-table">
+      <thead><tr><th>Ortak alan</th><th>Talep eden</th><th>Durum</th><th>İlerleme</th><th>Oluşturulma</th><th>Boyut</th><th>İşlem</th></tr></thead>
+      <tbody>{filtered.map((item) => <tr key={item.id}>
+        <td><strong>{item.space.name}</strong>{item.status === "FAILED" && <small className="archive-error">{errors[item.errorCode ?? ""] ?? "Arşiv hazırlanamadı. Alanı kontrol edin veya sistem yöneticisine bildirin."}</small>}{item.requiresRebuild && <small className="archive-error">Bu eski paketin belge güvenliği doğrulanamıyor. Ortak alan ayarlarından arşivi yeniden oluşturun.</small>}</td>
+        <td>{item.requestedBy.displayName}</td><td><StatusBadge value={item.status}/></td><td><div className="archive-progress"><i style={{ width: `${item.progress}%` }}/></div><small>%{item.progress}</small></td><td>{formatDateTime(item.createdAt)}</td><td>{item.sizeBytes ? formatBytes(Number(item.sizeBytes)) : "—"}</td>
+        <td><div className="row-actions">{item.status === "READY" && !item.requiresRebuild && <button className="table-action" onClick={() => window.open(`/api/archives/${item.id}/download`, "_blank")}><ArrowDownToLine size={14}/>İndir</button>}{["QUEUED", "PROCESSING", "READY"].includes(item.status) && <button className="table-action danger-text" onClick={() => onCancel(item)}>İptal</button>}</div></td>
+      </tr>)}</tbody>
+    </table> : <EmptyPanel icon={<Archive size={28}/>} title="Arşiv işi bulunmuyor" text="Alan sahibi, ortak alan ayarlarından gerçek bir ZIP arşivi talep edebilir."/>}</div>
+  </section>;
 }
 
 function UsersView({ users, currentUserId, search, onCreate, onInspect, onUpdate, onReset, onDelete, onRefresh }: {

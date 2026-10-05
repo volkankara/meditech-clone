@@ -1,9 +1,10 @@
 import { ZipArchive } from "archiver";
+import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
-import { Readable } from "node:stream";
+import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { FastifyBaseLogger } from "fastify";
 import type { AppConfig } from "../config.js";
@@ -11,6 +12,9 @@ import { AppError } from "../lib/errors.js";
 import { normalizeRelativePath } from "../lib/path.js";
 import { prisma } from "../lib/prisma.js";
 import type { NextcloudClient } from "../nextcloud/client.js";
+import { archiveEntryLimit } from "../dms/archive.js";
+import { isReservedDocumentPath } from "../dms/storage.js";
+import { assertArchiveManifest, prepareArchiveManifest } from "./archive-documents.js";
 
 const archiveFolder = "Buray-File-Hub-Arsivleri";
 const archiveLifetimeMs = 7 * 24 * 60 * 60_000;
@@ -96,13 +100,15 @@ export class ArchiveWorker {
     if (!result.count) throw new ArchiveCancelledError();
   }
 
-  private async collectEntries(mountPoint: string, directory = ""): Promise<ArchiveEntry[]> {
+  private async collectEntries(mountPoint: string, directory = "", budget = { count: 0 }): Promise<ArchiveEntry[]> {
     const entries = await this.nextcloud.listFiles(mountPoint, directory);
     const result: ArchiveEntry[] = [];
     for (const entry of entries) {
+      budget.count += 1;
+      if (budget.count > archiveEntryLimit) throw new AppError(413, "ARCHIVE_TOO_MANY_FILES", "Arşiv dosya sayısı sistem sınırını aşıyor.");
       const path = normalizeRelativePath([directory, entry.name].filter(Boolean).join("/"));
       result.push({ path, isDirectory: entry.isDirectory, size: entry.isDirectory ? 0 : entry.size });
-      if (entry.isDirectory) result.push(...await this.collectEntries(mountPoint, path));
+      if (entry.isDirectory) result.push(...await this.collectEntries(mountPoint, path, budget));
     }
     return result;
   }
@@ -121,13 +127,24 @@ export class ArchiveWorker {
     const contentsRoot = join(temporaryRoot, "contents");
     const zipPath = join(temporaryRoot, `${job.id}.zip`);
     const resultRef = `${archiveFolder}/${job.id}.zip`;
+    let uploaded = false;
 
     try {
       await mkdir(contentsRoot, { recursive: true });
       await prisma.activityLog.create({
         data: { userId: job.requestedById, spaceId: job.spaceId, action: "ARCHIVE_PROCESSING", objectType: "archive", objectId: job.id, objectName: job.space.name, metadata: { provider: job.provider } },
       });
-      const entries = await this.collectEntries(job.space.nextcloudMountPoint);
+      const collected = await this.collectEntries(job.space.nextcloudMountPoint);
+      const manifest = await prepareArchiveManifest(collected.filter((entry) => !entry.isDirectory).map((entry) => entry.path), job.spaceId, job.requestedById, this.config);
+      const dmsFiles = new Map(manifest.entries.map((entry) => [entry.path, entry]));
+      const dmsDirectories = new Set<string>();
+      for (const entry of manifest.entries) {
+        const segments = entry.path.split("/");
+        dmsDirectories.add(segments[0]);
+        dmsDirectories.add(`${segments[0]}/${segments[1]}`);
+      }
+      // Do not reveal empty orphan/document directory names through ZIP directory entries.
+      const entries = collected.filter((entry) => !entry.isDirectory || !isReservedDocumentPath(entry.path) || dmsDirectories.has(entry.path));
       const totalBytes = entries.reduce((sum, entry) => sum + entry.size, 0);
       if (totalBytes > this.config.ARCHIVE_MAX_SIZE_BYTES) {
         throw new AppError(413, "ARCHIVE_TOO_LARGE", "Ortak alan arşiv boyutu sistem sınırını aşıyor.");
@@ -145,8 +162,18 @@ export class ArchiveWorker {
         await mkdir(dirname(target), { recursive: true });
         const response = await this.nextcloud.downloadFile(job.space.nextcloudMountPoint, entry.path);
         if (!response.body) throw new AppError(502, "ARCHIVE_SOURCE_EMPTY", "Arşiv kaynağı dosya servisinden okunamadı.");
-        await pipeline(Readable.fromWeb(response.body as import("node:stream/web").ReadableStream), createWriteStream(target));
-        downloadedBytes += entry.size;
+        const expected = dmsFiles.get(entry.path);
+        const hash = createHash("sha256");
+        let actualSize = 0;
+        const verify = new Transform({ transform: (chunk: Buffer, _encoding, callback) => {
+          actualSize += chunk.length;
+          downloadedBytes += chunk.length;
+          if (downloadedBytes > this.config.ARCHIVE_MAX_SIZE_BYTES || (expected && actualSize > Number(expected.size))) return callback(new AppError(413, "ARCHIVE_SOURCE_SIZE_CHANGED", "Arşiv kaynağının boyutu doğrulanamıyor."));
+          if (expected) hash.update(chunk);
+          callback(null, chunk);
+        } });
+        await pipeline(Readable.fromWeb(response.body as import("node:stream/web").ReadableStream), verify, createWriteStream(target));
+        if (expected && (actualSize !== Number(expected.size) || hash.digest("hex") !== expected.sha256)) throw new AppError(409, "ARCHIVE_DOCUMENT_CHECKSUM", "Belge dosyasının bütünlüğü doğrulanamadığı için arşiv hazırlanamadı.");
         const downloadRatio = totalBytes > 0 ? downloadedBytes / totalBytes : 1;
         await this.setProgress(job.id, 8 + downloadRatio * 62);
       }
@@ -174,19 +201,25 @@ export class ArchiveWorker {
       }
       await this.nextcloud.ensureServiceFolder(archiveFolder);
       await this.nextcloud.uploadServiceFile(resultRef, createReadStream(zipPath), archiveStat.size);
+      uploaded = true;
+      await assertArchiveManifest(manifest, job.spaceId, job.requestedById, this.config);
       const completedAt = new Date();
-      const ready = await prisma.archiveJob.updateMany({
-        where: { id: job.id, status: "PROCESSING" },
-        data: { status: "READY", progress: 100, resultRef, sizeBytes: BigInt(archiveStat.size), completedAt, expiresAt: new Date(completedAt.getTime() + archiveLifetimeMs), errorCode: null },
+      const ready = await prisma.$transaction(async (tx) => {
+        const changed = await tx.archiveJob.updateMany({
+          where: { id: job.id, status: "PROCESSING" },
+          data: { status: "READY", progress: 100, resultRef, sizeBytes: BigInt(archiveStat.size), dmsManifest: manifest, completedAt, expiresAt: new Date(completedAt.getTime() + archiveLifetimeMs), errorCode: null },
+        });
+        if (changed.count) await tx.activityLog.create({
+          data: { userId: job.requestedById, spaceId: job.spaceId, action: "ARCHIVE_READY", objectType: "archive", objectId: job.id, objectName: job.space.name, metadata: { sizeBytes: archiveStat.size, expiresAt: new Date(completedAt.getTime() + archiveLifetimeMs).toISOString() } },
+        });
+        return changed;
       });
       if (!ready.count) {
         await this.nextcloud.deleteServiceFile(resultRef).catch(() => undefined);
         throw new ArchiveCancelledError();
       }
-      await prisma.activityLog.create({
-        data: { userId: job.requestedById, spaceId: job.spaceId, action: "ARCHIVE_READY", objectType: "archive", objectId: job.id, objectName: job.space.name, metadata: { sizeBytes: archiveStat.size, expiresAt: new Date(completedAt.getTime() + archiveLifetimeMs).toISOString() } },
-      });
     } catch (error) {
+      if (uploaded) await this.nextcloud.deleteServiceFile(resultRef).catch(() => this.logger.warn({ jobId }, "unpublished archive cleanup failed"));
       if (error instanceof ArchiveCancelledError) {
         await prisma.activityLog.create({
           data: { userId: job.requestedById, spaceId: job.spaceId, action: "ARCHIVE_CANCELLED", objectType: "archive", objectId: job.id, objectName: job.space.name },

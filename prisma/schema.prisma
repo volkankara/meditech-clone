@@ -353,6 +353,8 @@ model ArchiveJob {
   resultRef    String?       @db.VarChar(2048)
   sizeBytes    BigInt?
   errorCode    String?       @db.VarChar(80)
+  // Server-only, verified DMS files included in this ZIP. Null means legacy/unverified.
+  dmsManifest  Json?
   createdAt    DateTime      @default(now())
   startedAt    DateTime?
   completedAt  DateTime?

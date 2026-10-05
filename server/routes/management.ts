@@ -9,6 +9,8 @@ import { securePasswordSchema } from "../lib/validation.js";
 import { prisma } from "../lib/prisma.js";
 import type { NextcloudClient } from "../nextcloud/client.js";
 import { requireSpaceOwner } from "../services/access.js";
+import { archivePublicView } from "../dms/archive.js";
+import { assertArchiveManifest } from "../services/archive-documents.js";
 import type { ArchiveWorker } from "../services/archives.js";
 import { writeAudit } from "../services/audit.js";
 import { requireAuth, requireCsrf } from "../services/auth.js";
@@ -159,7 +161,7 @@ export async function managementRoutes(app: FastifyInstance, config: AppConfig, 
         requestedBy: { select: { id: true, displayName: true } },
       },
     });
-    return jobs.map((job) => ({ ...job, sizeBytes: job.sizeBytes?.toString() ?? null }));
+    return jobs.map(archivePublicView);
   });
 
   app.post("/api/spaces/:id/archives", {
@@ -179,7 +181,7 @@ export async function managementRoutes(app: FastifyInstance, config: AppConfig, 
     const job = await prisma.archiveJob.create({ data: { spaceId: id, requestedById: request.auth!.userId } });
     await writeAudit(request, { spaceId: id, action: "ARCHIVE_REQUESTED", objectType: "archive", objectId: job.id, objectName: space.name, metadata: { estimatedBytes: usage.usedBytes.toString() } });
     archiveWorker.wake();
-    return reply.code(202).send({ ...job, sizeBytes: null });
+    return reply.code(202).send(archivePublicView(job));
   });
 
   app.get("/api/archives/:id/download", { preHandler: [requireAuth] }, async (request, reply) => {
@@ -191,6 +193,7 @@ export async function managementRoutes(app: FastifyInstance, config: AppConfig, 
     if (!job) throw notFound("Arşiv işi bulunamadı.");
     if (job.status !== "READY" || !job.resultRef) throw conflict("ARCHIVE_NOT_READY", "Arşiv henüz indirilmeye hazır değil.");
     if (job.expiresAt && job.expiresAt <= new Date()) throw new AppError(410, "ARCHIVE_EXPIRED", "Arşivin indirme süresi dolmuş.");
+    await assertArchiveManifest(job.dmsManifest, job.spaceId, request.auth!.userId, config, request);
     const response = await nextcloud.downloadServiceFile(job.resultRef);
     const filename = `${job.space.name.replace(/["\r\n/\\]/g, "_")}.zip`;
     reply.header("Content-Type", "application/zip");
