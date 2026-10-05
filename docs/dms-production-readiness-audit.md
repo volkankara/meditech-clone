@@ -4,7 +4,7 @@
 >
 > Kapsam: Belge Merkezi, Belge Kabul ve bunların FileHub çekirdeğiyle entegrasyonu
 >
-> Çalışma ortamı: Yalnız yerel geliştirme ve doğrulama; bu program deploy içermez
+> Çalışma ortamı: Yerel geliştirme/doğrulama ve yetkili salt okunur canlı envanteri; deploy yapılmadı
 >
 > Başlangıç kararı: **Production-ready değil**
 
@@ -33,7 +33,7 @@ Production-ready kararı ancak aşağıdaki kapıların tamamı kapandığında 
 
 ### Kod ve veri modeli
 
-- `prisma/schema.prisma` ve 27 migration
+- `prisma/schema.prisma` ve 30 yerel migration; canlıda uygulanmış 16 migration'ın salt okunur envanteri
 - `server/routes/documents.ts`, `server/routes/intake.ts`, `server/routes/contract-reviews.ts`
 - `server/services/documents.ts`, `server/services/intake.ts`, `server/services/transfer.ts`
 - `server/access/*`, `server/dms/*`, `server/services/audit.ts`
@@ -57,11 +57,13 @@ E2E sonucu uygulama davranışı hakkında bir başarısızlık kanıtı değild
 
 ### İyileştirme sonrası güncel kanıtlar
 
-5 Ekim 2026 tarihli son tamamen başarılı `npm run check:local` doğrulamasında 120 unit testi, production build ve SSR testi; 27 üst seviye entegrasyon senaryosu; altı CLI alt senaryosu içeren bir operasyon testi; 23 tarayıcı regresyonu ve ayrı sunucu işleme modunda üç E2E senaryosu geçti. Production dependency audit sıfır açık döndürdü. TypeScript, lint ve Prisma validate geçti. Prisma kontrolüne gerekli yerel `DATABASE_URL` açıkça sağlandı. Legacy paketteki iki worker ve bir bildirim testi bilerek atlanır ve hemen ardından ayrı worker modunda çalıştırılır; toplam 26 tarayıcı senaryosu doğrulanmıştır. Ret bildirimi, gecikmiş onay görevi, saklama politikası ve güvenli ZIP arşivi senaryoları bu tam pakete dahildir.
+5 Ekim 2026 tarihli son tamamen başarılı `npm run check:local` doğrulamasında 128 unit testi, native Node production build ve iki SSR testi; 31 üst seviye entegrasyon senaryosu; altı CLI alt senaryosu içeren bir operasyon testi; 26 tarayıcı regresyonu ve ayrı sunucu işleme modunda üç E2E senaryosu geçti. Ayrıca native Node HTTP/tarayıcı güvenlik testi hydration ve enjekte edilmiş inline script reddini doğruladı. TypeScript, lint ve Prisma validate geçti. Legacy paketteki iki worker ve bir bildirim testi ayrı worker moduna ayrılır; 29 farklı işlevsel tarayıcı senaryosu ve ayrı güvenlik testi doğrulanmıştır. Yeni kalıcı depolama kurtarması, farklı kişilerin saklama incelemesi ve mobil/klavye akışları tam pakete dahildir. Bu koşu ERP merge öncesindeki yerel sürüme aittir; ERP birleştirmesi sonrası tekrar gerekir.
+
+`npm audit --omit=dev` sıfır bulgu verir; tam dependency audit ise `braces` kaynaklı yedi high zincir kaydı bildirir. API/worker `tsx`, portal `vinext` ile çalıştığı için dev etiketi tek başına runtime kapsamından çıkarma gerekçesi değildir. Vinext/RSC uyumlu çift ve düzeltilebilen transitive paketler güncellendi; yayımlanmış düzeltmesi olmayan glob açığı için erişilebilirlik analizi/risk kabulü açık kalır. Yerel test kapısının geçmesi tam dependency veya gerçek yayın kabulünün geçtiği anlamına gelmez.
 
 Önceki local process-kapanış testindeki `kill EPERM` hatası düzeltildi. Sahip olunan group leader çıktıktan sonraki geçici izin hatası başarı sayılmaz; group gerçekten kaybolana kadar sınırlı sürede yeniden kontrol edilir. Kalıcı izin hatası ve ilk sinyalde izin reddi hata vermeye devam eder. Bu ayrımı üç regresyon testi ve tam kapı doğrular. İlişki UI kontrolü ek upload'larla ortak IP sınırını tüketmez; mevcut 61-belgeli arama corpus'unda 32 ilişkiyi iki, 60 adayı üç sayfada tekrarsız yükler. Production rate limit gevşetilmemiştir.
 
-Genel durum: 19 P0/P1 bulgunun on ikisi tamamlandı, yedisi kısmen/büyük ölçüde tamamlandı. P0 dağılımı iki tamamlanan ve üç kısmi; P1 dağılımı on tamamlanan ve dört kısmi maddedir. Kısmi maddeler yayın engelleyici olmaya devam eder. Madde ağırlıkları farklı olduğundan bu sayılar toplam iş yüzdesi değildir. DMS-P1-09 uygulama içi bildirimle, DMS-P1-12 yükleme bütçesiyle, DMS-P1-13 kullanılmayan OpenAI/Gmail için açıkça kapalı API/UI profiliyle kapandı; gerçek sağlayıcıları açma kabulü yapılmadı. DMS-P1-14 için versiyonlu saklama kuralları ve yetkili inceleme raporu tamamlandı; çoklu onay ve fiziksel imha kabulü açık kalır. Kalan gerçek servis, tutarlılık, kurumsal kaynak/operasyon ve retention kabul kapıları nedeniyle goal tamamlanmış değildir. Yönetim ve departman kullanıcıları için sunum, uygulama geliştirmesi ve doğrulaması tamamen bittikten sonra hazırlanacaktır.
+Genel durum: Canlı sürüm farkı yeni DMS-P0-06 bulgusudur; dependency kapsamı genişletildiğinde DMS-P0-01 yeniden kısmi durumdadır. Toplam 20 P0/P1 bulguda 11 tamam, sekiz kısmi ve bir açık madde vardır. Bunlar iş yüzdesi değildir; açık/kısmi maddeler yayın engelleyicidir. DMS-P1-14 için farklı kişilerin onayları ve immutable inceleme kanıtı tamamlandı; fiziksel imha ve backup/ZIP etkisi kapalı/açık kabul kapsamındadır. Goal tamamlanmamıştır. Yönetim ve departman kullanıcıları için sunum uygulama geliştirmesi ve doğrulamasından sonra hazırlanacaktır.
 
 Arama fazı 100.000 sentetik kayıtta 50.000 yetkili belgeyi eksiksiz sayar ve 4.000 güvenilir içerik eşleşmesini tavan olmadan bulur. Son tam başarılı koşuda metadata servis araması 753 ms, içerik servis araması 47 ms sürdü; seçici, yetkili sorgunun doğal planında metadata trigram indeksi ve yaklaşık 14 ms execution görüldü. Aynı fixture'daki 50.000 kabul kaydı ve 4.002 bekleyen iş için sayfalama/arama çoklu sorgu paketi 804 ms sürdü. Bunlar tek yerel koşunun ölçümleridir; production SLA veya eşzamanlı yük kanıtı değildir. UI belge ve iş kuyruklarında üç sayfa/geri gezinmeyi 61, kabul kuyruğunda ikinci sayfa ve aramayı 31 gerçek HTTP yüklemesiyle doğrular. DMS query değerleri API request logunda redakte edilir; reverse proxy/APM kabulü ayrı production kapısıdır.
 
@@ -75,7 +77,7 @@ Yerel SIGTERM'de gözlenen orphan sorunu gömülü PostgreSQL paketinin erken ex
 
 İlişki senaryoları her iki uçta merkezi yetki kontrolünü, DENY/hold/kapalı alan davranışını, yönlü ve yönsüz bağlantıları, eşzamanlı duplicate/döngü yarışını, silinmiş veya görünmeyen hedeflerin sonuç ve cursor'larda gizlenmesini ve soft-remove geçmişinin DB düzeyinde korunmasını kapsar. İki bağlantıyla sınırlandırılmış PostgreSQL havuzunda 20 paralel ilişki yazımı geçti; transaction içindeki yetki sorguları aynı bağlantıyı kullanır. Onaylı belgenin mevcut/yayınlanan sürüm pointer'ları ve snapshot'ı bağlantı eklenirken değişmez. İzole migration eski belge/sürüm verisini korur; iki E2E ilişki oluşturma, ters yönden gezinme/kaldırma ve viewer için gizli hedef/audit redaksiyonunu doğrular. SQL okuma fazında 100k belge/99.999 bağlantı fixture'ında ilk 50k gizli bağlantıya rağmen iki ilişki ve iki aday sayfası son entegrasyon koşusunda toplam 815 ms sürdü (yerel regresyon bütçesi beş saniye). SQL işlem projeksiyonu bütün katalog işlemlerinde on durum, hold, kapalı alan, yönetilen alan ve edit DENY için merkezi `evaluate` motoruyla eşleşti. Kaynağa sonradan uygulanan DENY, eski UUID anchor'ın sorguyla eşleşmesi, modern cursor bağlamı, aday hold/REVIEW/APPROVED ve kapalı alan davranışları da doğrulandı. Bu okuma kanıtı büyük grafikte yazım/döngü kontrolü veya production eşzamanlı yük kabulü değildir.
 
-Tarayıcı doğrulaması açıkça seçilmiş Chromium tabanlı Opera executable'ı ile yapıldı. `.github/workflows/validation.yml`, npm lockfile kurulumu ve Playwright'ın kendi Chromium bootstrap'ından sonra `npm run check:local` komutunu kullanır; uzak CI çalıştırılmadı. Gerçek ClamAV/Nextcloud, responsive/erişilebilirlik, yük ve kurtarma kabul kapıları halen açık olduğundan **production-ready kararı verilmez**.
+Tarayıcı doğrulaması açıkça seçilmiş Chromium tabanlı Opera executable'ı ile yapıldı. 390/768/1280px genişliklerde gerçek yükleme ve yönlendirme, manuel klavye sekmeleri, modal odak döngüsü/Escape/geri dönüş ve taşma kontrolü geçti. `.github/workflows/validation.yml` kilitli Chromium bootstrap'ını içerir; uzak CI sonucu ve bütün uygulama erişilebilirlik sertifikasyonu yoktur. Gerçek ClamAV/Nextcloud, yayın uyumluluğu, yük, dependency ve kurtarma kabul kapıları nedeniyle **production-ready kararı verilmez**.
 
 ## 3. İlk baseline mimarisi
 
@@ -196,7 +198,7 @@ Hedef: Kota ve taşıma hesabı benzersiz fiziksel `storagePath`/blob üzerinden
 
 #### DMS-P0-01 — Production bağımlılık açıkları
 
-**Durum (2026-10-05): Tamamlandı.** `fastify` 5.12.5'e yükseltildi, `deepmerge-ts` 8.0.2 override ile sabitlendi ve `npm audit --omit=dev` sıfır production bulgusu veriyor. Lockfile, TypeScript, unit ve entegrasyon kontrolleri geçti.
+**Durum (2026-10-05): Kısmi, tam envanter kabulü yeniden açık.** `fastify` 5.12.5, kontrollü transitive güncellemeler ve scoped override'lar sonrası `npm audit --omit=dev` sıfır bulgu veriyor. Vinext 1.0.1/RSC 0.5.35 native Node profili tam yerel pakette geçti. Tam envanterde `braces <=3.0.3` kaynaklı glob/build/lint zincirinde yedi high kayıt var; [upstream düzeltme yayımlanmamış](https://github.com/advisories/GHSA-vfj7-8cjw-p6xm). Kurulumda dev dependency'ler runtime başlatıcılarını da içerir. Erişilebilirlik analizi ve yetkili süreli risk kabulü olmadan kapatılmaz; `audit fix --force` ile framework downgrade uygulanmaz.
 
 `npm audit --omit=dev`, 6 high ve 1 moderate production bulgusu bildirdi. Doğrudan `fastify` bağımlılığı; doğrulama atlama, malformed URL ile auth sınırı ve header/body validation sınıfında yayımlanmış açıkların etkilenen aralığında.
 
@@ -246,7 +248,7 @@ Kabul ölçütü:
 
 #### DMS-P0-05 — Gerçek tarayıcı release kapısı bu ortamda çalıştırılmadı
 
-**Durum (2026-10-05): Kısmen tamamlandı.** Yapılandırılabilir yerel Chromium executable desteği eklendi; mevcut 13 Playwright senaryosu, iki katalog/metadata, iki belge kodu, iki belge ilişkisi ve ayrı moddaki iki worker senaryosu gerçek Chromium tabanlı Opera motorunda geçti. Kilitli CI Chromium bootstrap workflow'u tanımlandı fakat CI sonucu alınmadı. Mobile/tablet ve erişilebilirlik kapsamı halen açık.
+**Durum (2026-10-05): Kısmen tamamlandı.** 29 işlevsel tarayıcı senaryosu ve native üretim CSP testi gerçek Chromium tabanlı Opera motorunda geçti. Yeni owner/department-user akışları üç genişlikte dinamik alan yükleme ve aynı belgeyle yönlendirmeyi, klavye sekmelerini, modal odağını ve mobil taşma kontrolünü doğrular. Kilitli CI Chromium bootstrap tanımlıdır; uzak CI ve bütün uygulama erişilebilirlik kapsamı açık kalır.
 
 13 Playwright testinden hiçbiri Chromium eksikliği nedeniyle davranış aşamasına geçemedi.
 
@@ -255,6 +257,14 @@ Kabul ölçütü:
 - Kilitli Playwright sürümünün Chromium paketi bootstrap komutuna eklenir.
 - 13 test temiz yerel ortamda geçer; trace/screenshot yalnız hata halinde saklanır.
 - DMS ve intake için mobile/tablet viewport ile klavye/erişilebilirlik kontrolleri eklenir.
+
+#### DMS-P0-06 — Canlı ERP ve core sürüm farkları korunmalı
+
+**Durum (2026-10-05): Açık.** Salt okunur envanterde canlı checkout'un eski SHA üzerinde commitlenmemiş ERP ve core değişiklikleri bulundu. Canlıda uygulanmış 16 migration'ın yalnız yedisi yerel zincirle ortak; dokuz ek migration ve ERP kimlik/SSO, soft-delete, upload FINALIZING/conflict strategy, session step-up alanları yerelde yoktur. Nextcloud 34.0.2, PostgreSQL 16.14 UTF8 ve aktif ClamAV görüldü; servis envanteri DMS kabulü değildir.
+
+Kullanıcı güvenli ERP merge'ini yetkilendirdi. Kaynak snapshot ayrı ignored yerel alana alındı; secret veya canlı veri kopyalanmadı. Sabit kullanıcı adlarına erişim/audit muafiyeti, geçmiş log silme, genel rol düşürme ve kota yeniden yazımı güvenli kimlik entegrasyonuna taşınmaz. Uygulanmış migration checksum'ları değiştirilmeden, farklı başlangıç şemalarında veriyi koruyan geçiş hazırlanmalıdır.
+
+Kabul ölçütü: Tenant ile sabit ERP kimlik bağı, replay/eşzamanlı replay ve yerel fallback reddi, mevcut DMS/çekirdek negatif testleri, her iki şema başlangıcında migration/veri korunumu, kullanıcı/rol/kota/dosya envanteri eşitliği, aynı release SHA ile staging kabulü ve uygulanabilir rollback. Canlıya reset/seed/purge/migration veya restart yapılmadı.
 
 ### P1 — Production öncesi tamamlanması gerekenler
 
@@ -302,7 +312,7 @@ Kabul ölçütü: Yetki adaylarını SQL'de daraltan sorgu, cursor pagination, `
 
 #### DMS-P1-05 — Kota ve fiziksel byte tutarlılığı
 
-**Durum (2026-10-05): Kısmen tamamlandı.** Transfer ve intake yönlendirmesi artık benzersiz `storagePath` başına fiziksel byte sayıyor; alan kullanımı SQL düzeyinde atomik rezerve ediliyor, negatif sayaç engelleniyor ve alanlar arası transfer sabit kilit sırasıyla çalışıyor. Aynı blob'u paylaşan metadata sürümü ve eşzamanlı kota yarışı entegrasyon testleriyle kapsandı. Periyodik Nextcloud reconciliation açık.
+**Durum (2026-10-05): Kısmen tamamlandı.** Fiziksel yol bazında byte hesabı, alanlar için sabit kilit sırası ve kalıcı PUT/MOVE kota rezervasyonları vardır. Çekirdek resumable upload ile DMS aynı reservation sınırını kullanır; duplicate completion ve eski refresh'in sayacı ezmesi engellenir. Operatör fiziksel hash/referans ve provider kullanımını denetleyerek gerekçeli, audit'li mutabakat yapabilir. SIGKILL/gecikmiş sonuç/rollback ve eşzamanlı kota testleri tam yerel pakette geçti. Genel periyodik Nextcloud mutabakatı ve gerçek servis kabulü açık.
 
 Kota kontrolü write öncesi atomik rezervasyon değil. Departman transferinde bütün `DocumentVersion.size` değerleri toplanıyor; aynı `storagePath`'i paylaşan metadata sürümleri fiziksel byte'ı tekrar sayabilir. Eşzamanlı yüklemeler de limiti aşabilir.
 
@@ -326,7 +336,7 @@ Kabul ölçütü: Hassas veri redaksiyon politikasına uygun alan bazlı diff; a
 
 #### DMS-P1-08 — Kalıcı reconciliation/outbox yok
 
-**Durum (2026-10-05): Kısmen tamamlandı.** Transactional `DmsOutbox`, benzersiz olay anahtarı ve kabul sınıflandırma/yönlendirme teslimatı eklendi. Bu domain outbox'ı fiziksel depolama transaction journal'ının yerine geçmez. Nextcloud put/move/delete telafisi, orphan taraması ve reconciliation hâlen açıktır.
+**Durum (2026-10-05): Kısmen tamamlandı.** Transactional `DmsOutbox` yanında kalıcı `StorageOperation` PUT/MOVE journal'ı, lease/token, recovery döngüsü ve inspect/recover/retry/resolve aracı vardır. Belirsiz sonuçta referanslı dosya korunur ve reservation bırakılmaz; gecikmiş provider PUT/MOVE tekrar kontrol edilir. Başlangıç/30 saniyelik bounded döngü uzun OCR'dan bağımsızdır. SIGKILL PUT/MOVE, belirsiz/gecikmiş sonuç, cross-FileHub kota ve audit'li operatör çözümü tam pakette geçti. Tenant genelinde bilinmeyen/eski orphan envanteri, ZIP paket yazım/temizlik journal'ı ve gerçek sağlayıcı/restore kabulü açık kalır.
 
 Nextcloud put/move sonrası DB transaction hatasında best-effort rollback yapılıyor. Rollback de başarısız olursa yalnız log oluşuyor; orphan dosyayı veya eksik DB kaydını otomatik uzlaştıran kalıcı iş yok.
 
@@ -392,7 +402,7 @@ Kabul ölçütü: Özellik kullanılacaksa ayrı staging credentials ile opt-in 
 
 Salt okunur rapor merkezi SQL görünürlüğünü sayım ve 30 kayıtlık cursor'dan önce uygular. Hold önceliği, süresiz saklama, tür değişikliği, eksik başlangıç, süre, aktif durum, bekleyen iş ve kapalı alan nedenleri gösterilir. Süresi dolmuş arşiv/iptal yalnız inceleme adayıdır. Unit, izole eski-veri/constraint/immutable migration ve gerçek dosya/kota korunumu, paralel şema/pin yarışı, yetki geri alma/cursor entegrasyonları geçti. Gerçek tarayıcı yönetici kuralını, sıradan alan sahibinin açık bağlantısını, eski sürümün korunmasını, süresiz saklama ve hold önceliğini doğruladı. Bütün saklama senaryoları son başarılı tam `check:local` paketinde doğrulandı.
 
-Fiziksel imha her yanıtta/UI'da kapalıdır; bunu açan executor, deployment bayrağı veya silme endpoint'i yoktur. Onay sayısı yalnız kuraldır: çok kişi onay işlemi, imha kanıtı ve ZIP/backup kopyalarına etkisi henüz tamamlanmamıştır. Bu madde kapsamı daraltılarak kapatılmayacaktır.
+Farklı gerçek kullanıcıların onay süreci ve immutable inceleme kanıtı tamamlandı. Talep eden kendini onaylayamaz; vekalet farklı kişi sayılmaz, yetki/politika/revision/hold/aktif iş değişikliği eski incelemeyi geçersiz kılar. Son karar, dosya hash'li manifest ve audit tek transaction'dadır; enjekte edilmiş audit hatası hepsini geri alır. Migration/entegrasyon ve gerçek iki-onaylayan tarayıcı akışı son tam pakette geçti. Fiziksel imha her yanıt/UI'da kapalıdır; executor, deployment bayrağı veya silme endpoint'i yoktur. İnceleme kanıtı imha tutanağı değildir; ZIP/backup etkisi ve kurum politikası kabulü açık kalır. Kapsam daraltılarak kapatılmaz.
 
 **Kurum kararı (2026-10-05):** Onaylanmış saklama süreleri ve imha kuralları henüz yoktur. Politikalar yönetimden tanımlanabilir olacak; politika ve yürütme kabulü tamamlanana kadar fiziksel imha varsayılan kapalı kalacaktır. Kurumsal süre veya yasal kural geliştirme sırasında varsayılmayacaktır.
 
@@ -470,7 +480,7 @@ Uygulanmış migration dosyaları değiştirilmeyecektir.
 
 ### Faz 0 — Güvenli baseline ve release kapısı
 
-- [x] DMS-P0-01 bağımlılık açıklarını kapat.
+- [ ] DMS-P0-01 tam dependency envanterindeki kalan açığın erişilebilirlik/risk kabulünü tamamla.
 - [x] DMS-P0-02 intake ABAC/soft-delete açığını kapat ve negatif test ekle.
 - [x] Yapılandırılabilir Chromium executable desteğiyle mevcut 13 E2E testini çalıştır (CI bootstrap ve viewport kapsamı açık).
 - [x] Lint, TypeScript, Prisma validate, unit, integration ve E2E baseline'ını tek komutta raporlayan `check:local` kontrolünü ve CI bootstrap'ını tanımla (CI çalıştırma kanıtı açık).

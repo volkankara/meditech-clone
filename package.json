@@ -27,6 +27,7 @@
     "stack:local": "node scripts/local-stack.mjs",
     "test:local": "node scripts/run-local-tests.mjs",
     "test:local-lifecycle": "node --test tests/operations/local-stack-lifecycle.test.mjs",
+    "test:production-portal": "node --test tests/operations/production-portal-csp.test.mjs",
     "check:local": "node scripts/check-local.mjs",
     "test:e2e": "playwright test"
   },
@@ -61,7 +62,7 @@
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
     "@vitejs/plugin-react": "6.0.2",
-    "@vitejs/plugin-rsc": "0.5.26",
+    "@vitejs/plugin-rsc": "0.5.35",
     "embedded-postgres": "^18.4.0-beta.17",
     "eslint": "9.39.4",
     "eslint-plugin-jsx-a11y": "6.10.2",
@@ -74,12 +75,13 @@
     "tsx": "^4.23.12",
     "typescript": "5.9.3",
     "typescript-eslint": "8.59.3",
-    "vinext": "^1.0.0-beta.5",
+    "vinext": "1.0.1",
     "vite": "^8.2.1",
     "wrangler": "^4.120.1"
   },
   "overrides": {
-    "deepmerge-ts": "8.0.2"
+    "deepmerge-ts": "8.0.2",
+    "satori": { "fflate": "0.8.3" }
   },
   "type": "module"
 }

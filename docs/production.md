@@ -6,7 +6,7 @@
 |---|---|---|
 | Nginx | `www-data` | `0.0.0.0:80/443` |
 | Portal API | `filehub` | `127.0.0.1:4100` |
-| Portal frontend | statik / `filehub` | `127.0.0.1:4200` veya Nginx statik |
+| Portal frontend (SSR) | `filehub` | `127.0.0.1:4200` |
 | Nextcloud PHP-FPM | `nextcloud`/`www-data` | Unix socket |
 | Portal PostgreSQL | `postgres` | Unix socket / localhost |
 | DMS worker | `filehub` | Ağ portu açmaz; PostgreSQL job/outbox kuyruğu |
@@ -20,12 +20,24 @@
 2. Nextcloud'u resmi tarball/container yaklaşımıyla kurun; data dizinini web root dışına taşıyın.
 3. Group Folders ve gerekli çekirdek uygulamaları etkinleştirin.
 4. Portal release'ini `/opt/filehub/releases/<sha>` altına alın, env dosyasını symlink ile bağlayın.
-5. `npm ci`, `npm run processors:prepare` (tarayıcı OCR/PDF motorları; dil verileri için tek seferlik dış erişim veya önceden hazırlanmış `public/processors` kopyası), Prisma migrate deploy ve build çalıştırın.
-6. PM2 ecosystem dosyasıyla API'yi ve ayrı DMS worker'ını `filehub` kullanıcısı altında başlatın. Her iki süreç Node `--env-file` ile `/etc/filehub/filehub.env` ayarlarını okur; environment dosyasında `NODE_ENV=production` ve gerçek ClamAV bağlantısı olmalıdır. Bu doküman dağıtım talimatıdır; mevcut geliştirme çalışmasında deploy yapılmaz.
+5. `npm ci`, `npm run processors:prepare` (sunucu/tarayıcı OCR dil verileri için tek seferlik dış erişim veya önceden hazırlanmış `public/processors` kopyası), `npm run db:generate`, `npm run db:deploy`, `npm run build:api` ve `npm run build` çalıştırın. Bu release'in API/worker'ı `tsx`, SSR başlatıcısı `vinext` kullanır; `npm ci --omit=dev` veya sonradan prune bu runtime'ları kaldırır ve kullanılmamalıdır. Tam dependency envanterini audit edin; yalnız `npm audit --omit=dev` bu kurulumun bütün runtime riskini kapsamaz.
+6. PM2 ecosystem dosyasıyla SSR portalı, API'yi ve ayrı DMS worker'ını `filehub` kullanıcısı altında başlatın. Üç süreç Node `--env-file` ile `/etc/filehub/filehub.env` ayarlarını okur; environment dosyasında `NODE_ENV=production` ve gerçek ClamAV bağlantısı olmalıdır. Portal statik export varsayılmaz; `vinext start --hostname 127.0.0.1 --port 4200` ile çalışır ve Nginx bu porta bağlanır. `/opt/filehub/logs` servis kullanıcısına ait olmalıdır. Bu doküman dağıtım talimatıdır; mevcut geliştirme çalışmasında deploy yapılmaz.
 7. Nginx konfigürasyonunu test edip reload edin.
 8. `/healthz`, `/readyz`, login, 10 MiB test upload ve download smoke testlerini çalıştırın.
 
 Rollback kod release symlink'ini önceki SHA'ya döndürür. Veritabanı migration rollback'i otomatik varsayılmaz; expand/contract migration uygulanır.
+
+## Node üretim derlemesi ve tarayıcı güvenliği
+
+`npm run build` varsayılan olarak native Node SSR üretir. `FILEHUB_BUILD_TARGET=cloudflare` yalnız açıkça seçilen alternatif derlemedir; PM2'ye Cloudflare derlemesi taşınmaz. Geliştirme profili mevcut adaptörünü korur. Portal her üretim yanıtında yeni nonce üretir; framework ve uygulama script'leri bu nonce ile çalışır. Üretim script politikasında `unsafe-inline` veya `unsafe-eval` yoktur. Yanıt cache'e alınmaz; development HMR istisnaları üretim güvenlik kabulü değildir. Zod tarayıcı validasyonu JIT kullanmaz. SSR testi nonce eşleşmesini, native Node HTTP/tarayıcı testi hydration ve enjekte edilmiş inline script reddini doğrular.
+
+5 Ekim bağımlılık güncellemesi Vinext 1.0.1 ve uyumlu RSC 0.5.35 çiftini kullanır. `npm audit --omit=dev` sıfır bulgu verir; tam envanterde `braces` kaynaklı yedi high zincir kaydı kalmıştır. [Upstream advisory](https://github.com/advisories/GHSA-vfj7-8cjw-p6xm) yayımlanmış düzeltme olmadığını bildirir. Etkilenen glob zinciri build/lint araçlarına bağlıdır; bu tespit tek başına runtime erişilemezlik veya risk kabulü kanıtı değildir. `npm audit fix --force` ile framework downgrade yapılmaz. Tam envanter riski giderilmeden veya yetkili risk kabulü olmadan yayın kapısı kapanmaz.
+
+## Canlı kurulum karşılaştırması
+
+5 Ekim salt okunur kontrolde Ubuntu 22.04.3 LTS, Node 22.23.2, PM2 7.0.3, PostgreSQL 16.14 UTF8, Nextcloud 34.0.2 ve aktif ClamAV servisi görüldü. `pg_trgm` ve `und-x-icu` mevcut. Canlı iki servis `/home/filehub/apps/file-hub-buray` altında eski standalone portal ve derlenmiş API kullanıyor; hazırlanmış üç süreçli şablon bu kurulumla aynı değildir. Bunlar servis envanteridir; gerçek DMS tarama/yükleme/kurtarma kabulünün yerine geçmez.
+
+Canlı checkout `b3e116f6d5898b5ace6e7e2836f8c610a3a3a628` üzerinde commitlenmemiş ERP/core değişiklikleri ve yerelde bulunmayan dokuz uygulanmış migration içerir. Yerel geliştirme bu değişiklikleri ezerek dağıtılamaz. Secret içermeyen kaynak kopyası ayrı yerel alana alınmıştır; ERP kimlik bağı, kullanıcı yaşam döngüsü, upload durumu ve migration checksum'ları karşılaştırılmalıdır. Canlı veritabanı/env değiştirilmemiş, servis yeniden başlatılmamıştır. Kullanıcı, kota ve audit politikalarını değiştiren eski bakım/sync script'leri bir yayın adımı değildir.
 
 ## Opsiyonel dış servislerin kapalı profili
 
@@ -63,7 +75,7 @@ Migration normal `CREATE INDEX` kullanır; büyük canlı tablolarda yazma kilid
 
 Yerel eski-veri testleri belge metadata'sının, sürüm snapshot'ının, sayfa metninin ve iş kayıtlarının korunmasını doğrular. `20261005190000_document_queue_indexes` migration'ı belge ve bekleyen iş FIFO indekslerini ekler; aynı normal index kurulum/kilit koşulları geçerlidir. Export için eklenen `20261005200000_document_export_index` indeksi, transaction-local materialization'a geçişte `20261005200100_document_export_materialized_snapshot` ile kaldırılır; uygulanmış migration geçmişi değiştirilmez. İki adımın birlikte eski veriyi koruduğu test edilir. 100k sentetik kayıtla ana liste/arama/stats; aynı veri kümesindeki 50k kabul, 4.002 iş, 50k belge/4.002 sürümlük tam JSON export ve 99.999 bağlantıyla ilişki/aday sayfaları test edilmiştir. İlişki okumaları mevcut incident/metadata indekslerini yeniden kullanır; bu değişiklik yeni migration gerektirmez. Production eşzamanlı yük ve gerçek veri kopyası kabulü yoktur. Filtre, cursor ve test sözleşmesi [geliştirme belgesinde](development.md#belge-merkezi-arama-ve-sayfalama) açıklanır.
 
-Arama ve dinamik filtreler hassas değerleri query parametresinde taşıyabilir. API logger DMS/admin-DMS query kısmını redakte eder; bu tek başına reverse proxy, APM veya network trace kayıtlarını temizlemez. Nginx access logunda DMS için tam `$request`/`$request_uri` yerine query içermeyen `$uri` kaydedilmeli, APM URL/query capture kapatılmalı veya aynı şekilde redakte edilmelidir. Mevcut Nginx şablonu bunu otomatik sağlamaz. Gerçek proxy/APM üzerinde redaksiyon kabulü tamamlanmadan hassas filtrelerle production kullanımı kabul edilmez; lokal kod testi bu kapıyı kapatmaz.
+Arama ve dinamik filtreler hassas değerleri query parametresinde taşıyabilir. API logger DMS/admin-DMS query kısmını redakte eder; bu tek başına reverse proxy, APM veya network trace kayıtlarını temizlemez. Nginx şablonu HTTP context'inde query içermeyen `$uri` tabanlı `filehub_safe` access formatı kullanır; tam `$request`/`$request_uri`, cookie ve Authorization kaydetmez. APM URL/query capture ayrıca kapatılmalı veya aynı şekilde redakte edilmelidir. URL yolunda hassas veri bulunan endpoint'ler için ek path redaksiyonu gerekir. Gerçek proxy/APM üzerinde redaksiyon kabulü tamamlanmadan hassas filtrelerle production kullanımı kabul edilmez; lokal şablon testi bu kapıyı kapatmaz.
 
 ## JSON envanter işletimi
 
@@ -77,7 +89,7 @@ Byte sınırı `413`, yetersiz disk `507`, dolu export slotu `429`, değişen g�
 
 Production `DMS_MAX_DOCUMENT_BYTES` en fazla 20 MiB'dir; daha yüksek değer başlangıçta reddedilir. DMS büyük dosya veya resumable upload desteği iddia etmez. Belge oluşturma ve yeni dosya sürümü aynı API process kapasitesini paylaşır: `DMS_MAX_CONCURRENT_UPLOADS=2` (1–2), `DMS_MAX_PENDING_UPLOADS=32` (0–64), `DMS_UPLOAD_QUEUE_TIMEOUT_MS=5000` (100–30.000 ms). Kimlik/CSRF ve kapasite kontrolü multipart belleğe alınmadan önce çalışır. Kuyruk taşması veya bekleme süresi aşımı `429 DMS_UPLOAD_BUSY` ve `Retry-After: 1` üretir; istemci aynı upload kimliğiyle kontrollü yeniden denemelidir. Kapasite API instance başınadır; replica sayısıyla toplam kaynak ihtiyacı artar.
 
-`DMS_UPLOAD_RECEIVE_TIMEOUT_MS=120000` (1.000–300.000 ms), kabul edilen isteğin gövde alımına mutlak süre sınırı koyar; aşımında socket kapanır, istemciye bir HTTP `408` ulaşması garanti edilmez. Ayrıştırma/validasyon/depolama hatası ve gövde alırken istemci iptali kapasiteyi geri verir. Depolama/DB işlemi başladıktan sonra istemcinin kopması slotu erken serbest bırakmaz; commit veya telafi tamamlanana kadar tutulur. Kapanış yeni/kuyruktaki istekleri reddeder, eksik gövdeleri sonlandırır. Bu kontrol harici yazımı atomik hale getirmez; kilitlenen depolama, zorunlu process kapanışı ve belirsiz yazım sonuçları storage reconciliation fazının açık kapsamıdır.
+`DMS_UPLOAD_RECEIVE_TIMEOUT_MS=120000` (1.000–300.000 ms), kabul edilen isteğin gövde alımına mutlak süre sınırı koyar; aşımında socket kapanır, istemciye bir HTTP `408` ulaşması garanti edilmez. Ayrıştırma/validasyon/depolama hatası ve gövde alırken istemci iptali kapasiteyi geri verir. Depolama/DB işlemi başladıktan sonra istemcinin kopması slotu erken serbest bırakmaz; commit veya telafi tamamlanana kadar tutulur. Kapanış yeni/kuyruktaki istekleri reddeder, eksik gövdeleri sonlandırır. DMS PUT/MOVE için kalıcı journal ve sınırlı recovery vardır; harici yazım ile DB tek atomik işlem değildir. Gerçek servis/host kaybı kabulü ayrıca gerekir.
 
 Nextcloud'a aktarım mevcut streaming primitive'iyle en fazla 64 KiB byte view'ları kullanır; yeni tam dosya kopyası oluşturmaz. Ayrı 192 MiB V8 heap'li gerçek API process testi, 20 eşzamanlı isteğin her biri 20 MiB iken en fazla iki WebDAV PUT, doğru sürüm byte/checksum'u, depolama hata/kota rollback'i ve 20 MiB + 1 byte için `413` doğrular. RSS ölçümü istemci/test storage/build süreçlerini içermez; API multipart, doğrulama, scanner, DB ve fetch işini içerir. Yerel regresyon bütçesi 256 MiB RSS artışı ve 96 MiB heap artışıdır; son ölçümler audit'tedir. Bu bir OS bellek limiti, gerçek ClamAV/Nextcloud ölçümü veya production SLA değildir. API baseline, manifest ve worker bütçelerini de hesaba katın; PM2 memory restart sert bir cgroup/RSS sınırı değildir. Nginx şablonundaki 32 MiB body sınırı ve `proxy_request_buffering off` davranışını gerçek proxy'de ayrıca doğrulayın.
 
@@ -87,7 +99,15 @@ Worker ayarları ve yerel doğrulama [geliştirme belgesinde](development.md#kal
 
 `DocumentJob` ve `DmsOutbox` için en eski bekleyen iş yaşı, expired lease ve `deadLetterAt` dolu satır sayısı izlenmelidir. API `/readyz` worker'ın ilerlediğini kanıtlamaz. İşçi logları belge içeriği veya secret yazmaz; ayrıntılı kuyruk hatası yerine sabit hata kodları tutulur. Production alarm/metrik servisi henüz tamamlanmamıştır.
 
-Hata kuyruğundaki dosya işi, belge düzenleme yetkisi olan kullanıcı tarafından UI veya `POST /api/dms/documents/:id/reprocess` ile yeniden kuyruğa alınır. Aktif lease ve `INFECTED` sürüm reddedilir. Kabul yönlendirme dead-letter olayının yönetim/replay arayüzü ve storage reconciliation henüz tamamlanmamıştır; DB satırlarını incelemeden topluca sıfırlamayın.
+Hata kuyruğundaki dosya işi, belge düzenleme yetkisi olan kullanıcı tarafından UI veya `POST /api/dms/documents/:id/reprocess` ile yeniden kuyruğa alınır. Aktif lease ve `INFECTED` sürüm reddedilir. Kabul yönlendirmesi token ile sınırlandırılır; lease 20 saniyede yenilenir ve işin mutlak süresi üç dakikadır. Yönlendirme dead-letter olayının yönetim/replay arayüzü ayrı açık kapsamdır; DB satırlarını incelemeden topluca sıfırlamayın.
+
+## Depolama journal ve operatör kurtarması
+
+`20261006020000_storage_operations` kalıcı PUT/MOVE kaydı ve kota rezervasyonu ekler. `20261006040000_storage_operation_utc_defaults` UTC varsayılanlarını ileri migration ile düzeltir; uygulanmış eski dosya değiştirilmez. DMS ve çekirdek upload kabulü aynı alan kilitleri/rezervasyonlarını hesaba katar. Belge, sürüm, byte sayacı, journal sonucu ve audit ilgili domain transaction'ında birlikte kaydedilir. Belirsiz sağlayıcı sonucunda referanslı dosya tahminen silinmez; kayıt inceleme durumuna geçebilir ve rezervasyon korunur.
+
+Worker başlangıcında ve 30 saniyelik bağımsız döngüde en fazla on journal kaydını işler; recovery çağrısı 30 saniyeyle sınırlandırılır. Açık journal bulunan belgede dosya okuma/çıkarım/yönlendirme engellenir. Gecikmiş sağlayıcı PUT/MOVE sonuçları yeniden kontrol edilir. Bu döngü bütün tenant'ın bilinmeyen eski dosyalarını veya ZIP paketlerini otomatik silen genel orphan taraması değildir.
+
+Operatör aracı `npx tsx server/scripts/storage-recovery.ts inspect <UUID>` ve `recover <UUID>` sağlar. `retry` ve `resolve` aktif sistem yöneticisinin `--actor` kullanıcı adını ve anlamlı `--reason` gerekçesini ister; `resolve --reconcile-quota` açık kota mutabakatıdır. Çözüm fiziksel dosya hash/boyut ve domain referanslarını denetler, immutable audit üretir; bilinmeyen dosyaları korur. UUID, günlük ve iş durumunu inceleyin; satırları veya reservation/lease alanlarını elle topluca temizlemeyin. Gerçek Nextcloud, restore ve depolama kapasitesi kabulü halen zorunludur.
 
 Child process V8 heap limiti native parser/OCR belleğini sınırlamaz ve environment minimizasyonu dosya sistemi/ağ izolasyonu sağlamaz. Yerelde gerçek API/worker süreçlerinin yeniden başlatılması ve SIGKILL sonrası dosya işi kurtarması test edilmiştir; depolama Nextcloud test çiftidir ve scanner geliştirme modundadır. Üretim kabulünden önce işletim sistemi düzeyinde bellek/CPU/process/ağ sınırları, gerçek servislerle uzun yönlendirme/telafi ve backup/restore tatbikatı gereklidir. PM2 process tanımı yerelde gözden geçirilmiştir; production'da çalıştırıldığı veya audit'in kapandığı iddia edilmez.
 
@@ -107,7 +127,7 @@ UTC bugün ile yedi gün sonrasındaki geçerlilik tarihi hatırlatmaları 50 be
 
 Yönetici politika kurallarını, alan sahibi belgeye bağlamayı yönetir. Katalog yetkisi özel belge erişimi değildir. Politika bağlama dosya sürümü üretmez ve mevcut/yayınlanan sürümü değiştirmez; belge revision'ını artırır. Başlangıç tarihinin UTC gün snapshot'ı alınır; sonraki metadata/yayın değişimi otomatik süre başlatmaz veya sıfırlamaz. Eksik başlangıç raporda engel olarak kalır. Aktif olmayan veya güncelliğini yitirmiş şema yeni bağlamada reddedilir; eski pinler ve geçmiş korunur.
 
-Rapor salt okunurdur ve fiziksel imha her yanıt/UI'da kapalıdır. Gün sayısı ve 2–5 farklı onaylayan kuralı tanımlamak bir yasal politika onayı veya imha yürütümü değildir; bu sürümde fiziksel silme endpoint'i, scheduler'ı veya açılabilir deployment bayrağı yoktur. Adaylık süresi dolan arşiv/iptal belgeleri için inceleme yardımcısıdır; hold, kapalı alan, aktif iş akışı veya eksik tarih engeli önceliklidir. Çok kişi onay kaydı, imha kanıtı ve backup/ZIP kopyalarının etkisi henüz tamamlanmış sayılmaz. Mevcut sağlayıcı günlük tam sunucu imajı yaklaşımı [arşiv ve veri koruma](backup-and-archive.md) belgesindedir.
+Rapor fiziksel imha yapmaz; imha her yanıt/UI'da kapalıdır. `20261006030000_retention_review_evidence` inceleme, ayrı kişilerin kararı ve immutable kanıt kaydını ekler. 2–5 gerçek, yetkili kullanıcı onayı tanımlanabilir; talep eden kendi talebini onaylayamaz ve vekalet farklı kişi şartını karşılamaz. Belge revision'ı, politika, dosya hash'leri ve güncel yetkiler kontrol edilir; hold, kapalı alan veya değişen kanıt incelemeyi engeller. Son karar, kanıt ve audit tek transaction'dadır. Bu kayıt elektronik imza, yasal politika onayı veya imha tutanağı değildir; dosyalar korunur. Fiziksel silme endpoint'i, scheduler'ı veya açılabilir deployment bayrağı yoktur. Backup/ZIP kopyalarının imha etkisi ve kurum onaylı kurallar ayrı kabul konusudur. Mevcut sağlayıcı günlük tam sunucu imajı yaklaşımı [arşiv ve veri koruma](backup-and-archive.md) belgesindedir.
 
 ## ZIP arşivinin DMS erişim sınırı
 
@@ -121,7 +141,7 @@ Arşivleme depolama/kota journal'ının veya restore tatbikatının yerine geçm
 
 API SIGINT, SIGTERM veya SIGHUP aldığında Fastify kapanışını yalnız bir kez başlatır. Bekleyen istekler, arşiv işi ve erişim reddi audit yazımları mevcut `onClose` yolundan tamamlanır; ardından Prisma bağlantısı kapanır ve süreç `0` ile çıkar. `SHUTDOWN_TIMEOUT_MS` varsayılanı 25.000 ms, izin verilen aralık 1.000–120.000 ms'dir. Süre aşımı veya kapanış hatası `1` ile biter; zorunlu kapanış tamamlanmamış dış depolama işlemlerini atomik hale getirmez.
 
-Hazırlanmış PM2 tanımında API `kill_timeout=30000`, worker `kill_timeout=310000` kullanır. Bunlar varsayılan API kapanış ve dosya işleme sürelerinden uzundur; süre ayarlarını artırırsanız supervisor grace süresini de uyumlu değiştirin. Uzun kabul yönlendirmesi henüz aynı süre/lease kanıtına sahip değildir. PM2 restart, gerçek servis arızası ve host kaybı yerel süreç testinin kapsamında değildir; production runbook kabulünde ayrıca doğrulanmalıdır.
+Hazırlanmış PM2 tanımında portal/API `kill_timeout=30000`, worker `kill_timeout=310000` kullanır. Bunlar varsayılan kapanış ve dosya işleme sürelerinden uzundur; süre ayarlarını artırırsanız supervisor grace süresini de uyumlu değiştirin. Kabul yönlendirmesinin sınırlı lease yenileme ve token fencing regresyonu yerelde doğrulanmıştır. PM2 restart, gerçek servis arızası ve host kaybı yerel süreç testinin kapsamında değildir; production runbook kabulünde ayrıca doğrulanmalıdır.
 
 ## Disk eşiği
 

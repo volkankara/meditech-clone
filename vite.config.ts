@@ -72,7 +72,11 @@ const localBindingConfig = {
     : [],
 };
 
-export default defineConfig(async () => {
+export default defineConfig(async ({ command }) => {
+  // PM2 serves a native Node SSR build. Keep the original Cloudflare adapter only for development
+  // and explicitly requested Cloudflare builds; never ship cloudflare: imports to the Node loader.
+  const target = process.env.FILEHUB_BUILD_TARGET ?? (command === "build" ? "node" : "cloudflare");
+  if (!["node", "cloudflare"].includes(target)) throw new Error("FILEHUB_BUILD_TARGET node veya cloudflare olmalıdır.");
   // Keep Wrangler and Miniflare state project-local. These are non-secret tool
   // settings; application environment belongs in ignored `.env*` files.
   process.env.WRANGLER_WRITE_LOGS ??= "false";
@@ -80,7 +84,10 @@ export default defineConfig(async () => {
   process.env.MINIFLARE_REGISTRY_PATH ??= ".wrangler/registry";
 
   // Wrangler snapshots its log path while the Cloudflare plugin is imported.
-  const { cloudflare } = await import("@cloudflare/vite-plugin");
+  const cloudflarePlugin = target === "cloudflare" ? (await import("@cloudflare/vite-plugin")).cloudflare({
+    viteEnvironment: { name: "rsc", childEnvironments: ["ssr"] },
+    config: localBindingConfig,
+  }) : undefined;
 
   return {
     server: {
@@ -102,10 +109,7 @@ export default defineConfig(async () => {
       localSecurityHeadersPlugin(),
       vinext(),
       sites(),
-      cloudflare({
-        viteEnvironment: { name: "rsc", childEnvironments: ["ssr"] },
-        config: localBindingConfig,
-      }),
+      ...(cloudflarePlugin ? [cloudflarePlugin] : []),
     ],
   };
 });

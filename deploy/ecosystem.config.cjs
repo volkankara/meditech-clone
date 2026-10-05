@@ -1,6 +1,21 @@
 module.exports = {
   apps: [
     {
+      name: "dosya-merkezi-portal",
+      script: "node_modules/vinext/dist/cli.js",
+      args: "start --hostname 127.0.0.1 --port 4200",
+      interpreter: "node",
+      node_args: "--env-file=/etc/filehub/filehub.env",
+      cwd: "/opt/filehub/current",
+      instances: 1,
+      exec_mode: "fork",
+      kill_timeout: 30000,
+      max_memory_restart: "768M",
+      env: { WRANGLER_LOG_PATH: "/opt/filehub/logs/wrangler.log" },
+      time: true,
+      merge_logs: true,
+    },
+    {
       name: "dosya-merkezi-api",
       script: "server/index.ts",
       interpreter: "node",

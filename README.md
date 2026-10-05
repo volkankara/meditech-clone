@@ -4,11 +4,11 @@ Buray Demiryolu ekipleri için Nextcloud tabanlı, güvenli kurumsal dosya porta
 
 ## Durum
 
-İlk çalışan dikey dilim şunları içerir:
+Mevcut dosya portalı ve yerelde geliştirilen belge yönetimi şunları içerir. Nihai yayın kararı, [DMS kabul denetimindeki](docs/dms-production-readiness-audit.md) kanıtlar ve gerçek sunucu kabul kontrolleriyle verilir:
 
 - Argon2id parola ve opaque HttpOnly cookie oturumu
 - CSRF, rate limit, kilitleme ve yapılandırılmış hata yanıtları
-- PostgreSQL/Prisma veri modeli ve ilk migration
+- PostgreSQL/Prisma veri modeli ve sıralı, geriye uyumlu migration'lar
 - Private / Company Public ortak alan yetkilendirmesi
 - Nextcloud Group Folders oluşturma ve kota uygulama
 - WebDAV dosya listeleme, klasör oluşturma, rename ve trashbin delete
@@ -17,9 +17,12 @@ Buray Demiryolu ekipleri için Nextcloud tabanlı, güvenli kurumsal dosya porta
 - Responsive portal, giriş, rol bazlı ortak alan detay merkezi ve yönetim ekranları
 - Sahip kontrollü üyelik/izin yönetimi, alan ayarları, sahiplik devri ve denetim zaman çizelgesi
 - Sistem yöneticisi kullanıcı yaşam döngüsü, güvenli parola sıfırlama ve kalıcı sistem politikaları
-- Belge Merkezi: sürümlenen belgeler, SHA-256 doğrulama, tarayıcıda Türkçe/İngilizce OCR ve metin çıkarımı, dosya seçiminde içerikten otomatik belge bilgisi önerisi, içerik araması, onay iş akışı, kayıt arşivi ve JSON envanter
+- Belge Merkezi: yönetilebilir belge türleri ve dinamik alanlar, ana kod–alt kod, belge ilişkileri, SHA-256 doğrulama, sürüm/revizyon geçmişi, metin çıkarımı, yetkili içerik araması, onay iş akışı, kayıt arşivi ve sınırlandırılmış JSON envanter
+- Sunucu işleme kuyruğu: kalıcı işler, süre sınırı, lease/yeniden deneme, karantina ve zararlı yazılım taraması; Türkçe/İngilizce OCR. Tarayıcıda işleme yalnız geliştirme profili içindir; production temizliği güvenilir sunucu taramasıyla doğrulanır
 - Belge yetkilendirme (RBAC/ABAC): veritabanında tanımlı roller (asistan, sorumlu, uzman, müdür ve yenileri), birim bazlı rol atamaları, beş gizlilik seviyesi, belge durumuna bağlı izinler, belge türüne göre dinamik iş akışı (inceleme → kontrol → nihai onay), görev ayrılığı, vekalet, belge bazlı özel erişim, değiştirilemez onaylı sürüm ve genişletilmiş denetim izi; ayrıntılar [docs/authorization.md](docs/authorization.md)
-- AI sözleşme incelemesi (OpenAI, doğrulanmış alıntılar, Word taslağı) ve belge kabul: departman alanları, kural tabanlı sınıflandırma/yönlendirme, kişisel alanlar ve Gmail ek alımı
+- Belge Kabul: tür/dinamik alanlarla yükleme, departman alanları, kural tabanlı sınıflandırma, kullanıcı kontrolü ve yetkili yönlendirme; kişisel alanlar
+- İsteğe bağlı AI sözleşme incelemesi, AI sınıflandırma ve Gmail ek alımı. Her biri ayrı yapılandırma ve etkinleştirme gerektirir; anahtar tanımlamak tek başına servisi açmaz. Production'da tarayıcıdan AI anahtarı kabul edilmez
+- Belge türü bazlı, sürümlenen saklama politikaları ve yetkili kuru çalışma. Kurumca onaylanmış süreler tanımlanmadan uygunluk kararı verilmez; fiziksel imha kapalıdır
 - Ubuntu/Nginx/PM2 ve Docker Compose belgeleri
 
 ## Hızlı başlangıç
@@ -36,7 +39,9 @@ npm run dev:api
 npm run dev
 ```
 
-`npm run processors:prepare`, tarayıcıda çalışan PDF.js/Tesseract motorlarını ve Türkçe/İngilizce OCR dil verilerini `public/processors` altına kopyalar (dil verileri yalnız eksikse indirilir). Bu klasör Git'e eklenmez; her ortamda bir kez üretilmelidir.
+`npm run processors:prepare`, PDF.js/Tesseract varlıklarını ve Türkçe/İngilizce OCR dil verilerini `public/processors` altına hazırlar (dil verileri yalnız eksikse indirilir). Bu klasör Git'e eklenmez. Sunucu OCR işçisi de yerel dil verilerini kullanır; `DMS_OCR_LANGUAGE_PATH` ve tarayıcıdan bağımsız erişim production kurulumunda doğrulanmalıdır.
+
+Production işleme için `DMS_SERVER_PROCESSING_ENABLED=true`, güvenilir ClamAV bağlantısı ve ayrı `npm run start:dms-worker` prosesi gerekir. Ayrıntılı güvenli yapılandırma [production kurulumundadır](docs/production.md); development scanner kanıtı production'da kabul edilmez.
 
 Nextcloud ilk açıldıktan sonra Group Folders uygulamasını etkinleştirin, `fileportal-service` hesabı ve app password oluşturun, ardından `.env` içindeki Nextcloud değerlerini güncelleyin.
 
@@ -48,6 +53,7 @@ npm run lint
 npm run build:api
 npm test
 SYSTEM_ADMIN_TEST_PASSWORD='yerel-admin-parolası' npm run test:integration
+npm run check:local
 ```
 
 Docker veya gerçek Nextcloud olmadan tam doğrulama için `npm run test:local` (gömülü PostgreSQL + Nextcloud test çifti üzerinde entegrasyon ve Playwright uçtan uca testleri) ve geliştirme için `npm run stack:local` kullanılabilir; ayrıntılar [yerel geliştirme](docs/development.md) belgesindedir.
@@ -69,5 +75,6 @@ Docker veya gerçek Nextcloud olmadan tam doğrulama için `npm run test:local` 
 - [Yerel operasyon ve kurtarma runbook'u](docs/local-operations-runbook.md)
 - [Denetim izi saklama politikası](docs/audit-log-policy.md)
 - [Production readiness audit](docs/production-readiness-audit.md)
+- [Belge Merkezi / Belge Kabul production kabul denetimi](docs/dms-production-readiness-audit.md)
 
 Gerçek secretlar repoya eklenmez. Portalın “Arşiv oluştur” özelliği disaster-recovery backup değildir.

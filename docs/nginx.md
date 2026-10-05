@@ -2,6 +2,8 @@
 
 Önerilen tek-origin düzeni CORS ihtiyacını kaldırır:
 
+Güncel bütün şablon [deploy/nginx.conf](../deploy/nginx.conf) dosyasındadır ve Nginx `http` context'inden include edilmelidir. Aşağıdaki kısa parça tek başına production kabulü değildir. Şablon query içermeyen access log formatı, API yanıt buffer'ını kapatma, geçici proxy dosyası sınırı ve `/readyz` yönlendirmesini de içerir.
+
 ```nginx
 server {
     listen 443 ssl http2;
@@ -30,3 +32,4 @@ server {
 
 Upload chunkı varsayılan 10 MiB, Belge Merkezi belge dosyası varsayılan 20 MB (`DMS_MAX_DOCUMENT_BYTES`) olduğu için Nginx body limiti 32 MiB'dir; büyük dosya limiti burada kullanılmaz. `proxy_request_buffering off`, chunkın önce Nginx temp alanına bütünüyle yazılmasını önler. `proxy_read_timeout 300s`, sözleşme AI incelemesinin en fazla 180 saniyelik sağlayıcı bekleme süresini karşılar.
 
+API için `proxy_buffering off` ve `proxy_max_temp_file_size 0`, JSON envanter/indirme akışlarının ikinci bir büyük disk kopyasına dönüşmesini önler. Bunlar uygulamanın toplam süre/boyut sınırının yerine geçmez. Gerçek Nginx'te `nginx -t`, TLS, query redaksiyonu, yavaş istemci, bağlantı kesilmesi ve upstream kapanışı ayrıca test edilmelidir. SSR portalı PM2 altında 4200 portunda çalışmalıdır; yalnız build çıktısını statik web root'a kopyalamak bu mimarinin kurulumu değildir.

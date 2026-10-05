@@ -1,5 +1,7 @@
 "use client";
 
+import "./zod-browser-config";
+
 /* eslint-disable @next/next/no-img-element -- Local SVG avoids vinext's next/image development-runtime incompatibility. */
 
 import {
