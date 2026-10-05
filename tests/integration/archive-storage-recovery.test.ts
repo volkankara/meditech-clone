@@ -69,7 +69,8 @@ test("archive journal preserves publication, fences concurrent recovery, holds u
   let stderr = ""; child.stderr?.on("data", (part: Buffer) => { stderr += part.toString(); });
   const childMessage = await Promise.race([once(child, "message"), once(child, "exit").then(() => { throw new Error(`Archive crash child exited before PUT: ${stderr}`); })]);
   const crashProof = childMessage[0] as { operationId: string; resultRef: string };
-  const exited = once(child, "exit"); child.kill("SIGKILL"); await exited;
+  const exited = once(child, "exit"); child.kill("SIGKILL"); const [, exitSignal] = await exited;
+  assert.equal(exitSignal, "SIGKILL", "Recovery proof must follow a real forced process crash");
   await prisma.archiveJob.update({ where: { id: crashed.id }, data: { leaseUntil: new Date(0) } });
   await prisma.archiveObjectOperation.update({ where: { id: crashProof.operationId }, data: { leaseUntil: new Date(0), nextAttemptAt: new Date(0) } });
   await recoverArchiveObjects(nextcloud, { signal, limit: 100 });

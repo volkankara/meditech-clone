@@ -13,4 +13,5 @@ await markArchiveUploadStarted(operation);
 await nextcloud.uploadServiceFile(operation.resultRef, Readable.from([bytes]), bytes.length, signal, false);
 process.send?.({ operationId: operation.id, resultRef: operation.resultRef });
 // Parent deliberately SIGKILLs after confirmed external completion but before its SQL receipt.
+setInterval(() => undefined, 60_000);
 await new Promise<void>(() => undefined);

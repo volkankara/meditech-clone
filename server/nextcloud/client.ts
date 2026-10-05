@@ -1,4 +1,4 @@
-import { XMLParser } from "fast-xml-parser";
+import { XMLParser, XMLValidator } from "fast-xml-parser";
 import { Readable } from "node:stream";
 import type { AppConfig } from "../config.js";
 import { AppError } from "../lib/errors.js";
@@ -33,6 +33,28 @@ export interface CreatedShare {
 export interface StorageUsage {
   usedBytes: bigint;
   availableBytes: bigint | null;
+}
+
+export interface DavListingBounds { maxEntries: number; maxResponseBytes: number }
+const successfulDavStatus = (value: unknown) => /^HTTP\/\d(?:\.\d)?\s+200(?:\s|$)/.test(String(value ?? ""));
+
+async function boundedDavText(response: Response, maxBytes: number, code: string, signal?: AbortSignal): Promise<string> {
+  const invalid = () => new AppError(502, code, "Dosya servisi yanıtı sınırlar içinde tam olarak doğrulanamadı.");
+  if (!response.body) throw invalid();
+  const reader = response.body.getReader(), chunks: Uint8Array[] = []; let bytes = 0;
+  const abort = () => { void reader.cancel(signal?.reason).catch(() => undefined); };
+  signal?.addEventListener("abort", abort, { once: true });
+  try {
+    while (true) {
+      signal?.throwIfAborted(); const item = await reader.read(); if (item.done) break;
+      bytes += item.value.length; if (bytes > maxBytes) throw invalid(); chunks.push(item.value);
+    }
+    signal?.throwIfAborted();
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks));
+    if (/<!DOCTYPE|<!ENTITY/i.test(text) || XMLValidator.validate(text) !== true) throw invalid();
+    return text;
+  } catch (error) { if (signal?.aborted || error instanceof AppError) throw error; throw invalid(); }
+  finally { signal?.removeEventListener("abort", abort); await reader.cancel().catch(() => undefined); reader.releaseLock(); }
 }
 
 interface OcsEnvelope<T> {
@@ -202,7 +224,8 @@ export class NextcloudClient {
     }, true);
   }
 
-  async listFiles(mountPoint: string, relativePath = "", signal?: AbortSignal): Promise<DavEntry[]> {
+  async listFiles(mountPoint: string, relativePath = "", signal?: AbortSignal, bounds?: DavListingBounds): Promise<DavEntry[]> {
+    if (bounds && (!Number.isSafeInteger(bounds.maxEntries) || bounds.maxEntries < 1 || bounds.maxEntries > 20_000 || !Number.isSafeInteger(bounds.maxResponseBytes) || bounds.maxResponseBytes < 1 || bounds.maxResponseBytes > 8 * 1024 ** 2)) throw new AppError(400, "NEXTCLOUD_LISTING_BOUNDS_INVALID", "Dosya listesi sınırları geçersiz.");
     const requestPath = this.groupFolderUrl(mountPoint, relativePath);
     const response = await this.request(requestPath, {
       method: "PROPFIND",
@@ -210,9 +233,36 @@ export class NextcloudClient {
       headers: { Depth: "1", "Content-Type": "application/xml; charset=utf-8" },
       body: `<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop><d:displayname/><d:getcontentlength/><d:getcontenttype/><d:getlastmodified/><d:getetag/><d:resourcetype/><oc:fileid/><oc:permissions/></d:prop></d:propfind>`,
     });
-    const parsed = xmlParser.parse(await response.text()) as Record<string, unknown>;
+    const parsed = xmlParser.parse(bounds ? await boundedDavText(response, bounds.maxResponseBytes, "NEXTCLOUD_LISTING_INCOMPLETE", signal) : await response.text()) as Record<string, unknown>;
     const multistatus = parsed.multistatus as { response?: unknown } | undefined;
     const responses = asArray(multistatus?.response as Record<string, unknown> | Array<Record<string, unknown>> | undefined);
+    if (bounds) {
+      const invalid = () => new AppError(502, "NEXTCLOUD_LISTING_INCOMPLETE", "Dosya listesi eksik, sınır aşımına uğramış veya doğrulanamıyor.");
+      if (!responses.length || responses.length > bounds.maxEntries + 1) throw invalid();
+      const requestUrl = new URL(`${this.baseUrl}${requestPath}`), parent = decodeURIComponent(requestUrl.pathname).replace(/\/$/, "");
+      const entries: DavEntry[] = [], names = new Set<string>(); let self = false;
+      for (const item of responses) {
+        const successful = asArray(item.propstat as Record<string, unknown> | Array<Record<string, unknown>> | undefined).find((part) => successfulDavStatus(part.status));
+        if (!successful || typeof successful.prop !== "object" || successful.prop === null || typeof item.href !== "string") throw invalid();
+        const prop = successful.prop as Record<string, unknown>;
+        let childPath: string, hrefUrl: URL;
+        try { hrefUrl = new URL(item.href, requestUrl); childPath = decodeURIComponent(hrefUrl.pathname).replace(/\/$/, ""); } catch { throw invalid(); }
+        if (hrefUrl.origin !== requestUrl.origin || hrefUrl.search || hrefUrl.hash) throw invalid();
+        const isDirectory = typeof prop.resourcetype === "object" && prop.resourcetype !== null && "collection" in prop.resourcetype;
+        if (childPath === parent) { if (self || !isDirectory) throw invalid(); self = true; continue; }
+        if (!childPath.startsWith(`${parent}/`)) throw invalid();
+        const name = childPath.slice(parent.length + 1);
+        try { if (!name || name.includes("/") || normalizeRelativePath(name) !== name || (prop.displayname !== undefined && prop.displayname !== name)) throw invalid(); } catch { throw invalid(); }
+        if (names.has(name)) throw invalid(); names.add(name);
+        const size = String(prop.getcontentlength ?? (isDirectory ? "0" : ""));
+        if (!/^\d+$/.test(size) || !Number.isSafeInteger(Number(size))) throw invalid();
+        const fileId = prop.fileid === undefined ? null : String(prop.fileid);
+        if (fileId !== null && !/^\d+$/.test(fileId)) throw invalid();
+        entries.push({ href: item.href, path: name, name, isDirectory, size: Number(size), fileId, contentType: prop.getcontenttype ? String(prop.getcontenttype) : null, etag: prop.getetag ? String(prop.getetag).replaceAll('"', "") : null, permissions: prop.permissions ? String(prop.permissions) : null, modifiedAt: prop.getlastmodified ? String(prop.getlastmodified) : null });
+      }
+      if (!self || entries.length > bounds.maxEntries) throw invalid();
+      return entries;
+    }
     return responses.slice(1).map((item): DavEntry => {
       const propstats = asArray(item.propstat as Record<string, unknown> | Array<Record<string, unknown>> | undefined);
       const successful = propstats.find((entry) => String(entry.status ?? "").includes(" 200 ")) ?? propstats[0] ?? {};
@@ -242,15 +292,16 @@ export class NextcloudClient {
       headers: { Depth: "0", "Content-Type": "application/xml; charset=utf-8" },
       body: `<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:quota-used-bytes/><d:quota-available-bytes/></d:prop></d:propfind>`,
     });
-    const parsed = xmlParser.parse(await response.text()) as Record<string, unknown>;
+    const parsed = xmlParser.parse(await boundedDavText(response, 64 * 1024, "NEXTCLOUD_USAGE_INVALID", signal)) as Record<string, unknown>;
     const multistatus = parsed.multistatus as { response?: Record<string, unknown> } | undefined;
     const item = (asArray(multistatus?.response)[0] ?? {}) as Record<string, unknown>;
     const propstats = asArray(item.propstat as Record<string, unknown> | Array<Record<string, unknown>> | undefined);
-    const successful = propstats.find((entry) => String(entry.status ?? "").includes(" 200 ")) ?? propstats[0] ?? {};
+    const successful = propstats.find((entry) => successfulDavStatus(entry.status));
+    if (!successful) throw new AppError(502, "NEXTCLOUD_USAGE_INVALID", "Ortak alanın depolama kullanımı doğrulanamadı.");
     const prop = (successful.prop ?? {}) as Record<string, unknown>;
-    const used = BigInt(String(prop["quota-used-bytes"] ?? "0"));
-    const availableValue = prop["quota-available-bytes"];
-    return { usedBytes: used, availableBytes: availableValue === undefined ? null : BigInt(String(availableValue)) };
+    const used = String(prop["quota-used-bytes"] ?? ""), available = String(prop["quota-available-bytes"] ?? "");
+    if (!/^\d+$/.test(used)) throw new AppError(502, "NEXTCLOUD_USAGE_INVALID", "Ortak alanın depolama kullanımı doğrulanamadı.");
+    return { usedBytes: BigInt(used), availableBytes: /^\d+$/.test(available) ? BigInt(available) : null };
   }
 
   async createFolder(mountPoint: string, relativePath: string): Promise<void> {
@@ -405,9 +456,9 @@ export class NextcloudClient {
     const response = await this.request(this.serviceFilesUrl(relativePath), { method: "PROPFIND", signal,
       headers: { Depth: "0", "Content-Type": "application/xml; charset=utf-8" },
       body: '<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:getcontentlength/><d:getetag/><d:resourcetype/><d:quota-used-bytes/><d:quota-available-bytes/></d:prop></d:propfind>' });
-    const parsed = xmlParser.parse(await response.text()) as { multistatus?: { response?: Record<string, unknown> } };
+    const parsed = xmlParser.parse(await boundedDavText(response, 64 * 1024, "ARCHIVE_PROVIDER_EVIDENCE_INVALID", signal)) as { multistatus?: { response?: Record<string, unknown> } };
     const item = (asArray(parsed.multistatus?.response)[0] ?? {}) as Record<string, unknown>;
-    const successful = asArray(item.propstat as Record<string, unknown> | Array<Record<string, unknown>> | undefined).find((part) => String(part.status ?? "").includes(" 200 "));
+    const successful = asArray(item.propstat as Record<string, unknown> | Array<Record<string, unknown>> | undefined).find((part) => successfulDavStatus(part.status));
     if (!successful) throw new AppError(502, "ARCHIVE_PROVIDER_EVIDENCE_INVALID", "Arşiv depolama kanıtı dosya servisinden doğrulanamadı.");
     return (successful.prop ?? {}) as Record<string, unknown>;
   }
@@ -421,7 +472,7 @@ export class NextcloudClient {
 
   async getServiceFileInfo(relativePath: string, signal?: AbortSignal): Promise<{ sizeBytes: bigint; etag: string }> {
     const prop = await this.serviceProperties(relativePath, signal), size = String(prop.getcontentlength ?? ""), etag = String(prop.getetag ?? "");
-    if (!/^\d+$/.test(size) || !etag || etag.startsWith("W/") || etag.length > 255 || (typeof prop.resourcetype === "object" && prop.resourcetype !== null && "collection" in prop.resourcetype)) throw new AppError(409, "ARCHIVE_PROVIDER_EVIDENCE_INVALID", "Arşiv dosyasının boyut/ETag kanıtı doğrulanamadı.");
+    if (!/^\d+$/.test(size) || !/^"[\x21\x23-\x7e\x80-\xff]*"$/.test(etag) || etag.length > 255 || (typeof prop.resourcetype === "object" && prop.resourcetype !== null && "collection" in prop.resourcetype)) throw new AppError(409, "ARCHIVE_PROVIDER_EVIDENCE_INVALID", "Arşiv dosyasının boyut/ETag kanıtı doğrulanamadı.");
     return { sizeBytes: BigInt(size), etag };
   }
 

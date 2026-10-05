@@ -207,7 +207,7 @@ export class ArchiveWorker {
       });
       zip.pipe(output);
       zip.directory(contentsRoot, zipRootName(job.space.name));
-      try { await zip.finalize(); await archiveFinished; } finally { signal.removeEventListener("abort", abortZip); }
+      try { await Promise.all([zip.finalize(), archiveFinished]); } finally { signal.removeEventListener("abort", abortZip); }
       await this.setProgress(lease, 90);
       await this.assertProcessing(lease, signal);
 
