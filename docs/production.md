@@ -9,6 +9,7 @@
 | Portal frontend | statik / `filehub` | `127.0.0.1:4200` veya Nginx statik |
 | Nextcloud PHP-FPM | `nextcloud`/`www-data` | Unix socket |
 | Portal PostgreSQL | `postgres` | Unix socket / localhost |
+| DMS worker | `filehub` | Ağ portu açmaz; PostgreSQL job/outbox kuyruğu |
 | Nextcloud PostgreSQL | `postgres` | Unix socket / localhost |
 
 `filehub` kullanıcısının shell erişimi deployment ihtiyacına göre sınırlanır. `/opt/filehub`, `/etc/filehub/filehub.env` ve log dizinleri bu kullanıcı/gruba aittir. Nextcloud kodu ve data dizini ayrı servis kullanıcısına aittir; `filehub` bu dizinlerde izin sahibi değildir.
@@ -20,13 +21,34 @@
 3. Group Folders ve gerekli çekirdek uygulamaları etkinleştirin.
 4. Portal release'ini `/opt/filehub/releases/<sha>` altına alın, env dosyasını symlink ile bağlayın.
 5. `npm ci`, `npm run processors:prepare` (tarayıcı OCR/PDF motorları; dil verileri için tek seferlik dış erişim veya önceden hazırlanmış `public/processors` kopyası), Prisma migrate deploy ve build çalıştırın.
-6. PM2 ecosystem dosyasıyla API'yi `filehub` kullanıcısı altında başlatın.
+6. PM2 ecosystem dosyasıyla API'yi ve ayrı DMS worker'ını `filehub` kullanıcısı altında başlatın. Worker, Node `--env-file` ile `/etc/filehub/filehub.env` ayarlarını okur; environment dosyasında `NODE_ENV=production` ve gerçek ClamAV bağlantısı olmalıdır. Bu doküman dağıtım talimatıdır; mevcut geliştirme çalışmasında deploy yapılmaz.
 7. Nginx konfigürasyonunu test edip reload edin.
 8. `/healthz`, `/readyz`, login, 10 MiB test upload ve download smoke testlerini çalıştırın.
 
 Rollback kod release symlink'ini önceki SHA'ya döndürür. Veritabanı migration rollback'i otomatik varsayılmaz; expand/contract migration uygulanır.
 
+## Belge türü migration ve yönetimi
+
+Katalog migration'ı mevcut tür adlarını boş v1 şemalarına bağlar; belge kimliği, numarası ve geçmiş metadata JSON'u değişmez. Yerelde temiz migration zinciri ve izole eski-veri backfill testi vardır; production veri kopyasında uygulama/geri dönüş ve backup doğrulaması henüz yapılmamıştır. Uygulamadan önce veri envanterindeki tür adlarının 80 karakter sınırına uyduğunu ve PostgreSQL/Nextcloud yedeğinin birlikte geri yüklenebildiğini doğrulayın. Migration dosyalarını değiştirmeyin veya geri almak için şema tablolarını silmeyin.
+
+Tür yönetimi yalnız sistem yöneticisine açıktır. Her alan değişikliği yeni immutable şema sürümüdür; eski belgeler kendi şemalarında kalır. Güncel şemaya yükseltme kullanıcı tarafından açıkça yapılır ve zorunlu alanları doğrular. Türü kapatmak yeni kullanımı engeller; eski belgeyi veya sürümünü silmez. Dinamik değerler audit'te varsayılan redakte edilir ve otomatik tam metin indeksine alınmaz. Kullanım ve kabul sınırları [geliştirme belgesinde](development.md#belge-türleri-ve-dinamik-alanlar) açıklanır.
+
+## Belge kodu migration ve sayaç güvenliği
+
+Kod migration'ı eski belge ve sürüm numaralarını değiştirmeden rezervasyon defterine aktarır. Eski yinelenen kodlar yeniden numaralanmaz; yeni yazımlar kurum genelinde rezervasyon kontrolünden geçer. Şemalar ve verilen numara kayıtları append-only trigger ile korunur. Sayaç, rezervasyon, belge ve sürüm tabloları aynı PostgreSQL yedeğinde birlikte geri yüklenmelidir; sayaç sıfırlama veya rezervasyon silme bir bakım yöntemi değildir. Gerçek production veri kopyasında migration ve restore tatbikatı halen audit kabul kapısıdır.
+
+Sistem yöneticisi başlangıç alt sınırını artırabilir fakat sayaç geriye gitmez. Tür şemasını devre dışı bırakmak yeni belgeleri kurum varsayılanına geçirir; mevcut numara ve geçmiş pinler korunur. Manuel politikalar belge erişim yetkisini genişletmez. Kullanım, çakışma sınırı ve testler [geliştirme belgesinde](development.md#merkezi-belge-kodları) açıklanır.
+
+## DMS worker işletimi
+
+Worker ayarları ve yerel doğrulama [geliştirme belgesinde](development.md#kalıcı-belge-işleme) açıklanır. Production'da istemci çıkarım API'si kapalıdır. `DMS_MALWARE_SCANNER_MODE=disabled` güvenli bir kapalı durumdur; yeni dosya kabul edilmez. Gerçek ClamAV kullanılacaksa temiz belge, EICAR, timeout ve servisin kapanması ayrıca staging'de doğrulanmalıdır. İşleyen dosyalar için scanner imza güncelliği ve motorun dosya boyutu sınırı DMS sınırıyla uyumlu olmalıdır.
+
+`DocumentJob` ve `DmsOutbox` için en eski bekleyen iş yaşı, expired lease ve `deadLetterAt` dolu satır sayısı izlenmelidir. API `/readyz` worker'ın ilerlediğini kanıtlamaz. İşçi logları belge içeriği veya secret yazmaz; ayrıntılı kuyruk hatası yerine sabit hata kodları tutulur. Production alarm/metrik servisi henüz tamamlanmamıştır.
+
+Hata kuyruğundaki dosya işi, belge düzenleme yetkisi olan kullanıcı tarafından UI veya `POST /api/dms/documents/:id/reprocess` ile yeniden kuyruğa alınır. Aktif lease ve `INFECTED` sürüm reddedilir. Kabul yönlendirme dead-letter olayının yönetim/replay arayüzü ve storage reconciliation henüz tamamlanmamıştır; DB satırlarını incelemeden topluca sıfırlamayın.
+
+Child process V8 heap limiti native parser/OCR belleğini sınırlamaz ve environment minimizasyonu dosya sistemi/ağ izolasyonu sağlamaz. Üretim kabulünden önce işletim sistemi düzeyinde bellek/CPU/process/ağ sınırları, worker restart ve kurtarma tatbikatı gereklidir. PM2 process tanımı yerelde gözden geçirilmiştir; production'da çalıştırıldığı veya audit'in kapandığı iddia edilmez.
+
 ## Disk eşiği
 
 160 GB disk için portal kullanılabilir alanı `statvfs`/Nextcloud quota bilgisi üzerinden izler. %95 dolulukta yeni upload oturumu açılmaz. Arşivler aynı diskte ikinci backup kopyası olarak tutulmaz; mümkünse stream edilerek kullanıcıya indirilir.
-

@@ -1,0 +1,496 @@
+# FileHub Belge Merkezi ve Belge Kabul — Production Readiness Audit
+
+> Audit tarihi: 5 Ekim 2026
+>
+> Kapsam: Belge Merkezi, Belge Kabul ve bunların FileHub çekirdeğiyle entegrasyonu
+>
+> Çalışma ortamı: Yalnız yerel geliştirme ve doğrulama; bu program deploy içermez
+>
+> Başlangıç kararı: **Production-ready değil**
+
+## 1. Amaç, kapsam ve karar ölçütü
+
+Bu audit, Belge Merkezi ile Belge Kabul'ün birbirinden kopuk iki sistem olmadan aynı `Document` yaşam döngüsü üzerinde çalışmasını; FileHub'ın mevcut kullanıcı, alan, depolama, izin ve audit altyapısını yeniden kullanmasını; güvenlik, veri tutarlılığı, ölçeklenebilirlik ve operasyonel dayanıklılık açısından üretime hazır olmasını hedefler.
+
+Ortak alan, temel dosya işlemleri, kullanıcı yaşam döngüsü ve platform yönetimi daha önce test edilip sunucuda çalıştığı için bu alanlar yeniden tasarlanmayacaktır. Yalnız DMS değişikliklerinin regresyon riski taşıdığı sınırlar yeniden doğrulanacaktır.
+
+Production-ready kararı ancak aşağıdaki kapıların tamamı kapandığında verilecektir:
+
+- Açık P0 veya P1 bulgu kalmayacak.
+- Production bağımlılık taramasında kabul edilmemiş yüksek/kritik açık kalmayacak.
+- Belge erişimi bütün liste, detay, dosya, sayfa, kabul ve yönlendirme uçlarında aynı sunucu tarafı politika motorundan geçecek.
+- Dosya baytı, belge sürümü, kota ve Nextcloud/PostgreSQL kayıtları arıza ve eşzamanlılık senaryolarında uzlaştırılabilir olacak.
+- Belge işleme kullanıcı tarayıcısına bağlı kalmadan yeniden denenebilir bir sunucu işi olarak çalışacak; zararlı dosya taraması ve karantina uygulanacak.
+- Belge türü, dinamik metadata, belge kodu ve ilişkiler yönetilebilir veri modellerine taşınacak.
+- Arama ve listeleme sabit 2.000/5.000 kayıt tavanı olmadan veritabanı tarafında sayfalı ve indeksli çalışacak.
+- Unit, build/SSR, entegrasyon ve Playwright E2E paketleri temiz ortamda yeşil olacak.
+- Gerçek Nextcloud üzerinde yükleme, indirme, sürüm, taşıma, kota ve kurtarma; yapılandırılmış gerçek Gmail/OpenAI kullanılıyorsa bu entegrasyonların kontrollü kabul testleri tamamlanacak.
+- Yedek/restore ve felaket kurtarma tatbikatında PostgreSQL kayıtları ile Nextcloud belge baytlarının tutarlılığı kanıtlanacak.
+
+## 2. İncelenen kanıtlar
+
+### Kod ve veri modeli
+
+- `prisma/schema.prisma` ve 19 migration
+- `server/routes/documents.ts`, `server/routes/intake.ts`, `server/routes/contract-reviews.ts`
+- `server/services/documents.ts`, `server/services/intake.ts`, `server/services/transfer.ts`
+- `server/access/*`, `server/dms/*`, `server/services/audit.ts`
+- `server/routes/files.ts`, `server/routes/uploads.ts`, `server/nextcloud/client.ts`
+- `app/dms/*`, portal gezinme ve ortak UI parçaları
+- Belge birim, entegrasyon ve E2E testleri
+- Mimari, güvenlik, DMS, production, backup ve operasyon belgeleri
+
+### İlk baseline sırasında çalıştırılan kontroller
+
+| Kontrol | Sonuç | Kanıt / not |
+|---|---|---|
+| `npm test` | Geçti | 58 unit testi + production build + SSR HTML testi |
+| Production build | Geçti | Vinext beş build aşaması tamamlandı; yalnız upstream deprecation/classification uyarıları var |
+| `npm run test:integration` | Geçti | 5 üst seviye senaryo; DMS yetki, yaşam döngüsü ve kullanıcı/alan matrisi dahil |
+| `npm run test:e2e` | Çalışmadı | Playwright Chromium ikilisi yerelde kurulu değil; 8 test launch aşamasında hata, 5 test başlamadı |
+| `npm audit --omit=dev` | Başarısız release kapısı | 7 production bulgusu: 6 high, 1 moderate; doğrudan `fastify` bulguları dahil |
+| Yerel sağlık | Geçti | Portal `200`, API `/readyz` hazır, gömülü PostgreSQL ve Nextcloud test çifti çalışıyor |
+
+E2E sonucu uygulama davranışı hakkında bir başarısızlık kanıtı değildir; fakat tarayıcı paketi gerçekten çalıştırılmadığı için production kanıtı da değildir.
+
+### İyileştirme sonrası güncel kanıtlar
+
+5 Ekim 2026 tarihli son `npm run check:local` doğrulamasında 81 unit testi, production build ve SSR testi; 10 üst seviye entegrasyon senaryosu; 17 tarayıcı regresyonu ve ayrı sunucu işleme modunda iki E2E senaryosu geçti. Production dependency audit sıfır açık döndürdü. TypeScript, lint ve Prisma validate geçti. Prisma kontrolüne gerekli yerel `DATABASE_URL` açıkça sağlandı. Legacy paketteki iki worker testi bilerek atlanır ve hemen ardından ayrı worker modunda çalıştırılır; toplam 19 tarayıcı senaryosu doğrulanmıştır.
+
+Yeni senaryolar belge yükleyen sayfa kapandıktan sonra içerik aramasını ve Belge Kabul'den departmana otomatik yönlendirmeyi gerçek ayrı worker process ile kanıtlar. Entegrasyon paketi farklı süreçlerde claim, SIGKILL sonrası lease kurtarma, stale token reddi, UTC dışı PostgreSQL saat dilimi, geçici hata/backoff, kilitlenen indirme timeout'u, checksum/EICAR reddi ve kalıcı yönlendirme teslimatını kapsar. Karantinaya dönen sürümün daha önce çıkarılmış metni arama sonucuna sızmaz; geliştirme scanner kanıtı production içerik erişiminde kabul edilmez.
+
+Katalog senaryoları sistem yöneticisi yönetimini, yedi dinamik alan türünün validasyonunu, immutable şema sürümlerini, eşzamanlı revision yarışını, stale/kapalı tür reddini, eski belge pinlerini, açık şema yükseltmesini, rollback ve hassas audit redaksiyonunu kapsar. İzole eski-veri migration testi özel belge/snapshot tür adlarının korunduğunu ve geçmiş JSON'un yeniden yazılmadığını doğrular. Belge Kabul'de zorunlu metadata olmadan otomatik/elle yönlendirme engellenir; tamamlanan alanlar taşımada korunur. API kapanışı son erişim reddinin audit kaydını tamamlar. Yerel başlatıcı dolu portu veritabanı resetinden önce reddeder; doğrudan Node süreçleri aracı CLI orphan sorununu giderir.
+
+Tarayıcı doğrulaması açıkça seçilmiş Chromium tabanlı Opera executable'ı ile yapıldı. `.github/workflows/validation.yml`, npm lockfile kurulumu ve Playwright'ın kendi Chromium bootstrap'ından sonra `npm run check:local` komutunu kullanır; uzak CI çalıştırılmadı. Gerçek ClamAV/Nextcloud, responsive/erişilebilirlik, yük ve kurtarma kabul kapıları halen açık olduğundan **production-ready kararı verilmez**.
+
+## 3. İlk baseline mimarisi
+
+```text
+Tarayıcı
+  ├─ FileHub portal / mevcut tasarım sistemi
+  ├─ PDF.js + Tesseract.js + Mammoth ile istemci tarafı metin çıkarımı
+  └─ HttpOnly oturum + CSRF
+       │
+       ▼
+Fastify API
+  ├─ Merkezi auth, rate limit, hata sözleşmesi ve ActivityLog
+  ├─ SharedSpace + eski alan izin bitleri
+  ├─ RBAC/ABAC politika motoru + birim + rol + vekalet + belge grant'i
+  ├─ Document / DocumentVersion / Workflow / Intake servisleri
+  └─ Nextcloud WebDAV/OCS adaptörü
+       │
+       ├─ PostgreSQL: belge kaydı, metadata snapshot, iş akışı, erişim, audit, sayfa metni
+       └─ Nextcloud Team Folder: fiziksel dosya baytları ve `.belge-merkezi` sistem klasörü
+```
+
+Belge Kabul ikinci bir belge kaydı oluşturmuyor. Kabul alanına yüklenen kayıt aynı `Document` nesnesi olarak sınıflandırılıyor, hedef alana taşınıyor ve yaşam döngüsüne devam ediyor. Bu, hedef mimarinin en önemli prensibiyle uyumludur.
+
+Dosya baytları PostgreSQL'e yazılmıyor. DMS, ortak Nextcloud istemcisini ve aynı Team Folder sınırını kullanıyor; ancak genel dosya gezgini ile DMS arasında ortak bir `File` entity bulunmuyor. DMS dosyaları bütünlük için ayrılmış `.belge-merkezi/<document>/<version_file>` yolunda tutuluyor ve genel dosya rotalarından korunuyor.
+
+## 4. Başlangıç yetkinlik haritası
+
+Durum sınıfları:
+
+- **Mevcut ve kullanılabilir:** Aynen korunacak.
+- **Mevcut fakat genişletilmeli:** Temel doğru, production gereksinimi eksik.
+- **Mevcut fakat refactor gerekli:** İşlev var; ortak politika, tutarlılık veya ölçek için birleştirilmeli.
+- **Eksik:** Yeni domain kabiliyeti gerekli.
+
+| Gereksinim | Durum | Kullanılacak mevcut yapı | Yapılacak iş |
+|---|---|---|---|
+| Tek kurumsal belge kaydı | Mevcut ve kullanılabilir | `Document` | Kabul ve merkez aynı kaydı kullanmaya devam edecek |
+| Fiziksel depolama | Mevcut ve kullanılabilir | Nextcloud client, Team Folder, `DocumentStorage` | Ayrı storage sistemi yazılmayacak |
+| DMS sistem klasörü koruması | Mevcut ve kullanılabilir | `assertNotReservedPath` | Regresyon testleri korunacak |
+| Kimlik doğrulama / CSRF / oturum | Mevcut ve kullanılabilir | FileHub auth servisleri | Yeniden yazılmayacak |
+| Alan sahipliği ve üyelik | Mevcut ve kullanılabilir | `SharedSpace`, `SpaceMember` | DMS politika motoruna girdi olmaya devam edecek |
+| Rol bazlı belge erişimi | Mevcut ve kullanılabilir | `AccessRole`, `UserRoleAssignment`, policy engine | Yeni permission engine yazılmayacak |
+| Birim/hiyerarşi erişimi | Mevcut ve kullanılabilir | `OrganizationUnit`, kapsamlar | Korunacak ve performans testine alınacak |
+| Vekalet / özel DENY / belge grant'i | Mevcut ve kullanılabilir | `AccessDelegation`, override, `DocumentAccessGrant` | Korunacak |
+| Görev ayrılığı | Mevcut ve kullanılabilir | workflow + `separationOfDuties` | Negatif E2E kapsamı genişletilecek |
+| Append-only audit | Mevcut ve kullanılabilir | `ActivityLog` + DB trigger | DMS alan farkları eklenecek |
+| Belge sürümü | Mevcut ve kullanılabilir | `DocumentVersion`, metadata snapshot, immutable released version | Fiziksel/logical sürüm ayrımı açıklaştırılacak |
+| Dosya sürümü | Mevcut fakat genişletilmeli | Her yeni dosyada yeni storage path | Fiziksel blob kimliği ve referans/byte hesabı güvenilir hale getirilecek |
+| Workflow tanımı | Mevcut ve kullanılabilir | `WorkflowDefinition`, `WorkflowStep` | Yönetim ve versiyonlama kabiliyeti geliştirilecek |
+| Approval / reject / return / revise | Mevcut ve kullanılabilir | Workflow motoru ve `DocumentDecision` | E2E ve bildirimlerle tamamlanacak |
+| Görüş / not | Mevcut ve kullanılabilir | `DocumentComment` | Sayfalama ve bildirim eklenecek |
+| Belge bazlı özel erişim | Mevcut ve kullanılabilir | Document grant API/UI | Hedef kullanıcı veri minimizasyonu gözden geçirilecek |
+| Intake → sınıflandırma → yönlendirme | Mevcut fakat refactor gerekli | `IntakeRecord`, `RoutingRule`, aynı `Document` | Tüm liste/yönlendirme erişimi policy motorundan geçirilecek |
+| Gmail alımı | Mevcut fakat genişletilmeli | Read-only Gmail adaptörü, deterministik id | Sunucu işi/webhook, secret rotasyonu ve gerçek kabul testi |
+| AI sınıflandırma | Mevcut fakat genişletilmeli | Katı JSON, `store:false`, fallback | Gerçek sağlayıcı kabul testi, gözlemleme ve maliyet sınırı |
+| Sözleşme incelemesi | Mevcut fakat genişletilmeli | Alıntı doğrulama, sürüm bağı, DOCX taslak | İnsan onayı, veri işleme politikası ve gerçek sağlayıcı testi |
+| OCR / metin çıkarımı | Mevcut fakat refactor gerekli | PDF.js/Tesseract/Mammoth ve `DocumentJob` | Dayanıklı sunucu worker'ı; tarayıcı yalnız önizleme/opsiyonel hızlandırıcı |
+| Belge türleri | Mevcut fakat refactor gerekli | Kod içi `documentTypes` sabiti | Yönetilebilir `DocumentTypeDefinition` kataloğu |
+| Sabit metadata | Mevcut ve kullanılabilir | `Document` kolonları + version JSON snapshot | Çekirdek alanlar korunacak |
+| Dinamik metadata | Eksik | Yeni tanım/değer katmanı | Tür bazlı şema, validasyon, indeks politikası, UI form üretimi |
+| Belge kod şeması / sequence | Eksik | UUID'den türeyen geçici `BRY-*` numara | Transaction-safe yönetilebilir kod şeması ve sıra |
+| Metadata alan geçmişi | Mevcut fakat genişletilmeli | Version snapshot + audit | Alan bazlı old/new diff ve aktör kaydı |
+| Belge ilişkileri | Eksik | — | Türlü ve çift yönlü `DocumentRelation` modeli/API/UI |
+| RECEIVED / PUBLISHED ayrımı | Mevcut fakat genişletilmeli | Intake status + document workflow | Yaşam döngüsü anlamları netleştirilecek; hard-code yerine workflow semantiği |
+| Arama | Mevcut fakat refactor gerekli | `DocumentPage.searchText` + metadata | DB tarafında yetkili, indeksli, cursor/sayfalı arama |
+| Listeleme | Mevcut fakat refactor gerekli | `visibleDocuments` | Bellek filtresi ve 2.000/5.000 tavanı kaldırılacak |
+| Dosya doğrulama | Mevcut fakat genişletilmeli | Magic byte, DOCX ZIP/makro, boyut sınırı | Antivirüs, karantina ve tarama durumu |
+| Büyük dosya / chunk upload | Core'da mevcut, DMS'de kullanılmıyor | Genel upload servisi | DMS sınırı büyütülecekse ortak resumable upload ile entegrasyon |
+| Kota | Mevcut fakat refactor gerekli | `SharedSpace.usedBytes` | Fiziksel blob bazlı atomik rezervasyon ve reconciliation |
+| Dış sistem telafisi | Mevcut fakat genişletilmeli | Put/move sonrası rollback | Kalıcı outbox/reconciliation işi ve orphan taraması |
+| Bildirim | Eksik | UI etkinlik görünümü yalnız audit'e gidiyor | Workflow görev/sonuç bildirim servisi ve tercihleri |
+| Saklama kilidi | Mevcut fakat genişletilmeli | `Document.hold` | Retention policy, legal hold sahibi/kanıtı, imha akışı |
+| Arşivleme | Mevcut fakat genişletilmeli | Belge status + ortak alan archive worker | Kurumsal saklama/imha ile karıştırılmayacak |
+| Production gözlemlenebilirliği | Mevcut fakat genişletilmeli | request id, structured log, health/readiness | DMS metrikleri, kuyruk yaşı, hata oranı, storage drift alarmı |
+
+## 5. Yeniden kullanılacak yapılar
+
+Aşağıdaki bileşenler ikinci kez yazılmayacaktır:
+
+- Kullanıcı, oturum, parola, CSRF, rate limit ve merkezi hata yanıtı.
+- `SharedSpace` sahiplik/üyelik/kota sınırı ve Nextcloud Team Folder entegrasyonu.
+- `NextcloudClient` WebDAV/OCS sınırı.
+- `ActivityLog`, `auditEntry` ve append-only veritabanı trigger'ı.
+- `server/access` altındaki default-deny politika motoru, rol, birim, vekalet ve belge grant çözümlemesi.
+- `WorkflowDefinition`, `WorkflowStep`, `DocumentDecision` ve mevcut transition servisi.
+- Mevcut portal tasarım dili, modal/form/table/empty-state/toast kalıpları ve dosya önizleme.
+- Mevcut test yığını, fake Nextcloud ve yerel persona altyapısı.
+
+## 6. Refactor ve çakışma analizi
+
+### 6.1 İki izin dünyası
+
+DMS doğru yönde `server/access` politika motoruna taşınmış olsa da Belge Kabul rotalarının bir bölümü hâlen yalnız eski `Permission` bitlerini ve `getSpaceAccess` katmanını kullanıyor. Bu durum tek bir işlemde hem belge ABAC'ı hem alan bitlerinin farklı sonuç üretmesine yol açabiliyor.
+
+Hedef: Alan erişimi yalnız aday belge evrenini belirlemeli; belge listeleme ve mutasyonları tek `loadDocumentAccess`/policy kararından geçmelidir.
+
+### 6.2 Genel dosya ve DMS dosya yolu
+
+Genel dosya yükleme chunk/resume desteklerken DMS multipart dosyayı belleğe alıp doğrudan `DocumentStorage` ile yazar. Ayrı fiziksel storage kurulmamıştır; aynı Nextcloud kullanıldığı için mimari tekrar sınırlıdır. Yine de checksum, kota rezervasyonu, telafi ve büyük yükleme davranışları iki akışta farklıdır.
+
+Hedef: DMS'in kurumsal kayıt ve immutable sürüm kuralları korunarak ortak upload/transfer primitive'leri çıkarılmalı. `.belge-merkezi` sistem klasörü genel gezgine açılmamalıdır.
+
+### 6.3 İş kuyruğu adı ile gerçek yürütme modeli
+
+İlk baseline'da `DocumentJob` tablosuna rağmen ayrı worker yoktu. Artık production'da ayrı worker SHA-256/byte doğrulaması, tarama ve izole OCR/metin çıkarımını yürütür; lease/retry/dead-letter ve transaction'la kaydedilen kabul yönlendirme outbox'ı vardır. Tarayıcı işleme yalnız geliştirme regresyon modunda kalır. Gmail'den yeni iletileri alma hâlen ekran polling'ine bağlıdır; bu ayrı otomasyon açığı kapanmamıştır.
+
+Hedef: PostgreSQL tabanlı lease/retry/dead-letter davranışlı worker; tarayıcı işleme opsiyonel olmalı.
+
+### 6.4 Sürüm ve fiziksel byte hesabı
+
+Metadata sürümü yeni `DocumentVersion` kaydı açıp aynı `storagePath`'i paylaşabiliyor. Bu doğru bir logical version yaklaşımıdır. Ancak taşıma sırasında tüm version `size` toplamı kullanılırsa aynı fiziksel blob birden fazla kez sayılır.
+
+Hedef: Kota ve taşıma hesabı benzersiz fiziksel `storagePath`/blob üzerinden yapılmalı veya açık bir `DocumentBlob` modeliyle referans sayımı tutulmalıdır.
+
+## 7. Bulgular
+
+### P0 — Release engelleyiciler
+
+#### DMS-P0-01 — Production bağımlılık açıkları
+
+**Durum (2026-10-05): Tamamlandı.** `fastify` 5.12.5'e yükseltildi, `deepmerge-ts` 8.0.2 override ile sabitlendi ve `npm audit --omit=dev` sıfır production bulgusu veriyor. Lockfile, TypeScript, unit ve entegrasyon kontrolleri geçti.
+
+`npm audit --omit=dev`, 6 high ve 1 moderate production bulgusu bildirdi. Doğrudan `fastify` bağımlılığı; doğrulama atlama, malformed URL ile auth sınırı ve header/body validation sınıfında yayımlanmış açıkların etkilenen aralığında.
+
+Kabul ölçütü:
+
+- Fastify ve ilişkili runtime zinciri düzeltilmiş sürüme yükseltilir.
+- Lockfile kontrollü değişir; bütün unit/integration/E2E testleri tekrar geçer.
+- Kalan bulgular için erişilebilirlik analizi ve süreli risk kabulü yoksa release yapılmaz.
+
+#### DMS-P0-02 — Belge Kabul listeleme belge ABAC'ını atlıyor
+
+**Durum (2026-10-05): Tamamlandı.** Intake listeleme merkezi `visibleDocuments` policy yolunu ve soft-delete filtresini kullanıyor. TOP_SECRET reddi, INTERNAL üyelik görünürlüğü, örgüt kapsamlı DENY/geri alma, yetkisiz alan erişimi, atama liste/detay tutarlılığı ve soft-deleted kaydın alan sahibi dahil listelerden çıkarılması entegrasyon testleriyle doğrulanır.
+
+`GET /api/dms/intake/:id`, yalnız alan erişimini denetleyip alandaki ilk 100 `Document` kaydını doğrudan döndürüyor. `loadDocumentAccess`/`canSee` uygulanmadığı için gizlilik seviyesi, kullanıcı DENY istisnası ve belge bazlı kurallar bypass edilebilir. Soft-delete filtresi de yok.
+
+Kabul ölçütü:
+
+- Intake listesi merkezi görünür belge sorgusunu kullanır.
+- TOP_SECRET, DENY, üyelik, atama ve soft-delete negatif testleri eklenir.
+- Yetkisiz kaydın kimliği, metadata'sı, işleme durumu ve sınıflandırma gerekçesi görünmez.
+
+#### DMS-P0-03 — Zararlı dosya taraması ve karantina yok
+
+**Durum (2026-10-05): Büyük ölçüde tamamlandı, gerçek ClamAV kabul testi açık.** `clamd` INSTREAM adaptörü, production'da development modunu reddeden config, scanner kapalı/erişilemezken fail-closed yükleme, sürüm bazlı `MalwareScanStatus`/scanner kanıtı ve CLEAN olmadan indirme/önizleme/OCR/AI/yönlendirme kilidi eklendi. Karantina worker'ı eski taranmamış dosyaları yeniden tarar. Adaptör yalnız kesin null-terminated temiz yanıtı kabul eder; 4 KiB yanıt sınırı, mutlak timeout ve seri socket yazımı uygulanır. Yedi scanner unit senaryosu ve checksum/EICAR/karantina araması entegrasyon senaryoları geçti. Gerçek ClamAV servisiyle EICAR kabul testi halen release kapısıdır.
+
+Magic byte ve DOCX yapısı doğrulaması var; kötü amaçlı PDF, görsel exploit'i veya bilinen malware içeriğini tarayan servis yok. Dosya doğrulamadan sonra doğrudan kalıcı alana yazılıyor ve yetkili kullanıcılar indirebiliyor.
+
+Kabul ölçütü:
+
+- Yüklenen sürüm `QUARANTINED/SCANNING/CLEAN/INFECTED/ERROR` durumlarından geçer.
+- Temiz sonucu alınmadan önizleme, indirme, OCR, AI ve yönlendirme yapılamaz.
+- EICAR ve scanner-unavailable senaryoları fail-closed test edilir.
+
+#### DMS-P0-04 — Dayanıklı sunucu işleme worker'ı yok
+
+**Durum (2026-10-05): Büyük ölçüde tamamlandı.** Ayrı `start:dms-worker` süreci, PostgreSQL `SKIP LOCKED` claim, 60 saniyelik lease/15 saniyelik yenileme, fencing token, bounded retry/dead-letter ve checksum doğrulaması uygulandı. Sayfalar/sürüm/audit/kabul outbox'ı atomik yazılır. Gerçek ayrı claim sürecinin SIGKILL edilmesi, eşzamanlı iki süreç, stale token reddi, indirme timeout'u ve kapanan yükleme sayfasından bağımsız belge/kabul E2E testleri geçti. Toplam job deadline ve 512 MiB V8 child heap sınırı vardır; child OS sandbox değildir. Tam API process restart tatbikatı ve uzun süren yönlendirmede lease/harici taşıma telafisi kanıtı açık kalır.
+
+OCR/metin çıkarımı tarayıcıya bağlıdır. `DocumentJob` kalıcı görünse de lease alan, retry yapan ve kapanan tarayıcıdan bağımsız worker yoktur. Bu model otomatik Gmail alımı ve üretim SLA'sı için yeterli değildir.
+
+Kabul ölçütü:
+
+- Ayrı worker process; idempotent claim, lease timeout, bounded retry ve dead-letter/error durumu.
+- API yeniden başlatma, worker crash ve aynı işin iki worker tarafından alınması test edilir.
+- İşlenen metin/version eşleşmesi SHA-256 ile doğrulanır.
+
+#### DMS-P0-05 — Gerçek tarayıcı release kapısı bu ortamda çalıştırılmadı
+
+**Durum (2026-10-05): Kısmen tamamlandı.** Yapılandırılabilir yerel Chromium executable desteği eklendi; mevcut 13 Playwright senaryosu, iki katalog/metadata, iki belge kodu ve ayrı moddaki iki worker senaryosu gerçek Chromium tabanlı Opera motorunda geçti. Kilitli CI Chromium bootstrap workflow'u tanımlandı fakat CI sonucu alınmadı. Mobile/tablet ve erişilebilirlik kapsamı halen açık.
+
+13 Playwright testinden hiçbiri Chromium eksikliği nedeniyle davranış aşamasına geçemedi.
+
+Kabul ölçütü:
+
+- Kilitli Playwright sürümünün Chromium paketi bootstrap komutuna eklenir.
+- 13 test temiz yerel ortamda geçer; trace/screenshot yalnız hata halinde saklanır.
+- DMS ve intake için mobile/tablet viewport ile klavye/erişilebilirlik kontrolleri eklenir.
+
+### P1 — Production öncesi tamamlanması gerekenler
+
+#### DMS-P1-01 — Yönetilebilir belge türü ve dinamik metadata yok
+
+**Durum (2026-10-05): Tamamlandı.** `DocumentTypeDefinition` ve immutable `DocumentTypeSchema` kataloğu; sistem yöneticisi API/UI yönetimi; tür bazlı yedi alan türü, zorunluluk/sınır/seçenek validasyonu; belge/sürüm şema pini ve metadata snapshot'ı uygulandı. Mevcut türlerin boş v1 backfill'i, eski sürüm JSON'unun korunması, yeni zorunlu alanın eski belgeyi bozmaması, açık şema yükseltmesi ve geri alma test edildi. JSONB containment indeksi vardır; dinamik değerler otomatik tam metin aramasına alınmaz. Eski veya yeni şeması hassas alan audit'te redakte edilir. Katalog yazımları revision ve transaction satır kilidiyle korunur; kapalı tür yeni yükleme alamaz, eski belge kendi pinini kullanır. Belge Merkezi ve Belge Kabul aynı form/servisi kullanır. Unit, eski-veri migration, API entegrasyon ve iki katalog E2E testi geçti. Yetkili dinamik filtre ve 100k performans kabulü DMS-P1-04 kapsamında açık kalır.
+
+İlk baseline'da belge türleri TypeScript sabitiydi; form alanları bütün türlerde aynıydı. Tür bazlı zorunluluk, şema versiyonu, seçenek listesi veya dinamik alan indeksi bulunmuyordu.
+
+Kabul ölçütü: Versiyonlu belge türü/alan tanımı, sunucu validasyonu, tür bazlı form, snapshot ve migration desteği.
+
+#### DMS-P1-02 — Merkezi belge kod şeması yok
+
+**Durum (2026-10-05): Tamamlandı.** Yönetilebilir kurum varsayılanı/tür kod şemaları, immutable revizyonlar, sabit/tür/departman/UTC yıl/sıra segmentleri, manuel override ve zorunlu gerekçe politikası API/UI'da uygulandı. Render edilmiş namespace bazlı PostgreSQL sayaç ve numara advisory lock'u belge/sürüm/audit transaction'ıyla atomiktir. Aynı namespace şema revizyonu veya padding değişikliğinde sıfırlanmaz; başlangıç alt sınırı yalnız ileri taşır. Yeni numaralar alanlar arasında benzersizdir ve geçmiş numaralar yeniden kullanılamaz. Eski yinelenen numaralar ve snapshot JSON'u migration'da değiştirilmez. Belge/sürüm şema pini, güvenli rollback, 20 paralel yükleme, idempotency, kota/yazım rollback'i, revision yarışı, manuel gerekçe ve yetki kontrolleri geçti. Unit, izole eski-veri migration, API entegrasyon ve iki kod E2E testi tam `check:local` paketinde yeşildir. Gerçek production veri kopyasında migration/restore kabulü operasyon fazında açık kalır.
+
+İlk baseline'da boş numara UUID'den `BRY-*` olarak türetiliyordu. Tür/departman/yıl segmentleri ve atomik sıra yoktu.
+
+Kabul ölçütü: Yönetilebilir segmentler, PostgreSQL transaction/advisory lock veya sequence ile çakışmasız numara, manuel override politikası ve concurrency testi.
+
+#### DMS-P1-03 — Belge ilişkileri yok
+
+Prosedür–talimat–form gibi ilişkileri tutan model/API/UI bulunmuyor.
+
+Kabul ölçütü: Türlü, yönlü/yönsüz ilişki; iki uçta yetki kontrolü; silinmiş/görünmeyen hedefin ifşa edilmemesi; döngü ve duplicate kuralları.
+
+#### DMS-P1-04 — Arama ve listeleme ölçeklenmiyor
+
+`visibleDocuments` önce en fazla 2.000/5.000 satırı alıyor, policy ve aramayı Node belleğinde uyguluyor. İçerik araması `contains` ve 3.000 hit tavanlı; `DocumentPage.searchText` için trigram/FTS indeksi yok. Sonuçlar kayıt sayısı büyüdüğünde eksik ve pahalı olur.
+
+Kabul ölçütü: Yetki adaylarını SQL'de daraltan sorgu, cursor pagination, `pg_trgm`/FTS indeksi, metadata/dinamik alan filtreleri ve 100k sentetik belge performans bütçesi.
+
+#### DMS-P1-05 — Kota ve fiziksel byte tutarlılığı
+
+**Durum (2026-10-05): Kısmen tamamlandı.** Transfer ve intake yönlendirmesi artık benzersiz `storagePath` başına fiziksel byte sayıyor; alan kullanımı SQL düzeyinde atomik rezerve ediliyor, negatif sayaç engelleniyor ve alanlar arası transfer sabit kilit sırasıyla çalışıyor. Aynı blob'u paylaşan metadata sürümü ve eşzamanlı kota yarışı entegrasyon testleriyle kapsandı. Periyodik Nextcloud reconciliation açık.
+
+Kota kontrolü write öncesi atomik rezervasyon değil. Departman transferinde bütün `DocumentVersion.size` değerleri toplanıyor; aynı `storagePath`'i paylaşan metadata sürümleri fiziksel byte'ı tekrar sayabilir. Eşzamanlı yüklemeler de limiti aşabilir.
+
+Kabul ölçütü: Benzersiz blob hesabı, atomik rezervasyon/commit/release, negatif sayaç engeli, periyodik Nextcloud reconciliation ve concurrency testleri.
+
+#### DMS-P1-06 — Sürüm sıra üretimi yarışa açık
+
+**Durum (2026-10-05): Tamamlandı.** `appendVersion` önce revision koşullu belge güncellemesiyle satır kilidi alıyor, sonra `max(sequence)+1` üretiyor. Paralel iki metadata yazımından yalnız birinin sürüm bıraktığı ve diğerinin `DOCUMENT_CHANGED` döndürdüğü entegrasyon testi var.
+
+Yeni sequence `count + 1` ile hesaplanıyor. Eşzamanlı iki yazım unique constraint'e çarpar ve mevcut hata eşlemesi bunu yanlışlıkla belge numarası çakışması olarak raporlayabilir.
+
+Kabul ölçütü: Transaction-safe sıra üretimi; P2002 hedef constraint'e göre doğru hata; paralel sürüm testi.
+
+#### DMS-P1-07 — Metadata audit alan farklarını eksiksiz taşımıyor
+
+**Durum (2026-10-05): Tamamlandı.** `DOCUMENT_METADATA_UPDATED` bütün değişen çekirdek ve dinamik metadata alanlarını old/new olarak taşıyor; serbest metin not değerleri audit logunda redakte edilip yalnız uzunlukları kaydediliyor. Dinamik alanın eski/yeni şemalarından biri hassassa değerler redakte edilir; hassaslık kaldırılması eski değeri açmaz. Unit ve şema yükseltme entegrasyon testleri eklendi.
+
+Version snapshot'ları karşılaştırılabilir; ancak `DOCUMENT_METADATA_UPDATED` audit metadata'sı yalnız önceki başlık, tür ve gizliliği açıkça yazıyor. Proje, firma, tarih, geçerlilik, etiket, not ve gelecekteki dinamik alanlar için doğrudan old/new diff yok.
+
+Kabul ölçütü: Hassas veri redaksiyon politikasına uygun alan bazlı diff; aktör, zaman, eski/yeni değer, version ve reason sorgulanabilir.
+
+#### DMS-P1-08 — Kalıcı reconciliation/outbox yok
+
+**Durum (2026-10-05): Kısmen tamamlandı.** Transactional `DmsOutbox`, benzersiz olay anahtarı ve kabul sınıflandırma/yönlendirme teslimatı eklendi. Bu domain outbox'ı fiziksel depolama transaction journal'ının yerine geçmez. Nextcloud put/move/delete telafisi, orphan taraması ve reconciliation hâlen açıktır.
+
+Nextcloud put/move sonrası DB transaction hatasında best-effort rollback yapılıyor. Rollback de başarısız olursa yalnız log oluşuyor; orphan dosyayı veya eksik DB kaydını otomatik uzlaştıran kalıcı iş yok.
+
+Kabul ölçütü: İşlem/outbox kaydı, idempotency key, reconcile worker, orphan raporu ve arıza enjeksiyon testleri.
+
+#### DMS-P1-09 — Workflow bildirim altyapısı yok
+
+Atama, inceleme, onay, iade, ret, süre yaklaşımı ve processing hatası için kullanıcı bildirimi üreten domain event/notification sistemi yok. Üst çubuktaki bildirim eylemi etkinlik ekranına gider.
+
+Kabul ölçütü: Transactional outbox tabanlı uygulama içi bildirim; okundu durumu, tercih, tekrar engeli ve hedef kullanıcı yetki kontrolü. E-posta daha sonra adaptör olabilir.
+
+#### DMS-P1-10 — Belge yaşam döngüsü anlamları eksik
+
+**Durum (2026-10-05): Tamamlandı.** Intake yüklemeleri `receivedAt`, onay/yayın olayı `publishedAt` taşıyor; yayınlanan sürüm mevcut `releasedVersionId` ile açıkça korunuyor. Böylece yeni durumlar eklemeden RECEIVED/PUBLISHED raporlanabilir.
+
+Intake `PENDING/NEEDS_REVIEW/ROUTED`, belge ise doğrudan `DRAFT` başlıyor; onay sonrası ayrı `PUBLISHED` semantiği yok. Talep edilen RECEIVED ve PUBLISHED kavramları raporlanamıyor.
+
+Kabul ölçütü: Durum patlaması yaratmadan workflow aşama/olay semantiği tanımlanır; gerekiyorsa `receivedAt`, `publishedAt` ve yayınlanan version açık tutulur.
+
+#### DMS-P1-11 — Departman kurulumu platform yönetişimine bağlı değil
+
+**Durum (2026-10-05): Tamamlandı.** Kurulum endpoint'i `requireSystemAdmin` ile merkezi yönetime bağlandı ve normal kullanıcı için 403 negatif entegrasyon testi eklendi.
+
+`POST /api/dms/departments` her authenticated kullanıcı için açıktır; kota/alan limiti dışında merkezi organizasyon yetkisi istemez. Kurumsal birim ve varsayılan routing kurulumu platform konfigürasyonudur.
+
+Kabul ölçütü: Sistem yöneticisi veya açık `department.manage` izni; mevcut alan sahipliği ayrı kalır; negatif test.
+
+#### DMS-P1-12 — DMS upload tüm dosyayı API belleğine alıyor
+
+Multipart `toBuffer()` mevcut 20 MB limitle kontrollü olsa da ölçek ve gelecekteki büyük belge hedefi için genel chunk upload ile farklı davranır.
+
+Kabul ölçütü: Limit 20 MB kalacaksa eşzamanlılık/RSS bütçesi ölçülür. Limit büyüyecekse ortak chunk/resume primitive'i ve checksum finalize akışı kullanılır.
+
+#### DMS-P1-13 — Gerçek dış servis kabul testleri yok
+
+OpenAI ve Gmail adaptörleri sentetik yanıtlarla test edilmiş; gerçek hesap, quota, token expiry/rotation, timeout ve sağlayıcı veri politikası kabulü yapılmamış.
+
+Kabul ölçütü: Özellik kullanılacaksa ayrı staging credentials ile opt-in smoke; kullanılmayacaksa production'da açıkça disabled ve UI buna göre kapalı.
+
+#### DMS-P1-14 — Saklama ve imha politikası tamamlanmamış
+
+`hold` silme/iptal/arşivi sınırlar; ancak retention class, süre başlangıcı, otomatik imha adayı, iki kişi onayı ve imha kanıtı yok.
+
+Kabul ölçütü: Kurumsal politika kararı, model, legal hold önceliği, dry-run raporu ve fiziksel imha/backup etkisinin açık sınırı.
+
+### P2 — Kalite ve sürdürülebilirlik
+
+- Intake listesi 100 kayıtla sınırlı ve server-side pagination/filter yok.
+- Belge activity ve comment listeleri sırasıyla 100/200 kayıtla sınırlı; cursor pagination yok.
+- `/api/dms/users` bütün aktif kullanıcıları her authenticated kullanıcıya listeliyor; data minimizasyonu ve scope gerekir.
+- Workflow/type yönetiminin yönetim UI'sı ve değişiklik audit'i tamamlanmalı.
+- DMS metrikleri: queue age, processing error, OCR süre/başarı, routing confidence, storage drift, OpenAI/Gmail hata ve maliyet göstergeleri eksik.
+- Erişilebilirlik otomasyonu ve dar ekran DMS senaryoları genişletilmeli.
+- Vinext upstream deprecation ve route classification uyarıları release notunda izlenmeli.
+- Audit log append-only trigger güçlü bir uygulama kontrolüdür; DB superuser/WORM/tamper-evidence sınırı risk politikasında açıkça belirtilmelidir.
+
+## 8. Önerilen hedef mimari
+
+```text
+FileHub Core
+  Auth / Users / SharedSpace / Membership
+  Nextcloud Storage Primitives
+  Central Policy Engine
+  ActivityLog + Transactional Outbox
+  Upload / Checksum / Quota Reservation
+             │
+             ▼
+DMS Domain
+  Document ── DocumentVersion ── DocumentBlob
+      │             │
+      │             ├─ ExtractedPage / ProcessingJob / ScanResult
+      │             └─ Immutable metadata snapshot
+      ├─ DocumentTypeDefinition / FieldDefinition / FieldValue
+      ├─ DocumentCodeSchema / Sequence
+      ├─ WorkflowDefinition / Decision / Comment / Notification
+      ├─ DocumentRelation
+      └─ IntakeRecord / Classification / Routing
+```
+
+Temel sınırlar:
+
+- `Document`, kurumsal kayıt olmaya devam eder; fiziksel dosyanın kendisi değildir.
+- `DocumentBlob`, eklenirse ikinci storage değildir; Nextcloud path, hash, MIME, byte ve scan durumunun tek fiziksel referansıdır.
+- `DocumentVersion`, file/blob + metadata şeması/değerleri + workflow durumunun immutable snapshot'ıdır.
+- Intake aynı `Document` kimliğini taşır; routing yeni belge yaratmaz.
+- Bütün kararlar merkezi policy engine'den geçer; UI yalnız sunucunun döndürdüğü action listesini yansıtır.
+- Audit iş geçmişidir; notification kullanıcı işi, outbox ise güvenilir teslim mekanizmasıdır. Aynı tablo farklı amaçlar için zorlanmaz.
+
+## 9. Veri modeli genişletme yaklaşımı
+
+Yeni tablolar yalnız gerçekten eksik domain kavramları için eklenmelidir:
+
+Katalog fazında `DocumentTypeDefinition` ve `DocumentTypeSchema` uygulanmıştır; alan tanımları immutable şemada doğrulanmış JSON, değerler `Document.dynamicMetadata` JSONB ve mevcut sürüm metadata snapshot'ındadır. Ayrı alan/değer tabloları oluşturulmamıştır. Aşağıdaki liste ilk hedef alternatiflerini içerir; kalan modeller yalnız ilgili bulgunun gerekçesiyle eklenir.
+
+- `DocumentTypeDefinition`, `DocumentFieldDefinition`, `DocumentFieldOption`
+- `DocumentMetadataValue` veya doğrulanmış JSONB + seçici indeks stratejisi
+- `DocumentCodeSchema`, `DocumentSequence`
+- `DocumentBlob`, `DocumentScan`
+- `DocumentRelation`
+- `OutboxEvent`, `Notification`
+
+Migration sırası expand/contract olacaktır:
+
+1. Yeni nullable tablo/kolonlar ve geriye uyumlu okuma.
+2. Mevcut hard-coded türlerin seed/backfill'i.
+3. Dual-read veya doğrulanmış backfill raporu.
+4. Yeni yazma yoluna geçiş.
+5. Eski sabit alanların kaldırılması ancak ayrı release ve doğrulanmış backup sonrasında.
+
+Uygulanmış migration dosyaları değiştirilmeyecektir.
+
+## 10. Uygulama programı
+
+### Faz 0 — Güvenli baseline ve release kapısı
+
+- [x] DMS-P0-01 bağımlılık açıklarını kapat.
+- [x] DMS-P0-02 intake ABAC/soft-delete açığını kapat ve negatif test ekle.
+- [x] Yapılandırılabilir Chromium executable desteğiyle mevcut 13 E2E testini çalıştır (CI bootstrap ve viewport kapsamı açık).
+- [x] Lint, TypeScript, Prisma validate, unit, integration ve E2E baseline'ını tek komutta raporlayan `check:local` kontrolünü ve CI bootstrap'ını tanımla (CI çalıştırma kanıtı açık).
+
+### Faz 1 — Dosya güvenliği, işleme ve tutarlılık
+
+- [ ] Antivirüs/karantina state machine ve scanner adaptörü.
+- [x] Kalıcı processing worker, retry/lease/dead-letter ve offline browser E2E (tam API restart ve uzun routing/telafi kanıtı açık).
+- [x] Fiziksel blob/byte hesabı ve atomik quota rezervasyonu.
+- [ ] Nextcloud/PostgreSQL outbox ve reconciliation.
+- [x] Eşzamanlı sürüm sıra üretimini düzelt.
+
+### Faz 2 — Yönetilebilir belge kataloğu
+
+- [x] Document type tanımı ve immutable schema version.
+- [x] Dinamik metadata alanları, validasyon, snapshot, eski-veri migration testi ve ortak Merkez/Kabul UI.
+- [x] Merkezi belge kod şeması, transaction-safe sequence, rezervasyon defteri ve eski-veri migration testi.
+- [x] Metadata field diff audit'i.
+
+### Faz 3 — Kurumsal yaşam döngüsü
+
+- [ ] Document relations.
+- [x] RECEIVED/PUBLISHED semantiği ve yayınlanan sürüm politikası.
+- [ ] Notification + outbox.
+- [ ] Retention/legal hold/imha politika modeli.
+
+### Faz 4 — Ölçek ve intake otomasyonu
+
+- [ ] SQL/FTS tabanlı yetkili arama ve cursor pagination.
+- [ ] Gmail server worker veya Pub/Sub; token rotation.
+- [ ] Intake pagination, merkezi yetki, yeniden işleme ve hata kuyruğu (merkezi departman kurulum yetkisi tamamlandı).
+- [ ] 100k belge performans ve sorgu planı testi.
+
+### Faz 5 — Production kanıtı
+
+- [x] Temiz yerel veritabanında 19 migration; tür ve kod katalogları için izole eski-veri backfill testleri (gerçek production veri kopyasında tatbikat açık).
+- [ ] Gerçek Nextcloud staging kabul paketi.
+- [ ] Kullanılacaksa gerçek Gmail/OpenAI opt-in smoke.
+- [ ] Backup/restore ve storage reconciliation tatbikatı.
+- [ ] Load, failure injection, accessibility, responsive ve security testleri.
+- [ ] Açık bulgu/risk kabulü olmadan final production-readiness kararı.
+
+## 11. Regresyon matrisi
+
+DMS çalışması aşağıdaki mevcut özellikleri bozmamalıdır:
+
+- Login, CSRF, session revoke, password reset.
+- Sistem yöneticisinin özel içeriğe örtük erişememesi.
+- Alan owner-only üye/ayar yönetimi.
+- Ortak dosya chunk upload, pause/resume, download, rename, delete.
+- Public link ve archive worker.
+- Nextcloud Group Folder provisioning/reconcile.
+- Append-only audit ve merkezi CSV export.
+
+Her faz sonunda en az `npm test` ve ilgili entegrasyon/E2E dilimi; Faz 0 ve release kapısında tam paket çalıştırılacaktır.
+
+## 12. Audit tamamlama tanımı
+
+Bu audit belgesi tamamlanmış sayılmaz; aktif remediation programının kaynağıdır. Audit'in tamamlanması şu çıktıları gerektirir:
+
+- Bütün P0/P1 maddelerinde kod, migration, test ve gerektiğinde operasyon belgesi.
+- Her maddenin kabul ölçütünün otomatik test veya tekrarlanabilir runbook kanıtı.
+- Capability map'in son durumda “mevcut ve kullanılabilir” ya da açıkça kabul edilmiş P2 riskine dönmesi.
+- Son tam doğrulama raporu ve production-ready / not-ready kararı.
+
+## 13. Başlangıç durumu özeti
+
+| Alan | Durum | Yorum |
+|---|---|---|
+| Mimari entegrasyon | Sarı | Aynı Document/Nextcloud/audit/policy temeli doğru |
+| Yetkilendirme | Sarı | Ana DMS güçlü; intake listesinde bypass var |
+| Sürüm/workflow | Sarı-yeşil | Temel ve testler güçlü; concurrency ve lifecycle semantiği eksik |
+| Dosya güvenliği | Kırmızı | Antivirüs/karantina yok |
+| İşleme dayanıklılığı | Kırmızı | Tarayıcıya bağlı, gerçek worker yok |
+| Veri tutarlılığı | Sarı-kırmızı | Telafi var; atomik quota/blob/reconciliation eksik |
+| Metadata/katalog | Kırmızı | Dinamik tür/alan ve kod şeması yok |
+| Arama/ölçek | Kırmızı | Bellek filtresi, kayıt tavanı, indeks eksik |
+| Test kanıtı | Sarı | Unit/build/integration yeşil; E2E browser eksik |
+| Operasyon | Sarı | Runbook/health/backup çerçevesi var; DMS worker/metric/DR kanıtı eksik |
+
+İlk uygulama sırası: **bağımlılık güvenliği → intake yetki açığı → E2E baseline → worker/antivirüs/tutarlılık**.

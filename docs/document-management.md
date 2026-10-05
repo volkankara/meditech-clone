@@ -4,10 +4,10 @@ Belge Merkezi, "Buray Belge Merkezi" pilotunun (buray-dms) File Hub mimarisine t
 
 ## Kapsam
 
-- Belge kaydı: başlık, numara, tür, proje, firma, tarihler, sınıflandırma, etiketler ve notlar. Belge numarası ortak alan içinde benzersizdir; boş bırakılırsa `BRY-XXXXXXXX` üretilir.
+- Belge kaydı: başlık, numara, tür, proje, firma, tarihler, sınıflandırma, etiketler ve notlar; yönetilebilir tür şemalarına bağlı dinamik alanlar. Yeni belge numaraları kurum genelinde rezervasyonla benzersizdir; eski alanlar arası yinelenen numaralar değiştirilmeden korunur. Boş numara yönetilebilir kod şemasından atomik üretilir; başlangıç seed'i `BRY-YYYY-000001` biçimidir. Manuel numara politikası ve şema pinleri [geliştirme belgesinde](development.md#merkezi-belge-kodları) açıklanır.
 - Sürümleme: her dosya, üstveri değişikliği, geri alma, belge kabul yönlendirmesi ve AI taslağı yeni bir sürüm satırıdır. Üstveri sürümleri dosyayı yeniden yüklemez; önceki sürümün dosyasını ve sayfa metnini devralır. Onaylı sürüm (`releasedVersionId`) yeni taslak yüklendiğinde korunur.
-- Metin çıkarımı: dijital PDF metni PDF.js, taranmış sayfalar ve görseller Tesseract.js (Türkçe + İngilizce), DOCX metni Mammoth ile **tarayıcıda** çıkarılır ve `POST /api/dms/documents/:id/processing` ile kalıcılaştırılır. Sunucu OCR işçisi yoktur; sekme kapanırsa iş "Belge işleme" listesinden yeniden çalıştırılır.
-- Otomatik belge bilgisi önerisi: yükleme penceresinde dosya seçildiğinde ilk 3 sayfa tarayıcıda okunur ve metin `POST /api/dms/suggestions` ile sunucudaki kural tabanlı çıkarıma (`server/dms/metadata-extraction.ts`) gönderilir. Başlık, tür, numara, proje, firma, belge/geçerlilik tarihi, gizlilik, etiketler ve kısa özet için yalnız boş veya varsayılan alanlar doldurulur; kullanıcının elle girdiği alanlar korunur ve her alanın gerekçesi yanıtta döner. Öneriler kaydedilmez, denetim izine yazılmaz ve doğruluk garantisi taşımaz. İnceleme belgenin tüm sayfalarını okuduysa yükleme sonrası metin çıkarımı tekrarlanmaz. Belge detayındaki "Metinden öner" aynı kuralları kayıtlı sayfa metnine uygular (başlık değiştirilmez).
+- Metin çıkarımı: dijital PDF metni PDF.js, taranmış sayfalar ve görseller Tesseract.js (Türkçe + İngilizce), DOCX metni Mammoth ile ayrı sunucu worker'ında çıkarılır. Kalıcı lease, yeniden deneme, fencing ve hata kuyruğu vardır; sekme kapanması işi durdurmaz. Tarayıcı işleme API'si yalnız geliştirme legacy modunda açıktır; production'da sunucu işleme zorunludur.
+- Otomatik belge bilgisi önerisi: geliştirme legacy modunda yükleme penceresi ilk 3 sayfayı tarayıcıda okuyup `POST /api/dms/suggestions` ile kural tabanlı çıkarıma gönderir; bu yükleme öncesi yol production'da kapalıdır. Başlık, tür, numara, proje, firma, tarihler ve gizlilik önerileri yalnız boş veya varsayılan alanları doldurur; kullanıcı girdileri korunur. Öneriler doğruluk garantisi taşımaz. Sunucu modunda Belge Kabul sınıflandırması tarama ve metin çıkarımından sonra yapılır. Belge detayındaki "Metinden öner" temiz sürümün kayıtlı sayfa metnini kullanır (başlık değiştirilmez).
 - Arama: belge üstverisi ve güncel sürüm sayfa metni üzerinde Türkçe duyarlı normalize edilmiş alt dize araması; sonuçlar yalnız erişilebilir alanlarla sınırlıdır ve eşleşen sayfa/özet döner.
 - İş akışı ve yetkilendirme: birimli (departman) alanlarda belge türüne göre tanımlı adımlar (`DRAFT → REVIEW → CONTROL_PENDING → APPROVAL_PENDING → APPROVED`, iade `RETURNED`, ret `REJECTED`, revizyon `IN_REVISION`, iptal `CANCELLED`, arşiv `ARCHIVED`); birimsiz alanlarda tek adımlı `DRAFT → APPROVAL_PENDING → APPROVED | REJECTED | RETURNED`. Kararlar sürüme bağlanır (`DocumentDecision`) ve rol, sürüm, durum geçişi, gerekçe ve vekalet bilgisiyle denetim izine yazılır. Onaylı sürüm değiştirilemez; değişiklik revizyonla yeni sürüm açar. Erişim rol + birim + gizlilik seviyesi + durum + iş akışı görevi + sahiplik ile verilir; ayrıntılar [authorization.md](authorization.md). Saklama kilidi (`hold`) yalnız alan sahibince değiştirilir; kalıcı silme yoktur (taslaklar yumuşak silinir, diğerleri iptal edilir).
 - Kayıt arşivi, iş kuyruğu, belge etkinliği ve JSON envanter dışa aktarma (`GET /api/dms/export`, depolama yolları hariç).
@@ -44,13 +44,13 @@ Ortak alan üyeliği bitleri belge izinlerine şöyle eşlenir (birimsiz alanlar
 | `APPROVE` | `document.approve`, `document.reject`, `document.return`, `document.review`, `document.control`, `document.forward`, `document.transfer`, `document.view_confidential` (gizlilik yetkisi 4) |
 | Alan sahibi | tüm belge izinleri + `document.manage_access` (gizlilik yetkisi 5) |
 
-Saklama kilidi, yönlendirme kuralları ve Gmail alımı alan sahibine; departman kurulumu oturum açmış kullanıcıya (alanların sahibi olur) aittir. Kişisel alanlara (`PERSONAL`) üye eklenemez; yalnız departmanı kuran sistem yöneticisi, kontrol ve test için salt okunur denetim üyesi (`VIEWER`) olarak otomatik eklenir (`PERSONAL_SPACE_INSPECTOR_ADDED`). Şirket içi (`COMPANY_PUBLIC`) alanlardaki belgeler görüntüleme kapsamındaki tüm aktif kullanıcılara açıktır; gizlilik seviyesi yine uygulanır.
+Saklama kilidi, yönlendirme kuralları ve Gmail alımı alan sahibine; departman kurulumu sistem yöneticisine (alanların sahibi olur) aittir. Kişisel alanlara (`PERSONAL`) üye eklenemez; yalnız departmanı kuran sistem yöneticisi, kontrol ve test için salt okunur denetim üyesi (`VIEWER`) olarak otomatik eklenir (`PERSONAL_SPACE_INSPECTOR_ADDED`). Şirket içi (`COMPANY_PUBLIC`) alanlardaki belgeler görüntüleme kapsamındaki tüm aktif kullanıcılara açıktır; gizlilik seviyesi yine uygulanır.
 
 ## Depolama ve dosya koruması
 
 - Belge dosyaları ortak alanın Nextcloud Team Folder'ındaki `.belge-merkezi` sistem klasöründe tutulur; alan kotasına, arşiv paketine ve alan yaşam döngüsüne (kapatma) dahildir.
 - Dosya gezgini `.belge-merkezi` klasörünü listelemez; listeleme, indirme, klasör oluşturma, yeniden adlandırma, silme, upload oturumu ve public-link rotaları bu yolu `403 DOCUMENT_FOLDER_RESERVED` ile reddeder.
-- Yükleme sırası: dosya doğrulanır (uzantı, imza, DOCX yapısı, boyut) → Nextcloud'a yazılır → belge/sürüm/iş/denetim kayıtları tek transaction ile oluşturulur. Transaction başarısız olursa dosya geri alınır.
+- Yükleme sırası: dosya doğrulanır (uzantı, imza, DOCX yapısı, boyut) ve scanner'dan temiz kanıt alınır → Nextcloud'a yazılır → belge/sürüm/iş/numara/kota/denetim kayıtları tek transaction ile oluşturulur. Transaction başarısız olursa dosya geri alınır. Scanner kapalı veya erişilemezse yükleme fail-closed reddedilir. Harici depolama journal/reconciliation ve gerçek ClamAV kabul testi audit'te halen açıktır.
 - `uploadId` (UUID) verilirse aynı kimlik ve aynı içerikle tekrar yükleme yeni kayıt açmaz (`replayed: true`).
 - Belge kabul yönlendirmesi ve departmanlar arası yönlendirme (`document.transfer`) belgenin klasörünü hedef alanın Team Folder'ına WebDAV `MOVE` ile taşır; kota kullanımı kaynak alandan düşülüp hedefe eklenir. Veritabanı adımı başarısız olursa klasör geri taşınır. Departmanlar arası yönlendirmede belge hedefte taslak olarak yeniden başlar (atanan kişi ve iş akışı adımı sıfırlanır); gerekçe zorunludur ve karar kaydı ile kaynak/hedef alanın denetim izine yazılır.
 
@@ -73,11 +73,13 @@ Tüm uçlar `/api/dms` altındadır, oturum ve (değiştirici isteklerde) CSRF t
 | Uç | Açıklama |
 |---|---|
 | `GET /settings` | Tür listesi, dosya sınırı, kabul edilen uzantılar, sözleşme/Gmail yapılandırma durumu |
+| `GET /document-types` · `GET /document-codes` | Etkin tür/alan ve kod şeması katalogları |
 | `GET /documents?space&status&type&q&page` · `POST /documents` (multipart: `spaceId`, `metadata`, `file`, `uploadId?`) | Liste/arama ve yeni belge |
 | `GET /stats` · `GET /jobs` · `GET /export` | İstatistik, bekleyen işler, JSON envanter |
 | `GET /documents/:id` · `/pages?version` · `/file?version&disposition` · `/suggestions` · `/activity` | Detay, sayfa metni, dosya, kayıtlı metinden belge bilgisi önerisi, belge etkinliği |
 | `POST /suggestions` | `{ filename, pages[] }` (en fazla 10 sayfa) → alan önerileri ve gerekçeleri; içerik saklanmaz |
 | `POST /documents/:id/processing` | `{ versionId, pages[], processor }` veya `{ versionId, error }` |
+| `POST /documents/:id/reprocess` | Yetkili kullanıcı için başarısız dosya işini yeniden kuyruğa alma; aktif lease ve enfekte sürüm reddedilir |
 | `POST /documents/:id/versions` (multipart `file`, `revision`) · `/metadata` · `/rollback` | Yeni sürüm türleri |
 | `POST /documents/:id/submit` · `/forward` · `/control` · `/decision` · `/return` · `/cancel` · `/revise` · `/archive` · `/restore` · `/hold` | İş akışı (`revision` zorunlu; ret/iade/iptal için `reason`) |
 | `POST /documents/:id/assign` · `GET /documents/:id/assignees` | Görev atama ve aday listesi (belge kendisine atandığında onu görebilecek etkin kullanıcılar: birim rolleri, vekaletler, alan üyeleri, belge erişimi; `unit` alanıyla birime göre gruplanır) |
@@ -90,6 +92,8 @@ Tüm uçlar `/api/dms` altındadır, oturum ve (değiştirici isteklerde) CSRF t
 | `POST /departments` · `GET /intake/:id` · `POST /intake/:id/rules` · `/route` · `/gmail` | Belge kabul |
 
 Hata yanıtları File Hub standardındadır (`{ error: { code, message, fields?, requestId } }`). İyimser eşzamanlılık çakışmaları `409 DOCUMENT_CHANGED`, belge numarası çakışması `409 DOCUMENT_NUMBER_EXISTS` döner.
+
+Sistem yöneticisi tür/alan ve kod kataloglarını `/api/admin/dms/document-types` ve `/api/admin/dms/document-codes` GET/POST uçlarıyla yönetir; `POST /:id` revision koşullu yeni şema sürümü açar. Bu yetki özel belgeye erişim vermez. Departman kurulumu da sistem yöneticisine sınırlandırılmıştır.
 
 ## Tarayıcı işleme motorları
 
@@ -134,8 +138,8 @@ Belge detayı → "AI sözleşme incelemesi". Şirketin sözleşmedeki tam adı,
 ## Pilottan farklar ve bilinen sınırlar
 
 - WebMCP araçları taşınmadı.
-- OCR yalnız tarayıcıda çalışır; sunucu kuyruğu/işçisi yoktur.
+- OCR sunucu worker'ında çalışır; geliştirme legacy modu tarayıcı motorunu regresyon için korur. Child process toplam native bellek veya OS sandbox sınırı sağlamaz; production izolasyon/yük kabulü açıktır.
 - Belge kabul yönlendirmesi dosyaları fiziksel olarak hedef alanın Nextcloud klasörüne taşır (pilotta R2 anahtarı paylaşılıyordu).
 - Kişisel alanlar üyelik eklenince en iyi çaba ile açılır; kota veya alan limiti yetersizse atlanır. Yerel yığında `seed-department-users.ts` de her departman kullanıcısı için aynı yolla kişisel alan açar ve sistem yöneticisini denetim üyesi yapar.
-- Belge numarası ve arama alt dize tabanlıdır; anlamsal arama yoktur.
-- Kalıcı silme, süreye bağlı imha ve antivirüs taraması yoktur; saklama kilidi kayıt amaçlıdır.
+- Belge numarası yönetilebilir atomik sıra kullanır; arama halen alt dize/bellek filtresi tabanlıdır ve ölçek kabulü tamamlanmamıştır.
+- Kalıcı silme ve süreye bağlı imha politikası yoktur; saklama kilidi kayıt amaçlıdır. Antivirüs/karantina kapıları kod ve testlerde vardır; gerçek ClamAV kabulü henüz tamamlanmamıştır.

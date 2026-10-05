@@ -11,13 +11,65 @@
 1. `.env.example` dosyasını `.env` olarak kopyalayın ve yalnız yerel değerleri girin.
 2. `docker compose up -d postgres nextcloud-db nextcloud` çalıştırın.
 3. Nextcloud ilk kurulumu tamamlandıktan sonra Group Folders uygulamasını etkinleştirin ve `fileportal-service` hesabı/app password oluşturun.
-4. `npm install`, `npm run processors:prepare`, `npm run db:migrate`, `npm run dev:api` ve `npm run dev` komutlarını çalıştırın. `processors:prepare` tarayıcı OCR/PDF motorlarını `public/processors` altına hazırlar; dil verileri için bir kez internet erişimi gerekir.
+4. `npm install`, `npm run processors:prepare`, `npm run db:migrate`, `npm run dev:api`, `npm run start:dms-worker` ve `npm run dev` komutlarını ayrı süreçlerde çalıştırın. `processors:prepare` tarayıcı ve sunucu OCR/PDF motorlarını `public/processors` altına hazırlar; dil verileri için bir kez internet erişimi gerekir. API ve worker'a aynı veritabanı/depolama ortam ayarları sağlanmalıdır.
 
 ## Docker'sız yerel doğrulama yığını
 
 `npm run stack:local`, gömülü bir PostgreSQL kümesi (`embedded-postgres`, veri dizini projenin git tarafından izlenmeyen `.local/postgres` klasörü; `FILEHUB_LOCAL_PG_DIR` ile başka bir yol verilebilir), Nextcloud'un portal tarafından kullanılan WebDAV/OCS yüzeyini taklit eden test çiftini (`tests/support/fake-nextcloud.ts`, durumu `.local/fake-nextcloud-state.json` içinde saklar), migration'ları, `admin` yöneticisini, yerel personaları, Fastify API'yi ve vinext geliştirme sunucusunu tek komutla ayağa kaldırır. Yığının tek bir test yöneticisi vardır; her açılışta yeni hesap açılmaz, aynı hesap upsert edilir. Kullanıcı adı ve parola sırasıyla `SYSTEM_ADMIN_TEST_USERNAME` / `SYSTEM_ADMIN_TEST_PASSWORD` ortam değişkenlerinden, yoksa git tarafından izlenmeyen `.local/stack.config.json` dosyasındaki `adminUsername` / `adminPassword` alanlarından, o da yoksa `admin` / `LocalAdmin!2026Start` varsayılanından gelir. Aynı bilgiler API'ye `DEV_LOGIN_HINT_USERNAME` / `DEV_LOGIN_HINT_PASSWORD` olarak iletilir: giriş ekranı bunları "Yerel test yöneticisi" kutusunda gösterir ve "Test yöneticisiyle oturum aç" düğmesi alanları doldurup girişi yapar. İlgili uç nokta (`GET /api/auth/dev-login-hint`) yalnız `NODE_ENV` production dışındayken yanıt verir; üretimde bu değişkenler tanımlı olsa bile yok sayılır. `--no-web` yalnız API'yi, `--reset` sıfır veritabanını başlatır. Bu yığın yalnız geliştirme ve test içindir; Nextcloud test çifti üretim Nextcloud'un yerine geçmez.
 
+Yerel yığın DMS zararlı içerik kapısını `DMS_MALWARE_SCANNER_MODE=development` ile açar; bu mod yalnız EICAR regresyonu içindir ve production config tarafından reddedilir. Üretimde `DMS_MALWARE_SCANNER_MODE=clamav` ile `DMS_CLAMAV_HOST`, `DMS_CLAMAV_PORT` ve `DMS_CLAMAV_TIMEOUT_MS` tanımlanmalıdır. Mod `disabled` ise uygulama açılır fakat bütün yeni DMS dosya yüklemeleri güvenli biçimde 503 ile reddedilir.
+
+Playwright'ın kilitli Chromium paketi yerelde indirilemiyorsa, kontrollü bir Chromium tabanlı executable açıkça verilebilir: `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH='/Applications/Opera.app/Contents/MacOS/Opera' npm run test:e2e`. CI'da bu değişken kullanılmadan Playwright'ın kendi Chromium paketi kurulmalıdır.
+
 `npm run test:local`, aynı yığını sıfırdan kurup önce entegrasyon testlerini (`tests/integration`), ardından Playwright uçtan uca testlerini (`tests/e2e`) koşturur ve yığını kapatır. `--skip-e2e` / `--skip-integration` ile aşamalar atlanabilir, `--keep` mevcut yerel veriyi korur. Playwright tarayıcısı için bir kez `npx playwright install chromium` gerekir. `npm run test:e2e` yığın çalışıyorsa doğrudan ona bağlanır, çalışmıyorsa `scripts/local-stack.mjs` ile kendisi başlatır. Uçtan uca testler her sayfada konsol hatası ve işlenmemiş istisna olmadığını da doğrular.
+
+Başlatıcı PostgreSQL, API, test Nextcloud ve portal portlarının boş olduğunu veritabanını sıfırlamadan önce denetler. Dolu portta mevcut süreç öldürülmez ve veri değiştirilmez; önce kendi yerel yığınınızı durdurun veya portları yapılandırın. API, test Nextcloud ve worker doğrudan Node/tsx importuyla başlar. POSIX süreçleri kendi process group'larına alınır; başlatıcı yalnız kendi başlattığı süreçlere SIGTERM gönderir ve child kapanışı sekiz saniyede tamamlanmazsa SIGKILL uygular. Dolu port koruması ve kapanmayı reddeden child için unit testleri vardır.
+
+## Belge türleri ve dinamik alanlar
+
+Sistem yöneticisi Belge Merkezi'ndeki **Belge türlerini yönet** düğmesiyle tür oluşturur ve alan şemasını değiştirir. `TEXT`, `LONG_TEXT`, `NUMBER`, `DATE`, `BOOLEAN`, `SELECT` ve `MULTI_SELECT` alanları; zorunluluk, metin uzunluğu, sayı sınırları ve seçim seçenekleri sunucuda doğrulanır. Bir şema en fazla 30 alan içerir. Alan anahtarları benzersiz küçük ASCII harf/sayı/alt çizgi dizileridir; tür adı oluşturulduktan sonra değişmez. Katalog yönetimi merkezi sistem yöneticisi yetkisini ve CSRF korumasını kullanır.
+
+Her değişiklik yeni, veritabanı trigger'ıyla değiştirilemez bir `DocumentTypeSchema` sürümü açar. `Document` ve `DocumentVersion` şema kimliğini taşır; değerler belge JSONB alanında ve mevcut sürüm metadata snapshot'ında saklanır. Yeni belgeler güncel açık şemayı kullanır. Eski belgeler kendi şemalarıyla düzenlenebilir; **Güncel alan şemasına geç** işlemi yeni zorunlu alanları da doğrular. Geri alma eski şemayı ve değerleri geri getirir. Türün yeni kullanıma kapatılması mevcut belgeleri bozmaz. `Diğer` türü güvenli fallback için açık ve zorunlu dinamik alansız kalır.
+
+Alanlar varsayılan olarak audit'te hassastır. Önceki veya yeni şemadan biri alanı hassas sayıyorsa değişen değerler redakte edilir; hassaslık kaldırılması eski gizli değeri audit'e açmaz. Dinamik değerler mevcut belge erişim politikasının içindedir ve otomatik içerik aramasına eklenmez. JSONB containment indeksi vardır; yetkili dinamik filtre arayüzü ve ölçek kabulü arama fazında tamamlanacaktır.
+
+Belge Kabul'deki **Tür ve belge bilgileriyle yükle** aynı formu kullanır. Otomatik sınıflandırma zorunlu iş bilgilerini üretemez; eksik alanlı tür değişimi belgeyi taşımadan kontrol kuyruğunda bırakır. Elle yönlendirme de aynı doğrulamadan geçer. Belge detayından tür ve zorunlu bilgiler tamamlandıktan sonra yönlendirme yapılabilir.
+
+`20261005150000_document_type_catalog` migration'ı dokuz varsayılan türü ve mevcut belge/snapshot tür adlarını boş v1 şemalarına bağlar; eski snapshot JSON'unu yeniden yazmaz. `document-type-migration.test.ts` bunu izole eski-veri fixture'ında doğrular. `document-types.test.ts` eşzamanlı yönetim, stale schema, kapatılan tür, erişim/audit, rollback ve zorunlu alanlı yönlendirmeyi; `document-types.spec.ts` yönetim, yükleme, şema yükseltmesi ve kabul yönlendirmesini doğrular. Bunlar gerçek production verisinde migration tatbikatının yerine geçmez.
+
+## Merkezi belge kodları
+
+Sistem yöneticisi Belge Merkezi'ndeki **Belge kodlarını yönet** düğmesiyle kurum varsayılanını revize eder veya türe bağlı şema oluşturur. Sabit metin, tür eşlemesi, departman eşlemesi, UTC yılı ve sıra segmentleri yönetilebilir; tam bir sıra segmenti zorunludur. En fazla sekiz segment, 80 karakter numara ve 12 basamak sıra desteklenir. Varsayılan seed `BRY-YYYY-000001` biçimidir; kod üretimi bu biçime hard-code edilmez. Departman segmenti iş sınıflandırmasıdır, erişim yetkisi vermez.
+
+PostgreSQL transaction içindeki sayaç ve numara rezervasyonu belge/sürüm/audit yazımıyla birlikte commit edilir. Aynı render edilmiş segment bağlamı şema sürümünden, alan kimliğinden ve sıfır doldurma genişliğinden bağımsız aynı sayacı paylaşır. `startAt` başlangıç alt sınırını yükseltir, mevcut sayacı geriye almaz; genişlik sayıyı kesmez. Aynı yükleme kimliğiyle tekrar deneme numara tüketmez; başarısız kota/yazım transaction'ı sayaç ve rezervasyonu geri alır. Bir numara elle değiştirilse veya belge daha sonra silinse bile rezervasyonu korunur; yeni numaralar kurum genelinde benzersizdir.
+
+Manuel kod politikası `ALLOW`, `ADMIN_ONLY` veya `DISALLOW` olabilir; ayrıca gerekçe zorunlu tutulabilir. Sistem yöneticiliği özel belgeye yazma yetkisi yerine geçmez. Her şema revizyonu immutable `DocumentCodeSchema` kaydı açar; belge ve sürüm kod şemasını pinler. Güncel tür/departman/şema değişikliği mevcut numarayı sessizce değiştirmez. Yetkili sürüm geri alma aynı belgeye önceden verilen numarayı ve pinini geri getirebilir. Formun beklediği şema eskimişse yeni yükleme `409` döndürür.
+
+`20261005160000_document_code_schemas` mevcut belge ve geçmiş sürüm numaralarını rezervasyon defterine aktarır; belge numarasını veya geçmiş JSON'u yeniden yazmaz. Eski alanlar arası yinelenen numaralar korunur ve defterde belirsiz sahiplik olarak işaretlenir; yeni belgeye atanamaz. Art arda 100 rezerve numara ile karşılaşan otomatik üretim kapalı-başarısız olur; yönetici başlangıç alt sınırını veya prefix'i bilinçli olarak değiştirir. Sıra üst sınırı dolduğunda otomatik numara üretimi durur.
+
+Kod unit testleri segment sınırlarını ve manuel politikayı; izole migration testi eski yinelenen numaraları; entegrasyon testi iki alanda 20 eşzamanlı yüklemeyi, idempotency/kota rollback'ini, immutable kayıtları, revision yarışını, manuel gerekçeyi, geçmişe dönüşü ve sayaç devamlılığını kapsar. İki E2E senaryosu yönetim, tür bazlı kabul yüklemesi ve zorunlu manuel gerekçeyi doğrular.
+
+## Kalıcı belge işleme
+
+`npm run stack:local` API'den ayrı DMS worker'ını da açar. Tarayıcı yalnız dosyayı yükler; sunucu dosyanın SHA-256 ve boyutunu doğrular, yeniden zararlı içerik taraması yapar ve temiz içerikten metin çıkarır. Belge Merkezi ve Belge Kabul sonuçları beş saniyede bir yeniler. Kabul sınıflandırma/yönlendirme olayı metinle aynı transaction'da `DmsOutbox`'a yazılır; sekme veya API kapansa da worker teslimata devam eder. Gmail'den yeni iletileri alma zamanlayıcısı henüz bu worker'a taşınmamıştır.
+
+`DMS_SERVER_PROCESSING_ENABLED=true`, `DMS_PROCESSING_TIMEOUT_MS=300000`, `DMS_PROCESSING_MAX_ATTEMPTS=3`, `DMS_OCR_LANGUAGE_PATH=public/processors/lang` varsayılan işletim ayarlarıdır. Production modunda sunucu işleme zorunludur; tarayıcıdan metin işleme ve yükleme öncesi içerik önerisi kabul edilmez. Geliştirme dışında `development-eicar` tarama kanıtı güvenilir kabul edilmez.
+
+Worker lease'i 60 saniyedir ve 15 saniyede bir yenilenir. Süresi dolan iş başka süreççe alınabilir; yeni lease token'ı eski sürecin sonucu kaydetmesini engeller. Geçici hata 2/4 saniyeden başlayan, 300 saniyeyle sınırlı tekrar beklemesine; deneme sınırı veya zararlı içerik/bütünlük hatası kalıcı hata kuyruğuna gider. Kapalı kabul alanının yönlendirme olayı sessizce atılmaz; tekrar denenir ve sınır dolarsa hata kuyruğunda kalır. Yetkili kullanıcı işleme ekranından dosyanın işini yeniden kuyruğa alabilir; `INFECTED` dosya yeniden işlenmez.
+
+Metin çıkarımı ayrı child process'te çalışır; DB/Gmail/OpenAI/Nextcloud secret ortam değişkenlerini almaz. V8 heap sınırı 512 MiB, toplam işlem süresi yukarıdaki ayar ve sayfa/metin boyutu sınırları uygulanır. Bu bir OS sandbox veya toplam native RSS limiti değildir; cgroup/container izolasyonu ve upload eşzamanlılık/RSS ölçümü audit'te açık kalır.
+
+Doğrulama:
+
+```bash
+npm run test:local -- --skip-e2e
+npm run test:local -- --server-processing --skip-integration
+npm run check:local
+```
+
+İlk komut gerçek PostgreSQL üzerinde iki süreçte claim, SIGKILL sonrası lease kurtarma, eski token reddi, UTC dışı saat dilimi, retry, indirme timeout'u, checksum/EICAR ve kalıcı yönlendirme senaryolarını test eder. İkinci komut gerçek worker ile yükleyen sayfa kapandıktan sonra arama ve departman yönlendirmesini kanıtlar. `check:local` lint, TypeScript, Prisma, production dependency audit, unit/build/SSR, tam legacy regresyon ve sunucu-worker E2E kapılarını sırasıyla çalıştırır; yerel test veritabanını sıfırlar. `.github/workflows/validation.yml` aynı komutu kilitli Playwright Chromium ile çalıştırmak üzere tanımlanmıştır; CI'da henüz çalıştırıldığı iddia edilmez.
+
+Mevcut tarayıcı işleme regresyonları `test:local` varsayılanında ve bağımsız `test:e2e` bootstrap'ında legacy modla çalışır. Geliştirmede bu modu elle açmak için `npm run stack:local -- --browser-processing` kullanılabilir. `--server-processing` ile legacy entegrasyonları birlikte koşturmayın; bu testler istemci işleme API'sinin açık olmasını bekler.
 
 ## Yerel persona ve yetki testleri
 
