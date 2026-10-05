@@ -24,6 +24,7 @@ type IntakeDocument = DocumentCore & { currentVersion: VersionRow | null; intake
 type IntakeData = {
   space: { id: string; name: string; closedAt: string | null };
   canManage: boolean;
+  documentOnly: boolean;
   canWrite: boolean;
   canUpload: boolean;
   gmailConfigured: boolean;
@@ -44,7 +45,9 @@ export function IntakeCenter({ api, spaces, settings, search, notify, onSpacesCh
   notify: Notify;
   onSpacesChanged: () => Promise<void>;
 }) {
-  const inboxes = useMemo(() => spaces.filter((space) => space.kind === "INTAKE" && (space.provisioningStatus ?? "ACTIVE") === "ACTIVE"), [spaces]);
+  const [intakeSpaces, setIntakeSpaces] = useState<Array<{ id: string; name: string; closedAt: string | null }>>([]);
+  const [discovering, setDiscovering] = useState(true);
+  const inboxes = useMemo(() => intakeSpaces.map((space) => ({ ...space, kind: "INTAKE" as const })), [intakeSpaces]);
   const [selectedInbox, setSelectedInbox] = useState("");
   const inbox = inboxes.some((space) => space.id === selectedInbox) ? selectedInbox : inboxes[0]?.id ?? "";
   const [tick, setTick] = useState(0);
@@ -73,6 +76,16 @@ export function IntakeCenter({ api, spaces, settings, search, notify, onSpacesCh
   const loading = !data || loaded?.key !== loadKey;
 
   useEffect(() => {
+    let ignore = false;
+    api<typeof intakeSpaces>("/api/dms/intake").then((next) => {
+      if (!ignore) { setIntakeSpaces(next); setDiscovering(false); }
+    }).catch((error) => {
+      if (!ignore) { setIntakeSpaces([]); setLoaded(null); setDiscovering(false); notify("error", errorMessage(error, "Belge kabul alanları alınamadı.")); }
+    });
+    return () => { ignore = true; };
+  }, [api, spaces, tick, notify]);
+
+  useEffect(() => {
     if (search.trim() === query) return;
     const timer = window.setTimeout(() => { setQuery(search.trim()); setPage(1); setCursorPages({}); }, 250);
     return () => window.clearTimeout(timer);
@@ -89,6 +102,7 @@ export function IntakeCenter({ api, spaces, settings, search, notify, onSpacesCh
         if (!ignore) setLoaded({ inbox, key: loadKey, data: next });
       })
       .catch((error) => {
+        if (!ignore) setLoaded(null);
         if (!ignore && after) { setPage(1); setCursorPages({}); }
         if (!ignore) notify("error", errorMessage(error, "Belge kabul alanı yüklenemedi."));
       });
@@ -188,7 +202,9 @@ export function IntakeCenter({ api, spaces, settings, search, notify, onSpacesCh
   return <section className="content dms-content">
     <PageTitle eyebrow="BELGE KABUL" title="Belge kabul ve departmanlar" description="Taranan dosyaları ve Gmail eklerini kabul alanına alın. Metin çıkarılınca belge türü belirlenir; açık kuralların eşleştiği belgeler ilgili departman alanına taşınır." action={inbox ? <button type="button" className="secondary-button" disabled={busy} onClick={refresh}><RefreshCw size={16} />Yenile</button> : undefined} />
 
-    {!inboxes.length && <div className="management-card dms-panel"><div className="panel-heading"><div><h2><FolderInput size={19} /> Departman kurulumu</h2><p>Her departman için sahibi siz olan bir ortak alan ve bir belge kabul alanı açılır; varsayılan yönlendirme kuralları tanımlanır. Ortak alana Yönetim üzerinden eklenen çalışan için yalnız kendisine açık kişisel alan oluşturulur.</p></div></div><form className="dms-setup-form" onSubmit={setupDepartments}><label>Departmanlar (virgülle ayırın)<input className="dms-input" name="names" required maxLength={1500} value={departments} onChange={(event) => setDepartments(event.target.value)} /></label><label>Alan başına kota (GB)<input className="dms-input" name="quotaGb" type="number" min={1} max={100} step={1} required value={quotaGb} onChange={(event) => setQuotaGb(Number(event.target.value))} /><small>Her alan kullanıcı kotanızdan ve alan limitinizden düşer.</small></label><button type="submit" className="primary-button" disabled={busy}>{busy ? <LoaderCircle className="spin" size={16} /> : <FolderInput size={16} />}Departmanları ve kabul alanını oluştur</button></form></div>}
+    {discovering && <p className="dms-muted">Yetkili olduğunuz kabul alanları alınıyor…</p>}
+    {!discovering && !inboxes.length && !settings?.canManageDocumentTypes && <EmptyPanel icon={<FolderInput size={28} />} title="Yetkili kabul kaydı bulunmuyor" text="Size atanmış veya erişim verilmiş bir belge olduğunda burada görünür. Alanın tamamını açmanız gerekmez. Belge bekliyorsanız yöneticinizden belge yetkinizi kontrol etmesini isteyin." />}
+    {!discovering && !inboxes.length && settings?.canManageDocumentTypes && <div className="management-card dms-panel"><div className="panel-heading"><div><h2><FolderInput size={19} /> Departman kurulumu</h2><p>Her departman için sahibi siz olan bir ortak alan ve bir belge kabul alanı açılır; varsayılan yönlendirme kuralları tanımlanır. Bu kurulum yalnız sistem yöneticisine açıktır. Alan görünmüyorsa yöneticinizden belge veya alan yetkinizi kontrol etmesini isteyin.</p></div></div><form className="dms-setup-form" onSubmit={setupDepartments}><label>Departmanlar (virgülle ayırın)<input className="dms-input" name="names" required maxLength={1500} value={departments} onChange={(event) => setDepartments(event.target.value)} /></label><label>Alan başına kota (GB)<input className="dms-input" name="quotaGb" type="number" min={1} max={100} step={1} required value={quotaGb} onChange={(event) => setQuotaGb(Number(event.target.value))} /><small>Her alan kullanıcı kotanızdan ve alan limitinizden düşer.</small></label><button type="submit" className="primary-button" disabled={busy}>{busy ? <LoaderCircle className="spin" size={16} /> : <FolderInput size={16} />}Departmanları ve kabul alanını oluştur</button></form></div>}
 
     {inboxes.length > 1 && <label className="dms-inline-label">Belge kabul alanı<select className="dms-select" value={inbox} onChange={(event) => { setAutoSync(false); setSelectedInbox(event.target.value); setPage(1); setCursorPages({}); }}>{inboxes.map((space) => <option key={space.id} value={space.id}>{space.name}</option>)}</select></label>}
     <p className="dms-muted">Kişisel alanlar yalnızca sahibine açıktır; ortak alan üyeliği diğer çalışanların kişisel belgelerine erişim vermez. Sınıflandırma metin kurallarına dayanır; düşük puan, okunamayan sayfa, gizli belge veya personel belgesi kontrol bekler.</p>
@@ -196,6 +212,8 @@ export function IntakeCenter({ api, spaces, settings, search, notify, onSpacesCh
     {inbox && !data && <p className="dms-muted">Belge kabul alanı yükleniyor…</p>}
     {inbox && data && <>
       {data.space.closedAt && <InlineNotice kind="info">Bu belge kabul alanı kapalı. Yeni belge kabulü ve yönlendirme için alan sahibi alanı yeniden açmalıdır.</InlineNotice>}
+      {data.documentOnly && <InlineNotice kind="info">Bu alanda yalnızca belge yetkinizin kapsadığı kayıtları görüyorsunuz. Alanın diğer dosyaları, yükleme ve yönlendirme ayarları size açılmaz. Belge başlığına tıklayarak yetkili olduğunuz işlemleri yapabilirsiniz.</InlineNotice>}
+      {!data.documentOnly && <>
       <button type="button" className="secondary-button" disabled={busy || !data.canUpload} onClick={() => setTypedUpload(true)}>Tür ve belge bilgileriyle yükle</button>
       <div className="dms-intake-grid">
         <div className="management-card dms-panel"><div className="panel-heading"><div><h2><ScanLine size={19} /> Taranmış belge yükle</h2><p>PDF, Word veya tarama görseli. En fazla {formatBytes(settings?.maxDocumentBytes ?? 20 * 1024 * 1024)}. {settings?.serverProcessing !== false ? "Metin sunucuda işlenir; yükleme bittikten sonra bu sekmeyi kapatabilirsiniz." : "Tarayıcı OCR işlemi sırasında bu sekmeyi açık tutun."}</p></div></div><label className="dms-inline-label">Dosya seç<input className="dms-input" aria-label="Belge kabul dosyası" type="file" disabled={busy || !data.canUpload || Boolean(progress)} accept={settings?.accept ?? fallbackAccept} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void uploadScan(file); }} /></label></div>
@@ -207,6 +225,8 @@ export function IntakeCenter({ api, spaces, settings, search, notify, onSpacesCh
         {data.canManage && <form className="dms-rule-form" onSubmit={saveRule}><label>Belge türü<select className="dms-select" value={ruleType} onChange={(event) => setRuleType(event.target.value)}>{types.map((type) => <option key={type} value={type}>{type}</option>)}</select></label><label>Hedef departman ortak alanı<select className="dms-select" required value={ruleTarget} onChange={(event) => setRuleTarget(event.target.value)}><option value="">Alan seçin</option>{ruleTargets.map((space) => <option key={space.id} value={space.id}>{space.name}</option>)}</select></label><label className="dms-checkbox-row"><input type="checkbox" checked={ruleAutomatic} onChange={(event) => setRuleAutomatic(event.target.checked)} />Yeterli kural puanında otomatik yönlendir</label><button type="submit" className="primary-button" disabled={busy || !ruleTarget}>Kuralı kaydet</button></form>}
       </div>
 
+      </>}
+
       <div className="management-card dms-panel"><div className="panel-heading"><div><h2>Kontrol / işleme bekleyen belgeler</h2><p>Yönlendirilen belgeler hedef departman alanında görünür ve bu listeden düşer.</p>{settings?.aiClassification && <p className="dms-muted">{settings.aiClassification.configured && settings.aiClassification.enabled ? `Yapay zekâ sınıflandırması etkin (${settings.aiClassification.model}): tür ve departman önerisi modelden gelir, otomatik yönlendirme yine kurallara bağlıdır.` : settings.aiClassification.configured ? "Yapay zekâ sınıflandırması Ayarlar'dan kapatıldı; kural tabanlı sınıflandırma kullanılıyor." : "Yapay zekâ sınıflandırma bağlantısı bu ortamda kapalı veya hazır değil; kural tabanlı sınıflandırma kullanılıyor."}</p>}</div><span className="dms-muted">{pendingDocuments.length} belge</span></div>
         {!pendingDocuments.length && <EmptyPanel icon={<FolderInput size={28} />} title={loading ? "Belgeler alınıyor" : query ? "Aramanıza uygun belge bulunamadı" : "Bekleyen belge yok"} text={query ? "Arama tüm yetkili kabul kayıtlarında uygulanır. Farklı bir kelime deneyin." : "Kabul alanında kontrol veya işleme bekleyen belge bulunmuyor."} />}
         {pendingDocuments.map((record) => {
@@ -216,11 +236,11 @@ export function IntakeCenter({ api, spaces, settings, search, notify, onSpacesCh
           const ready = record.currentVersion?.processing === "READY";
           return <div className="dms-version-card" key={record.id}>
             <div className="dms-version-head"><div><button type="button" className="dms-link" onClick={() => setDetailId(record.id)}>{record.title}</button><p className="dms-muted">{record.number} · {record.intake?.source === "GMAIL" ? "Gmail eki" : "Yükleme"} · {record.currentVersion ? processingLabels[record.currentVersion.processing] : "Sürüm yok"}{record.intake ? ` · ${intakeStatusLabels[record.intake.status]}` : ""}</p>{ready && record.intake && <p className="dms-muted">{record.intake.predictedType || "Sınıflandırılmadı"} · {record.intake.classifier === "ai" ? "yapay zekâ puanı" : "kural puanı"} {record.intake.confidence}</p>}{record.intake?.reason && <p>{record.intake.reason}</p>}</div></div>
-            {!ready ? <div className="dms-inline-actions start"><button type="button" className="primary-button" disabled={busy || !data.canWrite || Boolean(progress)} onClick={() => void run(() => processPending(record))}><ScanLine size={15} />Metni işle</button></div> : <div className="dms-route-form">
+            {data.canWrite && (!ready ? <div className="dms-inline-actions start"><button type="button" className="primary-button" disabled={busy || Boolean(progress)} onClick={() => void run(() => processPending(record))}><ScanLine size={15} />Metni işle</button></div> : <div className="dms-route-form">
               <label>Doğrulanan belge türü<select className="dms-select" value={choice.type} onChange={(event) => setChoices((current) => ({ ...current, [record.id]: { ...choice, type: event.target.value } }))}>{types.map((type) => <option key={type} value={type}>{type}</option>)}</select></label>
               <label>Hedef alan<select className="dms-select" value={choice.targetSpaceId} onChange={(event) => setChoices((current) => ({ ...current, [record.id]: { ...choice, targetSpaceId: event.target.value } }))}><option value="">Hedef seçin</option>{destinations.map((space) => <option key={space.id} value={space.id}>{space.name}{space.kind === "PERSONAL" ? " · Kişisel" : ""}</option>)}</select></label>
               <div className="dms-inline-actions start"><button type="button" className="primary-button" disabled={busy || !data.canWrite || !choice.targetSpaceId} onClick={() => void run(async () => { await postJson(api, `/api/dms/intake/${inbox}/route`, { documentId: record.id, targetSpaceId: choice.targetSpaceId, type: choice.type }); notify("success", "Belge seçilen alana yönlendirildi."); })}>Türü doğrula ve yönlendir</button><button type="button" className="secondary-button" disabled={busy || !data.canWrite} onClick={() => void run(async () => { await postJson(api, `/api/dms/intake/${inbox}/route`, { documentId: record.id }); notify("success", "Sınıflandırma ve kurallar yeniden uygulandı."); })}>Kuralları yeniden çalıştır</button></div>
-            </div>}
+            </div>)}
           </div>;
         })}
         <div className="management-pagination"><span>{loading ? "Belgeler alınıyor…" : `${data.total} belge · Sayfa ${data.page} / ${data.pages}`}</span><div><button type="button" className="secondary-button" disabled={loading || busy || data.page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}><ChevronLeft size={15} />Önceki</button><button type="button" className="secondary-button" disabled={loading || busy || !data.nextCursor} onClick={() => { if (data.nextCursor) { setCursorPages((values) => ({ ...values, [page + 1]: data.nextCursor! })); setPage((value) => value + 1); } }}>Sonraki<ChevronRight size={15} /></button></div></div>

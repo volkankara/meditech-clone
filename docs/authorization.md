@@ -36,7 +36,7 @@ Her izin bir **kapsam** ile verilir; kapsamlar iç içedir: `OWN` (kendi belgele
 2. **İstisnalar** (`UserPermissionOverride`): kullanıcıya özel `ALLOW` (geçici/özel yetki, gizlilik yetkisi en fazla 3) veya `DENY`. **DENY her zaman kazanır.**
 3. **Vekalet** (`AccessDelegation`): devreden kişinin fiilen taşıdığı rol, tarih aralığında vekile geçer; isteğe bağlı izin alt kümesi. Süre bitince kendiliğinden düşer; işlem denetim izinde `onBehalfOfUserId` ve `actorRole = "… (vekaleten: …)"` ile görünür.
 4. **Belge bazlı erişim** (`DocumentAccessGrant`): belirli belge için izin listesi + gizlilik yetkisi; `document.manage_access` sahibi verir, belgenin seviyesinden yüksek yetki devredemez.
-5. **Ortak alan üyeliği** (eski izin bitleri): alan sahibi tüm belge izinlerini ve 5 gizlilik yetkisini, üyeler bitlerine göre (APPROVE → 4, EDIT → 3, aksi halde 2) alır. Birimsiz alanlar (proje, kişisel, belge kabul) için tek kaynaktır.
+5. **Ortak alan üyeliği** (eski izin bitleri): alan sahibi tüm belge izinlerini ve 5 gizlilik yetkisini, üyeler bitlerine göre (APPROVE → 4, EDIT → 3, aksi halde 2) alır. Birimsiz alanlarda da belgeye özel izinler ve atamayı kapsayan uygun roller ayrıca değerlendirilebilir.
 
 ## Gizlilik seviyeleri
 
@@ -48,7 +48,9 @@ Her izin bir **kapsam** ile verilir; kapsamlar iç içedir: `OWN` (kendi belgele
 | 4 Gizli | `CONFIDENTIAL` | gizlilik yetkisi ≥ 4 **ve** `document.view_confidential` |
 | 5 Çok gizli | `TOP_SECRET` | gizlilik yetkisi 5 (özel rol veya belge bazlı erişim) ve gizli belge izni |
 
-Belgeyi hazırlayan ve belgeye atanan kişi seviyeden bağımsız görür. Rol tek başına yeterli değildir: Satın Alma müdürü, yalnız müdür olduğu için İnsan Kaynakları biriminin gizli belgesini göremez (birim eşleşmez).
+Belgeyi hazırlayan ve belgeye atanan kişinin gizlilik seviyesi kontrolünde istisnası vardır; yine de belgenin kapsamına uygun görüntüleme izni gerekir ve DENY geçerlidir. Atama kendi başına alan üyeliği veya genel görüntüleme izni yaratmaz. Rol adı tek başına yeterli değildir: Teknik Ofis müdürü, yalnız müdür olduğu için İnsan Kaynakları biriminin gizli belgesini göremez (birim eşleşmez).
+
+Belge Kabul keşfi ve kayıt listesi de aynı belge görünürlük politikasını kullanır. Kullanıcı ortak alanın tamamına erişemese bile, yetkili olduğu kabul belgesini ilgili kabul ekranında görebilir. Belgeye özel görünüm diğer belgeleri, yükleme veya yönlendirme yönetimini açmaz. İzin sona erdiğinde ya da DENY uygulandığında kabul keşfi ve belge listesi yeniden değerlendirilir.
 
 ## Belge durumları ve iş akışı
 

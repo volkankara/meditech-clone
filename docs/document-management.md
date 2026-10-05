@@ -98,7 +98,7 @@ Aşağıdaki belge uçları `/api/dms` altındadır, oturum ve (değiştirici is
 | `DELETE /documents/:id` | Taslağı yumuşak silme (yalnız hazırlayan, iş akışına girmemiş) |
 | `GET /documents/:id/access` · `GET /upload-targets` · `GET /users` | Yetki özeti, belge oluşturulabilecek alanlar, kullanıcı dizini |
 | `GET/POST /documents/:id/contract-reviews` · `POST /documents/:id/contract-draft` | AI sözleşme incelemesi ve Word taslağı |
-| `POST /departments` · `GET /intake/:id` · `POST /intake/:id/rules` · `/route` · `/gmail` | Belge kabul |
+| `POST /departments` · `GET /intake` · `GET /intake/:id` · `POST /intake/:id/rules` · `/route` · `/gmail` | Belge kabul |
 
 Hata yanıtları File Hub standardındadır (`{ error: { code, message, fields?, requestId } }`). İyimser eşzamanlılık çakışmaları `409 DOCUMENT_CHANGED`, belge numarası çakışması `409 DOCUMENT_NUMBER_EXISTS` döner.
 
@@ -149,6 +149,14 @@ Kullanıcının kabul ettiği bu sürümde **fiziksel belge imhası kapalıdır 
 Belge detayı → "AI sözleşme incelemesi". Özellik varsayılan kapalıdır; `DMS_CONTRACT_REVIEW_ENABLED=true` açıkça seçilmelidir. Kapalı profilde yeni inceleme/anahtar formu gösterilmez, kayıtlı incelemeler korunur. Açık özellikte şirketin sözleşmedeki tam adı, rolü, uygulanacak hukuk varsayımı ve ticari öncelikler girilir. Production'da sunucu `OPENAI_API_KEY` zorunludur ve kullanıcı anahtarı kabul edilmez. Açık development/test profilinde sunucu anahtarı yoksa istek başına kullanıcı anahtarı desteklenir; loglarda redakte edilir, veritabanına/denetim izine yazılmaz. Rapor incelenen sürüme ve kaynak metin özetine bağlıdır; sürüm değişince taslağa uygulanamaz. Model varsayılanı `OPENAI_CONTRACT_MODEL=gpt-5.4`. Bu bir ön incelemedir; güncel mevzuat araması yapmaz ve hukukçu kontrolü gerektirir. Üretilen Word taslağı çıkarılan metinden oluşur; biçim, tablolar, görseller ve imzalar korunmaz. Veri politikası ve gerçek sağlayıcı kabulü [güvenlik](security.md) ve [production](production.md#opsiyonel-dış-servislerin-kapalı-profili) belgelerindedir.
 
 ## Belge kabul, departmanlar ve Gmail
+
+### Belgeye özel kabul erişimi
+
+`GET /api/dms/intake`, alan sahibi/üyesinin erişebildiği kabul alanlarına ek olarak, kullanıcının mevcut DMS politikasıyla en az bir belgeyi görebildiği kabul alanlarını listeler. Rol kapsamı, atama, belgeye özel izin, gizlilik, DENY ve izin süresi aynı SQL görünürlük politikasıyla değerlendirilir. Başka bir kabul alanında belge izni olması, ilgisiz kabul alanını görünür yapmaz.
+
+Alan üyeliği olmayan kullanıcı `GET /api/dms/intake/:id` üzerinden yalnız yetkili belgelerini görür. Yanıt `documentOnly: true` içerir; alan yönetimi, yükleme, toplu yönlendirme ve Gmail izinleri verilmez, yönlendirme kuralları döndürülmez. Arayüz bu yönetim panellerini göstermez. Belge başlığından açılan detayda kişinin belgeye özel işlem izinleri geçerlidir. Yeni alan üyeliği oluşturulmaz ve FileHub `/api/spaces` görünürlüğü genişlemez. Yönlendirme/yükleme/yönetim uçlarının mevcut yetki kontrolleri korunur.
+
+Kabul ve çalışma alanlarını özel tutmak, özellikle İK kayıtları için önerilen kullanım biçimidir. `COMPANY_PUBLIC` mevcut dosya ve belge görünürlüğünü genişletir; gizlilik kontrolü uygulanır fakat taslakları yalnız onaylı sürümlere otomatik olarak indirgemez. Belge onayı ile genel çalışanlara erişim verilmesi farklı kararlardır.
 
 - `POST /api/dms/departments` departman başına bir `SHARED` alan (department alanı dolu), bir `INTAKE` alan ve varsayılan kuralları (sözleşme→Hukuk, fatura→Finans, personel→İnsan Kaynakları, satın alma→Satın Alma, çizim→Teknik, sertifika/prosedür→Kalite) idempotent kurar. Her alan, çağıran kullanıcının kotasından ve `maxSharedSpacesPerUser` limitinden düşer.
 - Departman ortak alanına eklenen çalışan için `ensurePersonalSpace` en iyi çaba ile kişisel alan açar (2 GiB veya kalan kota; alan limiti/kota yetersizse `PERSONAL_SPACE_SKIPPED` denetim kaydı yazılır ve üyelik ekleme başarısız olmaz). Pilottan farklı olarak departman kurulumu, kuran kişi için otomatik kişisel alan açmaz.

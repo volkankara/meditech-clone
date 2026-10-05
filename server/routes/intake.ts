@@ -15,6 +15,7 @@ import { requireAuth, requireCsrf } from "../services/auth.js";
 import { listIntakeDocuments, serializeVersion } from "../services/documents.js";
 import { documentTypeCatalogue } from "../services/document-types.js";
 import { classifyAndRoute, gmailConfigFrom, importGmailAttachments, setupDepartments } from "../services/intake.js";
+import { getIntakeReadAccess, listAccessibleIntakeSpaces } from "../services/intake-access.js";
 
 const departmentsSchema = z.object({
   names: z.array(z.string().trim().min(1).max(80)).min(1).max(20),
@@ -44,23 +45,26 @@ export async function intakeRoutes(app: FastifyInstance, config: AppConfig, next
     return reply.code(201).send(result);
   });
 
+  app.get("/api/dms/intake", { preHandler: [requireAuth] }, async (request) => listAccessibleIntakeSpaces(request.auth!.userId));
+
   app.get("/api/dms/intake/:id", { preHandler: [requireAuth] }, async (request) => {
     const { id } = intakeParams.parse(request.params);
     const query = queueQuery.omit({ space: true }).parse(request.query);
-    const access = await getSpaceAccess(id, request.auth!.userId);
+    const access = await getIntakeReadAccess(id, request.auth!.userId);
     if (access.space.kind !== "INTAKE") throw notFound("Belge kabul alanı bulunamadı.");
     const [rules, page] = await Promise.all([
-      prisma.routingRule.findMany({ where: { intakeSpaceId: id }, include: { targetSpace: { select: { id: true, name: true, kind: true } } }, orderBy: { documentType: "asc" } }),
+      access.documentOnly ? Promise.resolve([]) : prisma.routingRule.findMany({ where: { intakeSpaceId: id }, include: { targetSpace: { select: { id: true, name: true, kind: true } } }, orderBy: { documentType: "asc" } }),
       listIntakeDocuments(request.auth!.userId, id, query, config),
     ]);
     const gmail = gmailConfigFrom(config);
     return {
       space: { id: access.space.id, name: access.space.name, closedAt: access.space.closedAt },
       canManage: access.isOwner,
+      documentOnly: access.documentOnly,
       canWrite: !access.space.closedAt && hasPermission(access.permissions, Permission.EDIT),
       canUpload: !access.space.closedAt && hasPermission(access.permissions, Permission.UPLOAD),
-      gmailConfigured: gmailConfigured(gmail) && gmail.intakeSpaceId === id,
-      gmailEnabled: config.DMS_GMAIL_INTAKE_ENABLED,
+      gmailConfigured: !access.documentOnly && gmailConfigured(gmail) && gmail.intakeSpaceId === id,
+      gmailEnabled: !access.documentOnly && config.DMS_GMAIL_INTAKE_ENABLED,
       rules: rules.map((rule) => ({ id: rule.id, documentType: rule.documentType, automatic: rule.automatic, target: rule.targetSpace })),
       total: page.total, page: page.page, pages: page.pages, nextCursor: page.nextCursor,
       documents: page.documents.map(({ currentVersion, intakeRecord, ...document }) => ({

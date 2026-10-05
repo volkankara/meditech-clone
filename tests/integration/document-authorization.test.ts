@@ -226,6 +226,37 @@ test("belge yetkilendirme: hiyerarşik iş akışı, gizlilik, görev ayrılığ
   const assignedList = await app.inject({ method: "GET", url: `/api/dms/documents?space=${intakeSpaceId}`, headers: { cookie: mudur.cookie } });
   assert.equal(assignedList.statusCode, 200, assignedList.body);
   assert.ok(assignedList.json<{ documents: Array<{ id: string }> }>().documents.some((entry) => entry.id === intakeDocumentId), "Atama görünürlüğü merkez listesi ile belge detayında aynıdır.");
+  const inboxesFor = async (session: Session) => {
+    const response = await app.inject({ method: "GET", url: "/api/dms/intake", headers: { cookie: session.cookie } });
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json<Array<{ id: string }>>().map((entry) => entry.id);
+  };
+  assert.ok((await inboxesFor(mudur)).includes(intakeSpaceId), "Alan üyeliği olmayan atanmış kullanıcı kabul alanını keşfeder.");
+  const unrelatedInbox = await prisma.sharedSpace.create({ data: { name: `Başka kabul ${suffix}`, kind: "INTAKE", ownerId: adminUser.id, quotaBytes: 1024n ** 3n, provisioningStatus: "ACTIVE" } });
+  assert.ok(!(await inboxesFor(mudur)).includes(unrelatedInbox.id), "Bir kabul kaydının görünürlüğü diğer özel kabul alanlarına taşmaz.");
+  assert.ok(!(await inboxesFor(yabanci)).includes(intakeSpaceId), "Yetkisiz kullanıcı kabul alanının kimliğini keşfedemez.");
+  const assignedIntake = await app.inject({ method: "GET", url: `/api/dms/intake/${intakeSpaceId}`, headers: { cookie: mudur.cookie } });
+  assert.equal(assignedIntake.statusCode, 200, assignedIntake.body);
+  const scopedInbox = assignedIntake.json<{ documentOnly: boolean; canUpload: boolean; canWrite: boolean; canManage: boolean; rules: unknown[]; gmailConfigured: boolean; documents: Array<{ id: string }> }>();
+  assert.equal(scopedInbox.documentOnly, true);
+  assert.equal(scopedInbox.canUpload, false); assert.equal(scopedInbox.canWrite, false); assert.equal(scopedInbox.canManage, false);
+  assert.deepEqual(scopedInbox.rules, []); assert.equal(scopedInbox.gmailConfigured, false);
+  assert.deepEqual(scopedInbox.documents.map((entry) => entry.id), [intakeDocumentId]);
+  assert.equal((await app.inject({ method: "GET", url: `/api/spaces/${intakeSpaceId}`, headers: { cookie: mudur.cookie } })).statusCode, 404, "Belge yetkisi FileHub alan yetkisine dönüşmez.");
+  assert.equal(await prisma.spaceMember.count({ where: { spaceId: intakeSpaceId, userId: ids.mudur } }), 0, "Atama üyelik oluşturmaz.");
+  assert.equal((await app.inject({ method: "POST", url: `/api/dms/intake/${intakeSpaceId}/route`, headers: headersFor(mudur), payload: { documentId: intakeDocumentId } })).statusCode, 404, "Kabul keşfi toplu yönlendirme yetkisi vermez.");
+  const intakeDocGrant = await app.inject({ method: "POST", url: `/api/dms/documents/${intakeDocumentId}/grants`, headers: headersFor(admin), payload: { userId: ids.yabanci, permissions: ["document.view"], clearance: 5, reason: "Tek kayıt inceleme" } });
+  assert.equal(intakeDocGrant.statusCode, 201, intakeDocGrant.body);
+  assert.ok((await inboxesFor(yabanci)).includes(intakeSpaceId), "Doğrudan belge izni de kabul keşfinde geçerlidir.");
+  assert.deepEqual(await intakeIdsFor(yabanci), [intakeDocumentId]);
+  const deniedAssignment = await app.inject({ method: "POST", url: "/api/admin/access/overrides", headers: headersFor(admin), payload: { userId: ids.mudur, permission: "document.view", scope: "ORGANIZATION", effect: "DENY", reason: "Atanmış kabul erişimini engelle" } });
+  assert.equal(deniedAssignment.statusCode, 201, deniedAssignment.body);
+  assert.ok(!(await inboxesFor(mudur)).includes(intakeSpaceId), "DENY atanmış belgeyi keşifte de gizler.");
+  assert.equal((await app.inject({ method: "GET", url: `/api/dms/intake/${intakeSpaceId}`, headers: { cookie: mudur.cookie } })).statusCode, 404);
+  await app.inject({ method: "DELETE", url: `/api/admin/access/overrides/${deniedAssignment.json<{ id: string }>().id}`, headers: headersFor(admin) });
+  await prisma.documentAccessGrant.update({ where: { id: intakeDocGrant.json<{ id: string }>().id }, data: { expiresAt: new Date(0) } });
+  assert.ok(!(await inboxesFor(yabanci)).includes(intakeSpaceId), "Süresi dolmuş belge izni keşiften kaldırılır.");
+  assert.equal((await app.inject({ method: "GET", url: `/api/dms/intake/${intakeSpaceId}`, headers: { cookie: yabanci.cookie } })).statusCode, 404);
   const intakeAssignForeign = await app.inject({ method: "POST", url: `/api/dms/documents/${intakeDocumentId}/assign`, headers: headersFor(admin), payload: { revision: 2, userId: ids.yabanci, note: "" } });
   assert.equal(intakeAssignForeign.statusCode, 422, "Listede olmayan (göremeyecek) kullanıcıya atama reddedilir.");
 
