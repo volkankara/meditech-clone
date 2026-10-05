@@ -48,10 +48,16 @@ enum UploadStatus {
   PENDING
   UPLOADING
   PAUSED
+  FINALIZING
   COMPLETED
   FAILED
   CANCELLED
   EXPIRED
+}
+
+enum UploadConflictStrategy {
+  FAIL
+  REPLACE
 }
 
 enum PublicShareStatus {
@@ -171,6 +177,9 @@ model User {
   status            UserStatus  @default(ACTIVE)
   quotaBytes        BigInt      @default(53687091200)
   nextcloudUserId   String?     @unique @db.VarChar(64)
+  erpUserId         String?     @unique @db.Uuid
+  erpTenantId       String?     @db.Uuid
+  deletedAt         DateTime?
   failedLoginCount  Int         @default(0)
   lockedUntil       DateTime?
   passwordChangedAt DateTime    @default(now())
@@ -204,6 +213,21 @@ model User {
   createdDocumentGrants DocumentAccessGrant[] @relation("DocumentGrantCreator")
   notifications       Notification[]
   notificationPreference NotificationPreference?
+  erpSsoGrants       ErpSsoGrant[]
+
+  @@index([deletedAt])
+}
+
+model ErpSsoGrant {
+  jti       String   @id @db.VarChar(100)
+  userId    String   @db.Uuid
+  expiresAt DateTime
+  createdAt DateTime @default(dbgenerated("timezone('utc'::text, now())"))
+  ipAddress String?  @db.VarChar(64)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+  @@index([userId, createdAt])
 }
 
 model Session {
@@ -216,6 +240,7 @@ model Session {
   expiresAt     DateTime
   createdAt     DateTime @default(now())
   lastSeenAt    DateTime @default(now())
+  reauthenticatedAt DateTime?
   revokedAt     DateTime?
   user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -340,6 +365,7 @@ model UploadSession {
   chunkSize         Int          @default(10485760)
   nextChunk         Int          @default(1)
   status            UploadStatus @default(PENDING)
+  conflictStrategy  UploadConflictStrategy @default(FAIL)
   retryCount        Int          @default(0)
   checksumSha256    String?      @db.Char(64)
   createdAt         DateTime     @default(now())

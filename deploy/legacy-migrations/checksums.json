@@ -1,0 +1,17 @@
+{
+  "formatVersion": 1,
+  "purpose": "Read-only legacy server migration evidence. Never replay these files on local/new databases.",
+  "activeMigrationDirectory": "prisma/migrations",
+  "legacyMigrationDirectory": "deploy/legacy-migrations",
+  "migrations": [
+    { "name": "20260811000000_user_soft_delete", "sha256": "2b2c93e0301c144f7874856627efcef2766449b3f8db632d38e51869fa204628", "effect": "structure_and_deleted_user_backfill" },
+    { "name": "20260811001000_upload_state_hardening", "sha256": "135c45ba72c11228f85ea75e0ceb33a739dac1362f8b230b2fd3fbd503b7d514", "effect": "structure_only" },
+    { "name": "20260811002000_user_pseudonymization", "sha256": "212bd43d3b108136fa6b0311331d594d1721284906bd25491812334d96a7c36b", "effect": "irreversible_deleted_user_identity_rewrite" },
+    { "name": "20260811003000_session_step_up", "sha256": "bd6d7bb2eba094b88381182bcb75ae7127d655473a59401d18b5b74c72159806", "effect": "structure_only" },
+    { "name": "20260822170000_erp_identity_and_protected_admin", "sha256": "ec388c1987ae4a1f36cfc4dc77c5f16fdc01ddf3865127725d7c81425db97c16", "effect": "erp_structure_and_named_admin_constraint" },
+    { "name": "20260822181500_only_fyodor_system_admin", "sha256": "a590dab2cf2b8122b1f6d79d8f27441c7e862572883302c157b1147ef5141a0c", "effect": "named_admin_exclusivity_and_mutation_trigger" },
+    { "name": "20260822194500_exclude_fyodor_activity_logs", "sha256": "af79bae2869794e6e4464f0d6af1082e9b05d13f54ae3efb81785621093e6f68", "effect": "historical_audit_delete_and_insert_exclusion" },
+    { "name": "20260914071000_allow_multiple_system_admins", "sha256": "20ef9c7fdd968972436ecbbd18dae9d67ce806745a76b00abb7f0ddc306fca5c", "effect": "relaxes_admin_exclusivity_keeps_named_protection" },
+    { "name": "20260915072000_exclude_bugra_activity_logs", "sha256": "facffc93a65d124640301855f052a1675e12b2e663a1d64649375eed64a4e5e1", "effect": "historical_audit_delete_and_named_insert_exclusion" }
+  ]
+}
