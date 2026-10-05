@@ -268,18 +268,21 @@ export class DocumentWorker {
   }
 
   /** Durable routing follows extraction even when the browser/API process has closed. */
-  async runRoutingOutboxOnce(): Promise<boolean> {
+  async runRoutingOutboxOnce(eventId?: string): Promise<boolean> {
+    if (eventId !== undefined) z.uuid().parse(eventId);
     const token = randomUUID();
     await prisma.$executeRaw(Prisma.sql`
       UPDATE "DmsOutbox" SET "status" = 'FAILED', "deadLetterAt" = timezone('utc', now()),
         "leaseToken" = NULL, "leaseUntil" = NULL, "error" = 'Final delivery lease expired'
       WHERE "eventName" = 'INTAKE_PROCESSING_COMPLETED' AND "status" = 'PROCESSING' AND "leaseUntil" < timezone('utc', now()) AND "attempts" >= ${this.config.DMS_PROCESSING_MAX_ATTEMPTS}
+        AND (${eventId ?? null}::uuid IS NULL OR "id" = ${eventId ?? null}::uuid)
     `);
     const claimed = await prisma.$queryRaw<Array<{ id: string; payload: Prisma.JsonValue; attempts: number }>>(Prisma.sql`
       UPDATE "DmsOutbox" e SET "status" = 'PROCESSING', "attempts" = e."attempts" + 1,
         "leaseToken" = ${token}::uuid, "leaseUntil" = timezone('utc', now()) + interval '5 minutes'
       WHERE e."id" = (SELECT "id" FROM "DmsOutbox"
         WHERE "eventName" = 'INTAKE_PROCESSING_COMPLETED' AND "deadLetterAt" IS NULL
+          AND (${eventId ?? null}::uuid IS NULL OR "id" = ${eventId ?? null}::uuid)
           AND "attempts" < ${this.config.DMS_PROCESSING_MAX_ATTEMPTS} AND "nextAttemptAt" <= timezone('utc', now())
           AND ("status" = 'QUEUED' OR ("status" = 'PROCESSING' AND "leaseUntil" < timezone('utc', now())))
           AND NOT EXISTS (SELECT 1 FROM "StorageOperation" op
@@ -309,11 +312,16 @@ export class DocumentWorker {
           id: `outbox:${event.id}`, ip: "127.0.0.1", auth: { userId: payload.actorId },
           log: { error: () => console.error("Intake routing storage compensation failed"), warn: () => undefined },
         } as unknown as FastifyRequest;
-        await classifyAndRoute(this.storage, this.config, request, payload.actorId, payload.documentId, undefined, { outboxId: event.id, leaseToken: token, signal: controller.signal });
+        await classifyAndRoute(this.storage, this.config, request, payload.actorId, payload.documentId, undefined, { outboxId: event.id, leaseToken: token, expectedVersionId: payload.versionId, signal: controller.signal });
       }
       controller.signal.throwIfAborted();
       await prisma.dmsOutbox.updateMany({ where: { id: event.id, leaseToken: token, status: "PROCESSING", leaseUntil: { gt: new Date() } }, data: { status: "READY", completedAt: new Date(), leaseToken: null, leaseUntil: null, error: "" } });
-    } catch {
+    } catch (error) {
+      // A newer revision owns its own event. Do not retry an obsolete classification snapshot.
+      if (error instanceof AppError && error.code === "INTAKE_ROUTING_STALE") {
+        await prisma.dmsOutbox.updateMany({ where: { id: event.id, leaseToken: token, status: "PROCESSING", leaseUntil: { gt: new Date() } }, data: { status: "READY", completedAt: new Date(), leaseToken: null, leaseUntil: null, error: "" } });
+        return true;
+      }
       const dead = event.attempts >= this.config.DMS_PROCESSING_MAX_ATTEMPTS;
       await prisma.dmsOutbox.updateMany({ where: { id: event.id, leaseToken: token, status: "PROCESSING", leaseUntil: { gt: new Date() } }, data: {
         status: dead ? "FAILED" : "QUEUED", deadLetterAt: dead ? new Date() : null,

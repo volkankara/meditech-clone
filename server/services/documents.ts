@@ -431,6 +431,15 @@ export async function appendVersion(storage: DocumentStorage, input: AppendVersi
           onBehalfOfUserId: input.audit.onBehalfOfUserId ?? null,
         }), tx);
       if (input.extend) await input.extend(tx, versionId);
+      // READY metadata copies do not get a processing job. Their current snapshot still needs
+      // its own routing event; never enqueue a second intake event after a MOVE to SHARED.
+      const finalDocument = await tx.document.findUniqueOrThrow({ where: { id: document.id }, select: { spaceId: true, status: true } });
+      const finalSpace = await tx.sharedSpace.findUniqueOrThrow({ where: { id: finalDocument.spaceId }, select: { kind: true } });
+      const ready = content.kind === "generated" || (source?.processing === "READY" && source.malwareScan === "CLEAN");
+      if (finalSpace.kind === "INTAKE" && finalDocument.status === "DRAFT" && ready) {
+        await tx.dmsOutbox.upsert({ where: { uniqueKey: `intake-process:${versionId}` }, update: {},
+          create: { eventName: "INTAKE_PROCESSING_COMPLETED", uniqueKey: `intake-process:${versionId}`, payload: { documentId: document.id, versionId, actorId: userId } } });
+      }
       return nextSequence;
     });
     return { versionId, sequence };

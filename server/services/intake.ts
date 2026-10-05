@@ -192,7 +192,21 @@ export async function setupDepartments(
 }
 
 type RoutingChoice = { targetSpaceId: string; type: string };
-export type RoutingLeaseContext = { outboxId: string; leaseToken: string; signal?: AbortSignal };
+export type RoutingLeaseContext = { outboxId: string; leaseToken: string; expectedVersionId: string; signal?: AbortSignal };
+
+type RoutingSnapshot = { id: string; revision: number; currentVersionId: string | null; spaceId: string; status: string };
+const routingChanged = (context?: RoutingLeaseContext) => new AppError(409, context ? "INTAKE_ROUTING_STALE" : "DOCUMENT_CHANGED", "Belge sınıflandırma sırasında değişti. Güncel belgeyi yenileyin.");
+
+/** The document lock precedes the outbox lock, matching appendVersion's commit order. */
+async function assertRoutingSnapshot(tx: Prisma.TransactionClient, snapshot: RoutingSnapshot, context?: RoutingLeaseContext): Promise<void> {
+  context?.signal?.throwIfAborted();
+  const rows = await tx.$queryRaw<Array<RoutingSnapshot & { deletedAt: Date | null }>>`SELECT "id", "revision", "currentVersionId", "spaceId", "status", "deletedAt" FROM "Document" WHERE "id" = ${snapshot.id}::uuid FOR UPDATE`;
+  const current = rows[0];
+  if (!current || current.deletedAt || current.revision !== snapshot.revision || current.currentVersionId !== snapshot.currentVersionId
+    || current.spaceId !== snapshot.spaceId || current.status !== snapshot.status
+    || (context && current.currentVersionId !== context.expectedVersionId)) throw routingChanged(context);
+  await assertRoutingLease(tx, context);
+}
 
 async function assertRoutingLease(tx: Prisma.TransactionClient, context?: RoutingLeaseContext): Promise<void> {
   context?.signal?.throwIfAborted();
@@ -217,12 +231,13 @@ export type RoutingResult =
  */
 export async function classifyAndRoute(storage: DocumentStorage, config: AppConfig, request: FastifyRequest, userId: string, documentId: string, choice?: RoutingChoice, context?: RoutingLeaseContext): Promise<RoutingResult> {
   context?.signal?.throwIfAborted();
-  const updateRoutingRecord = (data: Prisma.IntakeRecordUpdateInput) => prisma.$transaction(async (tx) => {
-    await assertRoutingLease(tx, context);
-    return tx.intakeRecord.update({ where: { documentId }, data });
-  });
   const access = await getDocumentAccess(documentId, userId, Permission.EDIT);
   const { document, space } = access;
+  if (context && document.currentVersionId !== context.expectedVersionId) throw routingChanged(context);
+  const updateRoutingRecord = (data: Prisma.IntakeRecordUpdateInput) => prisma.$transaction(async (tx) => {
+    await assertRoutingSnapshot(tx, document, context);
+    return tx.intakeRecord.update({ where: { documentId }, data });
+  });
   if (space.kind !== "INTAKE") return { status: "not_intake" };
   if (document.status !== "DRAFT") return { status: "manual", reason: "Yalnızca taslak belgeler yönlendirilir." };
   const version = document.currentVersion;
@@ -283,7 +298,7 @@ export async function classifyAndRoute(storage: DocumentStorage, config: AppConf
     : prediction.reason;
   const recordData = { predictedType: prediction.type, confidence: prediction.confidence, reason: reason.slice(0, 500), classifier: prediction.classifier, status: "NEEDS_REVIEW" as const, targetSpaceId: target?.id ?? null };
   await prisma.$transaction(async (tx) => {
-    await assertRoutingLease(tx, context);
+    await assertRoutingSnapshot(tx, document, context);
     await tx.intakeRecord.upsert({ where: { documentId }, create: { documentId, sourceSpaceId: space.id, ...recordData }, update: recordData });
   });
   if (!allowed || !target) return { status: "needs_review", ...prediction };
