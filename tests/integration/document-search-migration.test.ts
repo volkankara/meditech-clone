@@ -32,6 +32,16 @@ test("search expand migration indexes existing data without rewriting documents,
     assert.deepEqual(await legacy.$queryRaw`SELECT "id" FROM "Document" WHERE dms_document_search("title", "number", "project", "company", "tags", "type", "codeDepartment") LIKE '%islem%'`, [{ id }]);
     const indexes = await prisma.$queryRaw<Array<{ count: bigint }>>`SELECT count(*) FROM pg_indexes WHERE schemaname = ${schemaName} AND indexname LIKE '%search%'`;
     assert.equal(indexes[0].count, 4n);
+    await legacy.$executeRawUnsafe('ALTER TABLE "Document" ADD COLUMN "createdAt" TIMESTAMP DEFAULT NOW()');
+    await legacy.$executeRawUnsafe('CREATE TABLE "DocumentJob" ("id" UUID PRIMARY KEY, "status" TEXT, "createdAt" TIMESTAMP, "error" TEXT)');
+    await legacy.$executeRaw`INSERT INTO "DocumentJob" VALUES (${id}::uuid, 'QUEUED', timestamp '2025-02-01', 'original error')`;
+    const documentsBefore = await legacy.$queryRaw`SELECT row_to_json(d) AS document FROM "Document" d`;
+    const jobsBefore = await legacy.$queryRaw`SELECT row_to_json(j) AS job FROM "DocumentJob" j`;
+    await promisify(execFile)(process.execPath, [path.resolve("node_modules/prisma/build/index.js"), "db", "execute", "--schema", "prisma/schema.prisma", "--file", "prisma/migrations/20261005190000_document_queue_indexes/migration.sql"], { env: { ...process.env, DATABASE_URL: url.toString() }, timeout: 30_000 });
+    assert.deepEqual(await legacy.$queryRaw`SELECT row_to_json(d) AS document FROM "Document" d`, documentsBefore);
+    assert.deepEqual(await legacy.$queryRaw`SELECT row_to_json(j) AS job FROM "DocumentJob" j`, jobsBefore);
+    const fifo = await prisma.$queryRaw<Array<{ count: bigint }>>`SELECT count(*) FROM pg_indexes WHERE schemaname = ${schemaName} AND indexname LIKE '%fifo_idx'`;
+    assert.equal(fifo[0].count, 2n);
   } finally {
     await legacy.$disconnect();
     await prisma.$executeRawUnsafe(`DROP SCHEMA "${schemaName}" CASCADE`);

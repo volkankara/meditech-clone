@@ -29,6 +29,7 @@ import {
   type DocumentMetadata,
   type DocumentStats,
   type JobRow,
+  type JobList,
   type MetadataField,
   type MetadataSuggestions,
   type ProcessingResponse,
@@ -39,9 +40,10 @@ import {
 
 export type Notify = (kind: NoticeKind, message: string) => void;
 type CenterTab = "all" | "review" | "mine" | "jobs" | "archive";
-type LoadedCenter = { key: string; list: DocumentList; stats: DocumentStats; jobs: JobRow[] };
+type LoadedCenter = { key: string; list: DocumentList; stats: DocumentStats; jobs: JobList };
 
 const emptyList: DocumentList = { documents: [], total: 0, page: 1, pages: 1, nextCursor: null };
+const emptyJobs: JobList = { jobs: [], total: 0, page: 1, pages: 1, nextCursor: null };
 
 /** Server mode only queues work; legacy development mode can persist browser extraction. */
 export function useDocumentProcessor(api: ApiClient, notify: Notify, settings?: DmsSettings | null) {
@@ -161,13 +163,17 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
     else if (statusFilter) params.set("status", statusFilter);
     params.set("page", String(page));
     if (after) params.set("after", after);
+    const jobParams = new URLSearchParams({ paged: "1", page: String(page) });
+    if (query) jobParams.set("q", query);
+    if (effectiveSpace) jobParams.set("space", effectiveSpace);
+    if (after) jobParams.set("after", after);
     Promise.all([
-      api<DocumentList>(`/api/dms/documents?${params}`),
+      tab === "jobs" ? Promise.resolve(emptyList) : api<DocumentList>(`/api/dms/documents?${params}`),
       api<DocumentStats>("/api/dms/stats"),
-      tab === "jobs" ? api<JobRow[]>("/api/dms/jobs") : Promise.resolve<JobRow[]>([]),
+      tab === "jobs" ? api<JobList>(`/api/dms/jobs?${jobParams}`) : Promise.resolve(emptyJobs),
     ]).then(([list, stats, jobs]) => {
       if (ignore) return;
-      setLoaded({ key: loadKey, list, stats, jobs: spaceId ? jobs.filter((job) => job.spaceId === spaceId) : jobs });
+      setLoaded({ key: loadKey, list, stats, jobs });
     }).catch((error) => {
       if (!ignore && after) { setPage(1); setCursorPages({}); }
       if (!ignore) notify("error", errorMessage(error, "Belgeler alınamadı."));
@@ -180,12 +186,14 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
   const loading = loaded?.key !== loadKey;
   const list = loaded?.list ?? emptyList;
   const stats = loaded?.stats ?? null;
-  const jobs = loaded?.jobs ?? [];
+  const jobList = loaded?.jobs ?? emptyJobs;
+  const jobs = jobList.jobs;
   const refresh = useCallback(async () => setTick((value) => value + 1), []);
 
   const changeTab = (next: CenterTab) => {
     setTab(next);
     setPage(1);
+    setCursorPages({});
     setStatusFilter("");
   };
 
@@ -241,10 +249,11 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
       : <PageTitle eyebrow="BELGE MERKEZİ" title="Belgeleriniz, tek bir yerde." description="Sürümlenen, aranabilir ve iş akışına bağlı kurumsal belgeler. Görebildikleriniz rolünüz, biriminiz ve belgelerin gizlilik seviyesine göre belirlenir; dosyalar ortak alanların Nextcloud klasöründe korunur." action={actions} />}
     {!embedded && stats && <div className="summary-grid dms-summary">{summaryTiles.map((tile) => <article key={tile.label}><div className="summary-icon">{tile.icon}</div><span>{tile.label}</span><strong>{tile.value}</strong><small>{tile.hint}</small></article>)}</div>}
     {!embedded && stats && ((stats.assigned ?? 0) > 0 || stats.pending > 0) && <div className="dms-quick-grid">{(stats.assigned ?? 0) > 0 && <button type="button" className="dms-quick-card" onClick={() => changeTab("mine")}><UserCheck size={22} /><div><strong>{stats.assigned} belge sizi bekliyor</strong><p>Size atanan görevleri aç</p></div><ChevronRight size={18} /></button>}{stats.pending > 0 && <button type="button" className="dms-quick-card" onClick={() => changeTab("jobs")}><ScanText size={22} /><div><strong>{stats.pending} belge işlenecek</strong><p>OCR ve metin çıkarımına devam et</p></div><ChevronRight size={18} /></button>}</div>}
-    <div className="file-toolbar dms-toolbar"><div><button type="button" className={`toolbar-button ${tab === "all" ? "active" : ""}`} onClick={() => changeTab("all")}>Tüm belgeler</button><button type="button" className={`toolbar-button ${tab === "review" ? "active" : ""}`} onClick={() => changeTab("review")}>Onay kuyruğu{stats?.review ? ` (${stats.review})` : ""}</button><button type="button" className={`toolbar-button ${tab === "mine" ? "active" : ""}`} onClick={() => changeTab("mine")}>Bana atananlar{stats?.assigned ? ` (${stats.assigned})` : ""}</button><button type="button" className={`toolbar-button ${tab === "jobs" ? "active" : ""}`} onClick={() => changeTab("jobs")}>Belge işleme{stats?.pending ? ` (${stats.pending})` : ""}</button><button type="button" className={`toolbar-button ${tab === "archive" ? "active" : ""}`} onClick={() => changeTab("archive")}>Kayıt arşivi{stats?.archived ? ` (${stats.archived + (stats.cancelled ?? 0)})` : ""}</button></div><span>{tab === "jobs" ? `${jobs.length} iş` : `${list.total} belge`}</span></div>
+    <div className="file-toolbar dms-toolbar"><div><button type="button" className={`toolbar-button ${tab === "all" ? "active" : ""}`} onClick={() => changeTab("all")}>Tüm belgeler</button><button type="button" className={`toolbar-button ${tab === "review" ? "active" : ""}`} onClick={() => changeTab("review")}>Onay kuyruğu{stats?.review ? ` (${stats.review})` : ""}</button><button type="button" className={`toolbar-button ${tab === "mine" ? "active" : ""}`} onClick={() => changeTab("mine")}>Bana atananlar{stats?.assigned ? ` (${stats.assigned})` : ""}</button><button type="button" className={`toolbar-button ${tab === "jobs" ? "active" : ""}`} onClick={() => changeTab("jobs")}>Belge işleme{stats?.pending ? ` (${stats.pending})` : ""}</button><button type="button" className={`toolbar-button ${tab === "archive" ? "active" : ""}`} onClick={() => changeTab("archive")}>Kayıt arşivi{stats?.archived ? ` (${stats.archived + (stats.cancelled ?? 0)})` : ""}</button></div><span>{tab === "jobs" ? `${jobList.total} iş` : `${list.total} belge`}</span></div>
     {tab === "jobs" ? <div className="management-card dms-jobs">
-      <div className="dms-panel-note">Metin çıkarımı ve OCR tarayıcınızda çalışır; dosyalar ve sonuçlar kalıcı saklanır. İşlem sırasında sekmeyi açık tutun.</div>
-      {jobs.length ? jobs.map((job) => <div className="dms-job-row" key={job.id}><ScanText size={20} /><div><button type="button" className="dms-link" onClick={() => setDetail({ id: job.documentId, page: 1 })}>{job.title}</button><p className="dms-muted">{job.filename} · Sürüm {job.sequence} · {processingLabels[job.status]}{job.attempts ? ` · ${job.attempts} deneme` : ""}</p>{job.error && <p className="dms-danger">{job.error}</p>}</div><button type="button" className="secondary-button" disabled={Boolean(progress) || !job.canProcess} onClick={() => void retryJob(job)}><RefreshCw size={15} />İşle</button></div>) : <EmptyPanel icon={<CheckCircle2 size={28} />} title={loading ? "İşler alınıyor" : "Tüm işler tamamlandı"} text={loading ? "Bekleyen işler listeleniyor." : "Bekleyen veya hatalı metin çıkarımı işi yok."} />}
+      <div className="dms-panel-note">{settings?.serverProcessing !== false ? "Metin çıkarımı ve OCR sunucu işçisiyle tamamlanır. Aktif işlem ve zararlı dosya yeniden başlatılamaz." : "Metin çıkarımı ve OCR tarayıcınızda çalışır; dosyalar ve sonuçlar kalıcı saklanır. İşlem sırasında sekmeyi açık tutun."}</div>
+      {jobs.length ? jobs.map((job) => <div className="dms-job-row" key={job.id}><ScanText size={20} /><div><button type="button" className="dms-link" onClick={() => setDetail({ id: job.documentId, page: 1 })}>{job.title}</button><p className="dms-muted">{job.filename} · Sürüm {job.sequence} · {processingLabels[job.status]}{job.attempts ? ` · ${job.attempts} deneme` : ""}{job.deadLetterAt ? " · Hata kuyruğu" : ""}{!job.isCurrent ? " · Geçmiş sürüm" : ""}</p>{job.error && <p className="dms-danger">{job.error}</p>}</div><button type="button" className="secondary-button" disabled={Boolean(progress) || !job.canProcess || loading} onClick={() => void retryJob(job)}><RefreshCw size={15} />İşle</button></div>) : <EmptyPanel icon={<CheckCircle2 size={28} />} title={loading ? "İşler alınıyor" : query ? "Aramanıza uygun iş bulunamadı" : "Tüm işler tamamlandı"} text={loading ? "Bekleyen işler listeleniyor." : "Bekleyen veya hatalı metin çıkarımı işi yok."} />}
+      <div className="management-pagination"><span>{jobList.total} iş · Sayfa {jobList.page} / {jobList.pages}</span><div><button type="button" className="secondary-button" disabled={loading || jobList.page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}><ChevronLeft size={15} />Önceki</button><button type="button" className="secondary-button" disabled={loading || !jobList.nextCursor} onClick={() => { if (jobList.nextCursor) { setCursorPages((values) => ({ ...values, [page + 1]: jobList.nextCursor! })); setPage((value) => value + 1); } }}>Sonraki<ChevronRight size={15} /></button></div></div>
     </div> : <div className="management-card">
       <div className="management-filters dms-filters">
         {!embedded && <label>Ortak alan<select value={spaceFilter} onChange={(event) => { setSpaceFilter(event.target.value); setPage(1); }}><option value="">Tüm alanlar</option>{spaces.map((space) => <option key={space.id} value={space.id}>{space.name}</option>)}</select></label>}

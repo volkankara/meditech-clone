@@ -4,6 +4,7 @@ import type { AppConfig } from "../config.js";
 import { requireSystemAdmin } from "../access/guard.js";
 import { gmailConfigured } from "../dms/gmail.js";
 import { DocumentStorage } from "../dms/storage.js";
+import { queueQuery } from "../dms/queue-query.js";
 import { AppError, notFound } from "../lib/errors.js";
 import { hasPermission, Permission } from "../lib/permissions.js";
 import { prisma } from "../lib/prisma.js";
@@ -45,11 +46,12 @@ export async function intakeRoutes(app: FastifyInstance, config: AppConfig, next
 
   app.get("/api/dms/intake/:id", { preHandler: [requireAuth] }, async (request) => {
     const { id } = intakeParams.parse(request.params);
+    const query = queueQuery.omit({ space: true }).parse(request.query);
     const access = await getSpaceAccess(id, request.auth!.userId);
     if (access.space.kind !== "INTAKE") throw notFound("Belge kabul alanı bulunamadı.");
-    const [rules, documents] = await Promise.all([
+    const [rules, page] = await Promise.all([
       prisma.routingRule.findMany({ where: { intakeSpaceId: id }, include: { targetSpace: { select: { id: true, name: true, kind: true } } }, orderBy: { documentType: "asc" } }),
-      listIntakeDocuments(request.auth!.userId, id),
+      listIntakeDocuments(request.auth!.userId, id, query, config),
     ]);
     const gmail = gmailConfigFrom(config);
     return {
@@ -59,7 +61,8 @@ export async function intakeRoutes(app: FastifyInstance, config: AppConfig, next
       canUpload: !access.space.closedAt && hasPermission(access.permissions, Permission.UPLOAD),
       gmailConfigured: gmailConfigured(gmail) && gmail.intakeSpaceId === id,
       rules: rules.map((rule) => ({ id: rule.id, documentType: rule.documentType, automatic: rule.automatic, target: rule.targetSpace })),
-      documents: documents.map(({ currentVersion, intakeRecord, ...document }) => ({
+      total: page.total, page: page.page, pages: page.pages, nextCursor: page.nextCursor,
+      documents: page.documents.map(({ currentVersion, intakeRecord, ...document }) => ({
         ...document,
         currentVersion: currentVersion ? serializeVersion(currentVersion) : null,
         intake: intakeRecord,

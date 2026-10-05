@@ -47,6 +47,7 @@ import { classifyAndRoute, gmailConfigFrom, type RoutingResult } from "../servic
 import { transferDocument, transferTargets } from "../services/transfer.js";
 import { getEffectiveSystemSettings } from "../services/settings.js";
 import { documentListQuery } from "../dms/search-query.js";
+import { queueQuery } from "../dms/queue-query.js";
 
 const documentParams = z.object({ id: z.string().uuid() });
 const grantParams = z.object({ id: z.string().uuid(), grantId: z.string().uuid() });
@@ -167,7 +168,12 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
 
   app.get("/api/dms/stats", { preHandler: [requireAuth] }, async (request) => documentStats(request.auth!.userId));
 
-  app.get("/api/dms/jobs", { preHandler: [requireAuth] }, async (request) => pendingJobs(request.auth!.userId));
+  app.get("/api/dms/jobs", { preHandler: [requireAuth] }, async (request) => {
+    const query = queueQuery.parse(request.query);
+    const result = await pendingJobs(request.auth!.userId, query, config);
+    // Preserve the legacy array response; new clients explicitly request the paginated envelope.
+    return query.paged ? result : result.jobs;
+  });
 
   app.post("/api/dms/documents/:id/reprocess", { preHandler: [requireAuth, requireCsrf], config: { rateLimit: { max: 20, timeWindow: "1 hour" } } }, async (request) => {
     const { id } = documentParams.parse(request.params);

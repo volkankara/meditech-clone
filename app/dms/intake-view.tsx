@@ -1,6 +1,6 @@
 "use client";
 
-import { FolderInput, LoaderCircle, Mail, RefreshCw, ScanLine } from "lucide-react";
+import { ChevronLeft, ChevronRight, FolderInput, LoaderCircle, Mail, RefreshCw, ScanLine } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EmptyPanel, errorMessage, formatBytes, PageTitle, type ApiClient } from "../portal-ui";
 import { DocumentDetailModal } from "./document-detail";
@@ -29,6 +29,7 @@ type IntakeData = {
   gmailConfigured: boolean;
   rules: Array<{ id: string; documentType: string; automatic: boolean; target: { id: string; name: string; kind: string } }>;
   documents: IntakeDocument[];
+  total: number; page: number; pages: number; nextCursor: string | null;
 };
 type DepartmentSetup = { departments: Array<{ id: string; name: string; department: string; created: boolean }>; intake: { id: string; name: string; created: boolean }; rules: number };
 
@@ -46,7 +47,11 @@ export function IntakeCenter({ api, spaces, settings, search, notify, onSpacesCh
   const [selectedInbox, setSelectedInbox] = useState("");
   const inbox = inboxes.some((space) => space.id === selectedInbox) ? selectedInbox : inboxes[0]?.id ?? "";
   const [tick, setTick] = useState(0);
-  const [loaded, setLoaded] = useState<{ inbox: string; data: IntakeData } | null>(null);
+  const [loaded, setLoaded] = useState<{ inbox: string; key: string; data: IntakeData } | null>(null);
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const [cursorPages, setCursorPages] = useState<Record<number, string>>({});
+  const after = page > 1 ? cursorPages[page] : undefined;
   const [busy, setBusy] = useState(false);
   const [autoSync, setAutoSync] = useState(false);
   const [departments, setDepartments] = useState(defaultDepartments);
@@ -62,23 +67,34 @@ export function IntakeCenter({ api, spaces, settings, search, notify, onSpacesCh
   const types = settings?.documentTypes ?? fallbackDocumentTypes;
   const destinations = spaces.filter((space) => space.kind !== "INTAKE" && space.permissions?.includes("UPLOAD") && !space.closedAt);
   const ruleTargets = destinations.filter((space) => space.kind === "SHARED");
-  const query = search.trim().toLocaleLowerCase("tr-TR");
+  const loadKey = JSON.stringify({ inbox, query, page, after, tick });
   const data = loaded && loaded.inbox === inbox ? loaded.data : null;
+  const loading = !data || loaded?.key !== loadKey;
+
+  useEffect(() => {
+    if (search.trim() === query) return;
+    const timer = window.setTimeout(() => { setQuery(search.trim()); setPage(1); setCursorPages({}); }, 250);
+    return () => window.clearTimeout(timer);
+  }, [search, query]);
 
   useEffect(() => {
     if (!inbox) return;
     let ignore = false;
-    api<IntakeData>(`/api/dms/intake/${inbox}`)
+    const params = new URLSearchParams({ paged: "1", page: String(page) });
+    if (query) params.set("q", query);
+    if (after) params.set("after", after);
+    api<IntakeData>(`/api/dms/intake/${inbox}?${params}`)
       .then((next) => {
-        if (!ignore) setLoaded({ inbox, data: next });
+        if (!ignore) setLoaded({ inbox, key: loadKey, data: next });
       })
       .catch((error) => {
+        if (!ignore && after) { setPage(1); setCursorPages({}); }
         if (!ignore) notify("error", errorMessage(error, "Belge kabul alanı yüklenemedi."));
       });
     return () => {
       ignore = true;
     };
-  }, [api, inbox, tick, notify]);
+  }, [api, inbox, tick, notify, query, page, after, loadKey]);
 
   const refresh = useCallback(() => setTick((value) => value + 1), []);
 
@@ -123,6 +139,7 @@ export function IntakeCenter({ api, spaces, settings, search, notify, onSpacesCh
       });
       await onSpacesChanged();
       setSelectedInbox(result.intake.id);
+      setPage(1); setCursorPages({});
       notify("success", `${result.departments.filter((item) => item.created).length} departman alanı, belge kabul alanı ve ${result.rules} yönlendirme kuralı hazırlandı.`);
     });
   };
@@ -139,9 +156,11 @@ export function IntakeCenter({ api, spaces, settings, search, notify, onSpacesCh
 
   const syncGmail = useCallback(() => run(async () => {
     const result = await postJson<{ imported: Array<{ id: string }>; skipped: string[]; more: boolean }>(api, `/api/dms/intake/${inbox}/gmail`, {});
-    const latest = await api<IntakeData>(`/api/dms/intake/${inbox}`);
-    for (const record of latest.documents) {
-      if (!settings?.serverProcessing && record.currentVersion && record.currentVersion.processing !== "READY" && record.intake?.status !== "ROUTED") await processPending(record);
+    // Process this import's exact documents, never the first page of a potentially much larger inbox.
+    if (!settings?.serverProcessing) for (const imported of result.imported) {
+      const detail = await api<{ document: DocumentCore; currentVersion: VersionRow | null; intake: IntakeRecordRow | null }>(`/api/dms/documents/${imported.id}`);
+      const record = { ...detail.document, currentVersion: detail.currentVersion, intake: detail.intake };
+      if (record.currentVersion && record.currentVersion.processing !== "READY" && record.intake?.status !== "ROUTED") await processPending(record);
     }
     if (result.skipped.length) notify("error", `Bazı ekler alınamadı: ${result.skipped.join(" · ")}`);
     else notify("success", `${result.imported.length} yeni Gmail eki alındı.${result.more ? " Sonraki kontrol diğer e-postaları alacak." : ""}`);
@@ -163,14 +182,14 @@ export function IntakeCenter({ api, spaces, settings, search, notify, onSpacesCh
     });
   };
 
-  const pendingDocuments = (data?.documents ?? []).filter((record) => !query || record.title.toLocaleLowerCase("tr-TR").includes(query) || record.number.toLocaleLowerCase("tr-TR").includes(query));
+  const pendingDocuments = data?.documents ?? [];
 
   return <section className="content dms-content">
     <PageTitle eyebrow="BELGE KABUL" title="Belge kabul ve departmanlar" description="Taranan dosyaları ve Gmail eklerini kabul alanına alın. Metin çıkarılınca belge türü belirlenir; açık kuralların eşleştiği belgeler ilgili departman alanına taşınır." action={inbox ? <button type="button" className="secondary-button" disabled={busy} onClick={refresh}><RefreshCw size={16} />Yenile</button> : undefined} />
 
     {!inboxes.length && <div className="management-card dms-panel"><div className="panel-heading"><div><h2><FolderInput size={19} /> Departman kurulumu</h2><p>Her departman için sahibi siz olan bir ortak alan ve bir belge kabul alanı açılır; varsayılan yönlendirme kuralları tanımlanır. Ortak alana Yönetim üzerinden eklenen çalışan için yalnız kendisine açık kişisel alan oluşturulur.</p></div></div><form className="dms-setup-form" onSubmit={setupDepartments}><label>Departmanlar (virgülle ayırın)<input className="dms-input" name="names" required maxLength={1500} value={departments} onChange={(event) => setDepartments(event.target.value)} /></label><label>Alan başına kota (GB)<input className="dms-input" name="quotaGb" type="number" min={1} max={100} step={1} required value={quotaGb} onChange={(event) => setQuotaGb(Number(event.target.value))} /><small>Her alan kullanıcı kotanızdan ve alan limitinizden düşer.</small></label><button type="submit" className="primary-button" disabled={busy}>{busy ? <LoaderCircle className="spin" size={16} /> : <FolderInput size={16} />}Departmanları ve kabul alanını oluştur</button></form></div>}
 
-    {inboxes.length > 1 && <label className="dms-inline-label">Belge kabul alanı<select className="dms-select" value={inbox} onChange={(event) => { setAutoSync(false); setSelectedInbox(event.target.value); }}>{inboxes.map((space) => <option key={space.id} value={space.id}>{space.name}</option>)}</select></label>}
+    {inboxes.length > 1 && <label className="dms-inline-label">Belge kabul alanı<select className="dms-select" value={inbox} onChange={(event) => { setAutoSync(false); setSelectedInbox(event.target.value); setPage(1); setCursorPages({}); }}>{inboxes.map((space) => <option key={space.id} value={space.id}>{space.name}</option>)}</select></label>}
     <p className="dms-muted">Kişisel alanlar yalnızca sahibine açıktır; ortak alan üyeliği diğer çalışanların kişisel belgelerine erişim vermez. Sınıflandırma metin kurallarına dayanır; düşük puan, okunamayan sayfa, gizli belge veya personel belgesi kontrol bekler.</p>
 
     {inbox && !data && <p className="dms-muted">Belge kabul alanı yükleniyor…</p>}
@@ -188,7 +207,7 @@ export function IntakeCenter({ api, spaces, settings, search, notify, onSpacesCh
       </div>
 
       <div className="management-card dms-panel"><div className="panel-heading"><div><h2>Kontrol / işleme bekleyen belgeler</h2><p>Yönlendirilen belgeler hedef departman alanında görünür ve bu listeden düşer.</p>{settings?.aiClassification && <p className="dms-muted">{settings.aiClassification.configured && settings.aiClassification.enabled ? `Yapay zekâ sınıflandırması etkin (${settings.aiClassification.model}): tür ve departman önerisi modelden gelir, otomatik yönlendirme yine kurallara bağlıdır.` : settings.aiClassification.configured ? "Yapay zekâ sınıflandırması Ayarlar'dan kapatıldı; kural tabanlı sınıflandırma kullanılıyor." : "Yapay zekâ sınıflandırması için sunucuda OPENAI_API_KEY tanımlı değil; kural tabanlı sınıflandırma kullanılıyor."}</p>}</div><span className="dms-muted">{pendingDocuments.length} belge</span></div>
-        {!pendingDocuments.length && <EmptyPanel icon={<FolderInput size={28} />} title="Bekleyen belge yok" text="Kabul alanında kontrol veya işleme bekleyen belge bulunmuyor." />}
+        {!pendingDocuments.length && <EmptyPanel icon={<FolderInput size={28} />} title={loading ? "Belgeler alınıyor" : query ? "Aramanıza uygun belge bulunamadı" : "Bekleyen belge yok"} text={query ? "Arama tüm yetkili kabul kayıtlarında uygulanır. Farklı bir kelime deneyin." : "Kabul alanında kontrol veya işleme bekleyen belge bulunmuyor."} />}
         {pendingDocuments.map((record) => {
           // Sunucunun önerdiği hedef (kural ya da yapay zekâ) yazılabilir alanlar arasındaysa seçili gelir.
           const suggestedTarget = record.intake?.targetSpaceId && destinations.some((space) => space.id === record.intake?.targetSpaceId) ? record.intake.targetSpaceId : "";
@@ -203,6 +222,7 @@ export function IntakeCenter({ api, spaces, settings, search, notify, onSpacesCh
             </div>}
           </div>;
         })}
+        <div className="management-pagination"><span>{loading ? "Belgeler alınıyor…" : `${data.total} belge · Sayfa ${data.page} / ${data.pages}`}</span><div><button type="button" className="secondary-button" disabled={loading || busy || data.page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}><ChevronLeft size={15} />Önceki</button><button type="button" className="secondary-button" disabled={loading || busy || !data.nextCursor} onClick={() => { if (data.nextCursor) { setCursorPages((values) => ({ ...values, [page + 1]: data.nextCursor! })); setPage((value) => value + 1); } }}>Sonraki<ChevronRight size={15} /></button></div></div>
       </div>
     </>}
     <ProcessingBanner progress={progress} />

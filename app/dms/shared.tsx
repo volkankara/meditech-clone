@@ -188,7 +188,11 @@ export type JobRow = {
   spaceId: string;
   isCurrent: boolean;
   canProcess: boolean;
+  leaseUntil: string | null;
+  nextAttemptAt: string;
+  deadLetterAt: string | null;
 };
+export type JobList = { jobs: JobRow[]; total: number; page: number; pages: number; nextCursor: string | null };
 export type RoutingResult = {
   status: "not_intake" | "manual" | "pending" | "needs_review" | "routed";
   type?: string;

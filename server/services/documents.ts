@@ -3,7 +3,7 @@ import { Prisma, type Document, type DocumentVersion, type SharedSpace } from "@
 import type { FastifyRequest } from "fastify";
 import { pendingStatuses, type DocumentStatusValue, type PermissionKey } from "../access/catalog.js";
 import { documentContext, loadDocumentAccess, type DocumentAccess, type DocumentWithVersion } from "../access/guard.js";
-import { canSee, findGrant, type DocumentContext } from "../access/policy.js";
+import { canSee, type DocumentContext } from "../access/policy.js";
 import { describeGrant, legacyGrants, loadSubject, type SubjectDetails } from "../access/subject.js";
 import { metadataAuditDiff, metadataFromDocument, normalizeSearchText, type DocumentMetadata, type ValidatedPage } from "../dms/domain.js";
 import { dynamicMetadataAuditDiff } from "../dms/dynamic-metadata.js";
@@ -189,57 +189,7 @@ async function visibleDocuments(userId: string, where: Prisma.DocumentWhereInput
 
 export { listDocuments, documentStats } from "./document-search.js";
 
-/**
- * Belge Kabul kuyruğu için görünür kayıtlar. Alan üyeliği yalnız aday evreni belirler; her belge ayrıca merkezi
- * RBAC/ABAC, gizlilik, DENY ve belge bazlı erişim kurallarından geçer. Böylece intake ekranı belge detay rotasının
- * uyguladığı güvenlik sınırını atlayamaz. Kalıcı sayfalama/SQL policy push-down, ölçek fazında bu sorgunun yerini alacak.
- */
-export async function listIntakeDocuments(userId: string, spaceId: string, take = 100) {
-  const { rows } = await visibleDocuments(userId, { spaceId }, 2000);
-  const visibleIds = rows.map((row) => row.id);
-  if (!visibleIds.length) return [];
-  return prisma.document.findMany({
-    where: { id: { in: visibleIds }, spaceId, deletedAt: null },
-    include: {
-      currentVersion: true,
-      intakeRecord: { include: { targetSpace: { select: { id: true, name: true } } } },
-    },
-    orderBy: { createdAt: "asc" },
-    take,
-  });
-}
-
-export async function pendingJobs(userId: string) {
-  const { subject, rows } = await visibleDocuments(userId, {}, 5000);
-  if (!rows.length) return [];
-  const byId = new Map(rows.map((row) => [row.id, row]));
-  const jobs = await prisma.documentJob.findMany({
-    where: { status: { not: "READY" }, version: { documentId: { in: [...byId.keys()] } } },
-    include: { version: { select: { id: true, filename: true, mime: true, sequence: true, document: { select: { id: true, title: true, spaceId: true, currentVersionId: true } } } } },
-    orderBy: { createdAt: "asc" },
-    take: 100,
-  });
-  return jobs.map((job) => {
-    const row = byId.get(job.version.document.id)!;
-    const context = documentContext(row, row.space, subject.units);
-    return {
-      id: job.id,
-      status: job.status,
-      attempts: job.attempts,
-      error: job.error,
-      createdAt: job.createdAt,
-      versionId: job.version.id,
-      filename: job.version.filename,
-      mime: job.version.mime,
-      sequence: job.version.sequence,
-      documentId: job.version.document.id,
-      title: job.version.document.title,
-      spaceId: job.version.document.spaceId,
-      isCurrent: job.version.document.currentVersionId === job.version.id,
-      canProcess: Boolean(findGrant(subject, context, "document.edit")) && !context.closedSpace,
-    };
-  });
-}
+export { listIntakeDocuments, pendingJobs } from "./document-queues.js";
 
 /** JSON envanter: görülebilen belgeler, sürüm kimlikleri ve dosya özetleri. Depolama yolları dışarı verilmez. */
 export async function exportManifest(userId: string) {
