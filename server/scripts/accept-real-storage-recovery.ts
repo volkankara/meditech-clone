@@ -6,9 +6,22 @@ import { XMLParser, XMLValidator } from "fast-xml-parser";
 const uuid = "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}";
 const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const hasControls = (value: string) => [...value].some((character) => character.charCodeAt(0) < 32);
+// DAV href encoders may vary percent-hex case; ASCII filename case remains significant.
+const canonicalDavPath = (path: string) => path.replace(/%[0-9a-f]{2}/gi, (triplet) => triplet.toUpperCase()).replace(/\/$/, "");
 let acceptancePhase = "arguments";
 function fail(code: string): never { throw new Error(code); }
+export function safeAcceptanceError(error: unknown): { name?: string; code?: string; guard?: string } {
+  const name = error instanceof Error ? error.name : undefined;
+  const code = error && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : undefined;
+  const message = error instanceof Error ? error.message : undefined;
+  return { ...(name && /^[A-Za-z][A-Za-z0-9]{0,79}$/.test(name) ? { name } : {}), ...(code && /^[A-Z0-9_]{1,80}$/.test(code) ? { code } : {}), ...(message && /^[A-Z][A-Z0-9_]{2,79}$/.test(message) ? { guard: message } : {}) };
+}
 export type AcceptanceOptions = { mount: string; secondMount?: string; fixture: string; schema: string };
+export function acceptancePayload(fixture: string): Buffer {
+  if (!new RegExp(`^FileHub-Acceptance-${uuid}$`).test(fixture)) fail("ISOLATED_FIXTURE_REQUIRED");
+  // Reconstructible without private in-memory randomness after a process crash.
+  return Buffer.from(`FileHub isolated real storage acceptance ${fixture}\n`);
+}
 
 /** No Prisma/config import, network request or credential-bearing error precedes this guard. */
 export function acceptanceOptions(args: string[], databaseUrl: string | undefined): AcceptanceOptions {
@@ -50,16 +63,18 @@ export class FixtureProviderGuard {
     if (!new Set(["https:", "http:"]).has(base.protocol) || base.username || base.password || base.search || base.hash) fail("PROVIDER_ORIGIN_INVALID");
     this.origin = base.origin;
     const dav = `${base.pathname.replace(/\/$/, "")}/remote.php/dav/groupfolders/${encodeURIComponent(serviceUser)}`;
-    this.roots = [options.mount, ...(options.secondMount ? [options.secondMount] : [])].map((mount) => `${dav}/${encodeURIComponent(mount)}/${options.fixture}`);
+    this.roots = [options.mount, ...(options.secondMount ? [options.secondMount] : [])].map((mount) => canonicalDavPath(`${dav}/${encodeURIComponent(mount)}/${options.fixture}`));
   }
 
   path(mountIndex: number, relative = ""): string { return `${this.roots[mountIndex]}${relative ? `/${relative.split("/").map(encodeURIComponent).join("/")}` : ""}`; }
-  register(path: string, bytes: Buffer): void { this.assertPath(new URL(path, this.origin)); if (this.objects.has(path)) fail("OBJECT_ALREADY_REGISTERED"); this.objects.set(path, { bytes: bytes.length, sha256: sha(bytes) }); }
+  register(path: string, bytes: Buffer): void { const canonical = this.assertPath(new URL(path, this.origin)); if (this.objects.has(canonical)) fail("OBJECT_ALREADY_REGISTERED"); this.objects.set(canonical, { bytes: bytes.length, sha256: sha(bytes) }); }
   private assertPath(url: URL): string {
-    if (url.origin !== this.origin || url.username || url.password || url.search || url.hash || !this.roots.some((root) => url.pathname === root || url.pathname.startsWith(`${root}/`))) fail("PROVIDER_SCOPE_DENIED");
+    const path = canonicalDavPath(url.pathname);
+    if (url.origin !== this.origin || url.username || url.password || url.search || url.hash || !this.roots.some((root) => path === root || path.startsWith(`${root}/`))) fail("PROVIDER_SCOPE_DENIED");
+    if (/%2f|%5c/i.test(url.pathname)) fail("PROVIDER_SCOPE_DENIED");
     let decoded: string; try { decoded = decodeURIComponent(url.pathname); } catch { return fail("PROVIDER_SCOPE_DENIED"); }
     if (decoded.split("/").some((segment) => segment === "." || segment === ".." || segment.includes("\\") || hasControls(segment))) fail("PROVIDER_SCOPE_DENIED");
-    return url.pathname.replace(/\/$/, "");
+    return path;
   }
   private async raw(url: URL, init: RequestInit): Promise<Response> {
     this.assertPath(url);
@@ -80,7 +95,7 @@ export class FixtureProviderGuard {
     if (response.status !== 207) fail("DAV_STAT_FAILED");
     const parsed = parser.parse(await this.text(response));
     const rows = array<Record<string, unknown>>(parsed.multistatus?.response);
-    if (rows.length !== 1 || typeof rows[0].href !== "string" || this.assertPath(new URL(rows[0].href as string, url)) !== url.pathname) fail("DAV_SELF_INVALID");
+    if (rows.length !== 1 || typeof rows[0].href !== "string" || this.assertPath(new URL(rows[0].href as string, url)) !== this.assertPath(url)) fail("DAV_SELF_INVALID");
     const propstat = array(rows[0].propstat as Record<string, unknown> | Record<string, unknown>[] | undefined).find((part) => /^HTTP\/\d(?:\.\d)? 200(?: |$)/.test(String(part.status)));
     const prop = propstat?.prop as Record<string, unknown> | undefined, etag = String(prop?.getetag ?? "");
     if (!/^"[^"\r\n]+"$/.test(etag)) fail("STRONG_ETAG_REQUIRED");
@@ -89,17 +104,22 @@ export class FixtureProviderGuard {
     if (!/^\d+$/.test(size) || !Number.isSafeInteger(Number(size))) fail("DAV_SIZE_INVALID");
     return { etag, directory, bytes: Number(size) };
   }
-  async verify(path: string, headers: Headers): Promise<DavSelf | null> {
-    const proof = this.objects.get(path); if (!proof) fail("UNOWNED_OBJECT_READ");
-    const url = new URL(path, this.origin), stat = await this.stat(url, headers); if (!stat) return null;
+  async verify(path: string, headers: Headers): Promise<(DavSelf & { content: Buffer }) | null> {
+    const url = new URL(path, this.origin), proof = this.objects.get(this.assertPath(url)); if (!proof) fail("UNOWNED_OBJECT_READ");
+    const stat = await this.stat(url, headers); if (!stat) return null;
     if (stat.directory || stat.bytes !== proof!.bytes) fail("OBJECT_SIZE_CHANGED");
-    const response = await this.raw(url, { method: "GET", headers: new Headers([...headers, ["If-Match", stat.etag]]) });
+    // Nextcloud can negotiate a GET representation with a different HTTP ETag than DAV.
+    // Bind the bounded, exact content proof between two fresh canonical DAV snapshots instead.
+    const getHeaders = new Headers(headers); getHeaders.delete("If-Match"); getHeaders.delete("If-None-Match");
+    const response = await this.raw(url, { method: "GET", headers: getHeaders });
     if (response.status !== 200 || !response.body) fail("OBJECT_GET_FAILED");
-    const reader = response.body!.getReader(), hash = createHash("sha256"); let bytes = 0;
-    try { while (true) { const chunk = await reader.read(); if (chunk.done) break; bytes += chunk.value.length; if (bytes > proof!.bytes) fail("OBJECT_SIZE_CHANGED"); hash.update(chunk.value); } }
+    const reader = response.body!.getReader(), hash = createHash("sha256"), chunks: Uint8Array[] = []; let bytes = 0;
+    try { while (true) { const chunk = await reader.read(); if (chunk.done) break; bytes += chunk.value.length; if (bytes > proof!.bytes) fail("OBJECT_SIZE_CHANGED"); hash.update(chunk.value); chunks.push(chunk.value); } }
     finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
     if (bytes !== proof!.bytes || hash.digest("hex") !== proof!.sha256) fail("OBJECT_HASH_CHANGED");
-    return stat;
+    const after = await this.stat(url, headers);
+    if (!after || after.directory || after.bytes !== stat.bytes || after.etag !== stat.etag) fail("OBJECT_DAV_CHANGED_DURING_READ");
+    return { ...after, content: Buffer.concat(chunks) };
   }
 
   readonly fetch: typeof fetch = async (input, init = {}) => {
@@ -128,7 +148,7 @@ export class FixtureProviderGuard {
     }
     if (method === "GET") {
       const stat = await this.verify(path, headers); if (!stat) return new Response(null, { status: 404 });
-      headers.set("If-Match", stat.etag); return this.raw(url, { ...init, headers });
+      return new Response(new Uint8Array(stat.content), { status: 200, headers: { ETag: stat.etag, "Content-Length": String(stat.bytes) } });
     }
     if (method === "DELETE") {
       if (this.protectedObjects.has(path) && !this.cleanup) fail("REFERENCED_FIXTURE_DELETE_DENIED");
@@ -137,11 +157,12 @@ export class FixtureProviderGuard {
         headers.set("If-Match", stat.etag);
       } else {
         if (!this.cleanup || !this.directories.has(path)) fail("UNOWNED_DIRECTORY_DELETE");
+        const before = await this.stat(url, headers); if (!before?.directory) fail("OWNED_DIRECTORY_CHANGED");
         const listing = await this.raw(url, { method: "PROPFIND", headers: new Headers([...headers, ["Depth", "1"]]), body: '<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>' });
         if (listing.status !== 207) fail("DIRECTORY_NOT_EMPTY");
         const children = array<Record<string, unknown>>(parser.parse(await this.text(listing)).multistatus?.response);
         if (children.length !== 1 || typeof children[0].href !== "string" || this.assertPath(new URL(children[0].href, url)) !== path) fail("DIRECTORY_NOT_EMPTY");
-        const stat = await this.stat(url, headers); if (!stat?.directory) fail("OWNED_DIRECTORY_CHANGED"); headers.set("If-Match", stat.etag);
+        const stat = await this.stat(url, headers); if (!stat?.directory || stat.etag !== before.etag || stat.bytes !== before.bytes) fail("OWNED_DIRECTORY_CHANGED"); headers.set("If-Match", stat.etag);
       }
       const response = await this.raw(url, { ...init, headers });
       if (!new Set([204, 404]).has(response.status)) { await response.body?.cancel(); fail("CONDITIONAL_DELETE_FAILED"); }
@@ -185,7 +206,7 @@ export async function runRealStorageAcceptance(args = process.argv.slice(2)): Pr
   const headers = new Headers({ Authorization: `Basic ${Buffer.from(`${config.NEXTCLOUD_SERVICE_USER}:${config.NEXTCLOUD_SERVICE_PASSWORD}`).toString("base64")}` });
   const mounts = [options.mount, ...(options.secondMount ? [options.secondMount] : [])].map((mount) => `${mount}/${options.fixture}`);
   acceptancePhase = "actual-scanner";
-  const bytes = Buffer.from(`FileHub isolated real storage acceptance ${randomUUID()}\n`), scan = await new MalwareScanner(config).assertClean(bytes);
+  const bytes = acceptancePayload(options.fixture), scan = await new MalwareScanner(config).assertClean(bytes);
   assert.equal(scan.engine, "clamav-clamd");
   let result: Record<string, unknown> | undefined;
   let primaryFailed = false;
@@ -280,9 +301,9 @@ export async function runRealStorageAcceptance(args = process.argv.slice(2)): Pr
       assert.equal(await journal.reservedStorageBytes(prisma, target.id), 0n); moveProved = true;
     }
     result = { accepted: true, actualScanner: scan.engine, realPutDomainRollback: true, scopedRecoveryIdempotent: true, committedReceiptPreserved: true, boundedObserver: { status: observation.status, knownFiles: proof.knownPhysicalFiles, missing: proof.missingCount, unknown: proof.unknownCount }, crossMountMoveRollback: moveProved, fixtureId: options.fixture };
-  } catch {
+  } catch (error) {
     primaryFailed = true;
-    console.error(JSON.stringify({ acceptanceFailure: "primary", phase: acceptancePhase }));
+    console.error(JSON.stringify({ acceptanceFailure: "primary", phase: acceptancePhase, ...safeAcceptanceError(error) }));
     throw new Error("ISOLATED_ACCEPTANCE_PRIMARY_FAILED");
   } finally {
     // Cleanup only capabilities established by actual 201s and fresh content/ETag proof.
@@ -294,15 +315,15 @@ export async function runRealStorageAcceptance(args = process.argv.slice(2)): Pr
       for (const path of [...guard.directories].sort((a, b) => b.split("/").length - a.split("/").length)) await guard.fetch(new URL(path, config.NEXTCLOUD_URL), { method: "DELETE", headers });
       assert.equal(guard.directories.size, 0);
       console.log(JSON.stringify({ fixtureCleanup: "verified-empty-conditional-delete", requests: guard.requests }));
-    } catch {
+    } catch (error) {
       cleanupFailed = true;
-      console.error(JSON.stringify({ acceptanceFailure: "cleanup", phase: acceptancePhase, ownedDirectoriesRemaining: guard.directories.size }));
-    } finally { await prisma.$disconnect().catch(() => { cleanupFailed = true; console.error(JSON.stringify({ acceptanceFailure: "disconnect", phase: "isolated-client-disconnect" })); }); }
+      console.error(JSON.stringify({ acceptanceFailure: "cleanup", phase: acceptancePhase, ownedDirectoriesRemaining: guard.directories.size, ...safeAcceptanceError(error) }));
+    } finally { await prisma.$disconnect().catch((error) => { cleanupFailed = true; console.error(JSON.stringify({ acceptanceFailure: "disconnect", phase: "isolated-client-disconnect", ...safeAcceptanceError(error) })); }); }
   }
   if (cleanupFailed || primaryFailed) throw new Error("ISOLATED_ACCEPTANCE_CLEANUP_FAILED");
   console.log(JSON.stringify(result));
 }
 
 if (/^accept-real-storage-recovery\.(?:ts|[cm]?js)$/.test(basename(process.argv[1] ?? ""))) {
-  void runRealStorageAcceptance().catch(() => { console.error(JSON.stringify({ accepted: false, phase: acceptancePhase, diagnostic: "Inspect isolated evidence; raw errors and credentials are suppressed" })); process.exitCode = 1; });
+  void runRealStorageAcceptance().catch((error) => { console.error(JSON.stringify({ accepted: false, phase: acceptancePhase, ...safeAcceptanceError(error), diagnostic: "Inspect isolated evidence; raw errors and credentials are suppressed" })); process.exitCode = 1; });
 }
