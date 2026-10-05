@@ -8,7 +8,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, interru
 
 let stack;
 try {
-  console.log("Production sınır kontrolü yalnız projenin yerel test veritabanını ve Nextcloud test çiftini sıfırlar.");
+  console.log(`Runtime ${process.version} (${process.platform}/${process.arch}). Production sınır kontrolü yalnız projenin yerel test veritabanını ve Nextcloud test çiftini sıfırlar.`);
   stack = await startStack({ reset: true, web: false, dmsWorker: false, echo: false, signal: controller.signal });
   await runStep("production-api-worker-boundary", ["--test", "--test-concurrency=1", "tests/operations/production-api-worker-boundary.test.mjs"], {
     ...stack.env, FILEHUB_BOUNDARY_TEST_LOCAL: "true",

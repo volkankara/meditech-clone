@@ -10,6 +10,7 @@ const steps = [
   ["test"], ["run", "test:production-portal"], ["run", "test:production-boundary"], ["run", "test:local-lifecycle"], ["run", "test:local"], ["run", "test:local", "--", "--server-processing", "--skip-integration"],
 ];
 console.log("Yerel doğrulama test veritabanını sıfırlar. Üretim sistemine bağlanmaz.");
+console.log(`Doğrulama runtime'ı: ${process.version} (${process.platform}/${process.arch}).`);
 for (const args of steps) {
   const code = await new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [npmCli, ...args], { env, stdio: "inherit" });
