@@ -27,6 +27,16 @@
 
 Rollback kod release symlink'ini önceki SHA'ya döndürür. Veritabanı migration rollback'i otomatik varsayılmaz; expand/contract migration uygulanır.
 
+## Opsiyonel dış servislerin kapalı profili
+
+OpenAI ve Gmail kullanılmayacaksa API ve worker'ın ortak environment dosyasında `DMS_CONTRACT_REVIEW_ENABLED=false`, `DMS_AI_CLASSIFICATION_ENABLED=false` ve `DMS_GMAIL_INTAKE_ENABLED=false` değerlerini açıkça tutun. Üç bayrak bütün ortamlarda varsayılan kapalıdır; anahtar/token eklemek veya sistem yöneticisinin sınıflandırma tercihini açması tek başına dış bağlantı başlatmaz. Değişiklikler süreç yeniden başlatıldığında alınır. Bu profil mevcut FileHub dosya/alan işlemlerini, yerel OCR'ı veya kural tabanlı kabul yönlendirmesini kapatmaz; malware scanner kabulü ayrı zorunlu kapıdır.
+
+Yetkili kullanıcının `GET /api/dms/settings` yanıtında `contractReviewEnabled=false`, `contractUserKeyAllowed=false`, `gmailIntakeEnabled=false` ve `aiClassification.enabled=false` görülmelidir; yanıt secret içermez. Belge detayında AI inceleme başlatma/anahtar formu görünmez, kapalı durum açıklanır; kayıtlı incelemeler görüntülenebilir ve mevcut yerel taslak akışı korunur. Kabul ekranında Gmail alım ve otomatik yenileme kontrolleri devre dışıdır. Kimlik, CSRF ve içerik yetkisi yine zorunludur; kapalı durum yetkisiz kullanıcıya belge görünürlüğü sağlamaz. Yetkili yeni inceleme `503 CONTRACT_REVIEW_DISABLED`, Gmail alımı `503 GMAIL_INTAKE_DISABLED` alır; kullanıcı anahtarı veya eski ayarlar bayrağı aşamaz.
+
+Production'da inceleme veya sınıflandırma bayrağını açmak biçimsel olarak geçerli sunucu `OPENAI_API_KEY` gerektirir; eksik/geçersiz ayar uygulama açılışını reddeder. Production kullanıcı anahtarı her zaman reddedilir (`403 CONTRACT_USER_KEY_DISABLED`). Sınıflandırma ayrıca düzenlenebilir `aiClassification` tercihini gerektirir. Gmail bayrağı açıkken OAuth client/secret/refresh token, etiket, geçerli mailbox ve intake UUID zorunludur; alan türü, sahipliği ve posta kutusu eşleşmesi çalışma zamanında ayrıca denetlenir. Biçimsel ayar kontrolü hesabın erişim, quota veya token geçerliliğini kanıtlamaz.
+
+Bir özelliği gerçekten açmadan önce ayrı staging hesabıyla veri işleme/saklama ve model erişimi, kullanım/maliyet sınırı, token/anahtar rotasyonu, sağlayıcı quota/timeout/revocation, Gmail mailbox/etiket/ek ve cursor/idempotency kabulü yapılmalıdır. Hassas gerçek belgeler smoke fixture'ı olarak kullanılmamalı; secret değerleri kanıta/loga kaydedilmemelidir. Kabul yapılana kadar ilgili bayrak kapalı kalmalıdır. Yerel sentetik sağlayıcı testleri gerçek servis kabulü değildir; kullanılmayan servis için güvenli kapalı profilin kanıtıdır. OpenAI `store:false` ayarının saklama garantisi sınırı [güvenlik belgesinde](security.md#zorunlu-kontroller) açıklanır.
+
 ## Belge türü migration ve yönetimi
 
 Katalog migration'ı mevcut tür adlarını boş v1 şemalarına bağlar; belge kimliği, numarası ve geçmiş metadata JSON'u değişmez. Yerelde temiz migration zinciri ve izole eski-veri backfill testi vardır; production veri kopyasında uygulama/geri dönüş ve backup doğrulaması henüz yapılmamıştır. Uygulamadan önce veri envanterindeki tür adlarının 80 karakter sınırına uyduğunu ve PostgreSQL/Nextcloud yedeğinin birlikte geri yüklenebildiğini doğrulayın. Migration dosyalarını değiştirmeyin veya geri almak için şema tablolarını silmeyin.
