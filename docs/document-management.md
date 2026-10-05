@@ -61,15 +61,15 @@ Saklama kilidi, yönlendirme kuralları ve Gmail alımı alan sahibine; departma
 |---|---|
 | Tek belge dosyası | `DMS_MAX_DOCUMENT_BYTES` (varsayılan 20 MB) |
 | Tek işlemde sayfa | 1.000 sayfa, sayfa başına 100.000 karakter, toplam 3.000.000 karakter |
-| Liste/arama | Erişime göre süzülmüş en fazla 2.000 güncel belge, sayfa başına 30 |
+| Liste/arama | SQL'de erişim ve filtrelerden sonra sayfa başına 30; uygulama aday tavanıyla sessiz kesme yok |
 | Sözleşme incelemesi | 160.000 kaynak karakteri, 50 bulgu, 180 s sağlayıcı zaman sınırı, kullanıcı başına tek aktif inceleme (5 dk kilit) |
 | Gmail alımı | Çağrı başına 5 ileti, 20 ek, 40 MB; ek başına 20 MB |
 
-Arama, `DocumentPage.searchText` üzerinde alt dize eşleşmesi yapar; 1.000 sayfalık pilot için yeterlidir. Büyümede `pg_trgm` GIN indeksi veya ayrı tam metin indeksi eklenmelidir.
+Arama PostgreSQL `pg_trgm` indekslerini kullanır; içerik eşleşmesi yalnız güncel, temiz ve güvenilir sürümün `DocumentPage.searchText` alanındadır. Dinamik değerler açık filtrelerle sorgulanır; otomatik olarak tam metin indeksine eklenmez. 100.000 sentetik kayıtla yerel regresyon kanıtı vardır; gerçek eşzamanlı production yük kabulü ayrıca gereklidir.
 
 ## API
 
-Tüm uçlar `/api/dms` altındadır, oturum ve (değiştirici isteklerde) CSRF tokenı gerektirir.
+Aşağıdaki belge uçları `/api/dms` altındadır, oturum ve (değiştirici isteklerde) CSRF tokenı gerektirir. Kullanıcı bildirimleri ayrı `/api/notifications` uçlarını kullanır.
 
 | Uç | Açıklama |
 |---|---|
@@ -97,6 +97,21 @@ Tüm uçlar `/api/dms` altındadır, oturum ve (değiştirici isteklerde) CSRF t
 Hata yanıtları File Hub standardındadır (`{ error: { code, message, fields?, requestId } }`). İyimser eşzamanlılık çakışmaları `409 DOCUMENT_CHANGED`, belge numarası çakışması `409 DOCUMENT_NUMBER_EXISTS` döner.
 
 Sistem yöneticisi tür/alan ve kod kataloglarını `/api/admin/dms/document-types` ve `/api/admin/dms/document-codes` GET/POST uçlarıyla yönetir; `POST /:id` revision koşullu yeni şema sürümü açar. Bu yetki özel belgeye erişim vermez. Departman kurulumu da sistem yöneticisine sınırlandırılmıştır.
+
+## Uygulama içi bildirimler
+
+Üst çubuktaki bildirim düğmesi görev atama, inceleme/kontrol/onay bekleme, onay/iade/ret sonucu, kalıcı dosya işleme hatası ve yaklaşan geçerlilik tarihini gösterir. Belge bağlantısı mevcut detay ekranını açar. Kullanıcı bildirimleri okundu işaretleyebilir, yalnız okunmamışları süzebilir ve üç kategoriyi (iş akışı, işleme hataları, süre hatırlatmaları) ayrı açıp kapatabilir; başlangıçta üçü de açıktır. Tercih değişikliği denetim izine yazılır. E-posta gönderimi yoktur.
+
+Bildirim bir erişim izni değildir: teslimat ve liste/sayaç her seferinde güncel kullanıcı ve belge yetkisini denetler. Yetkisi geri alınan kullanıcı belge başlığını, numarasını veya bildirimi artık göremez. Karar gerekçesi ve çıkarılan metin bildirim olayına kopyalanmaz. Eski görev, değişen görevli ve düzelmiş/eski sürüm hatası gecikmiş teslimatta elenir. Sonuçlar hazırlayana, görevler güncel adımda işlem yapabilen kullanıcılara gider; işlemi yapan kişi kendi işlem bildirimini almaz.
+
+| Uç | Açıklama |
+|---|---|
+| `GET /api/notifications?unread=1&after=...` | Yalnız oturumdaki kullanıcı; yetkili toplam/sayaç ve 30 kayıtlık cursor sayfası |
+| `POST /api/notifications/:id/read` | CSRF korumalı, tekrar çağrıda ilk okundu zamanı korunur |
+| `GET /api/notifications/preferences` | Kullanıcının üç kategori tercihi |
+| `PATCH /api/notifications/preferences` | CSRF ile `{ workflowEnabled, processingEnabled, remindersEnabled }` kaydı ve audit |
+
+Ayrı DMS worker'ı mevcut outbox'ı en fazla 50 alıcılık atomik partilerde teslim eder; olay/kullanıcı tekilliği tekrar bildirimi engeller. Geçerlilik tarihi hatırlatması UTC bugün ile yedi gün sonrası arasında tarih başına bir kez oluşturulur; bu hatırlatma saklama süresi veya imha kararı değildir. Portal görünürken 30 saniyelik sorgu ve odağa dönüş yenilemesi vardır. Worker'ın uzun dosya işi bildirim teslimatını geciktirebilir; kesin teslimat süresi garantisi verilmez. İşletim koşulları [production belgesinde](production.md#uygulama-içi-bildirim-işletimi) açıklanır.
 
 ## Tarayıcı işleme motorları
 
@@ -145,5 +160,5 @@ Belge detayı → "AI sözleşme incelemesi". Özellik varsayılan kapalıdır; 
 - OCR sunucu worker'ında çalışır; geliştirme legacy modu tarayıcı motorunu regresyon için korur. Child process toplam native bellek veya OS sandbox sınırı sağlamaz; production izolasyon/yük kabulü açıktır.
 - Belge kabul yönlendirmesi dosyaları fiziksel olarak hedef alanın Nextcloud klasörüne taşır (pilotta R2 anahtarı paylaşılıyordu).
 - Kişisel alanlar üyelik eklenince en iyi çaba ile açılır; kota veya alan limiti yetersizse atlanır. Yerel yığında `seed-department-users.ts` de her departman kullanıcısı için aynı yolla kişisel alan açar ve sistem yöneticisini denetim üyesi yapar.
-- Belge numarası yönetilebilir atomik sıra kullanır; arama halen alt dize/bellek filtresi tabanlıdır ve ölçek kabulü tamamlanmamıştır.
+- Belge numarası yönetilebilir atomik sıra kullanır; arama ve kuyruklarda yetki/filtre/sayfalama SQL'dedir. Yerel büyük veri kanıtı production eşzamanlı yük kabulünün yerine geçmez.
 - Kalıcı silme ve süreye bağlı imha politikası yoktur; saklama kilidi kayıt amaçlıdır. Antivirüs/karantina kapıları kod ve testlerde vardır; gerçek ClamAV kabulü henüz tamamlanmamıştır.

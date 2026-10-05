@@ -91,6 +91,16 @@ Hata kuyruğundaki dosya işi, belge düzenleme yetkisi olan kullanıcı tarafı
 
 Child process V8 heap limiti native parser/OCR belleğini sınırlamaz ve environment minimizasyonu dosya sistemi/ağ izolasyonu sağlamaz. Yerelde gerçek API/worker süreçlerinin yeniden başlatılması ve SIGKILL sonrası dosya işi kurtarması test edilmiştir; depolama Nextcloud test çiftidir ve scanner geliştirme modundadır. Üretim kabulünden önce işletim sistemi düzeyinde bellek/CPU/process/ağ sınırları, gerçek servislerle uzun yönlendirme/telafi ve backup/restore tatbikatı gereklidir. PM2 process tanımı yerelde gözden geçirilmiştir; production'da çalıştırıldığı veya audit'in kapandığı iddia edilmez.
 
+## Uygulama içi bildirim işletimi
+
+`20261005220000_document_notifications` expand migration'ı iki kullanıcı bildirim tablosu ve `DmsOutbox.deliveryCursor` alanı ekler; mevcut belge/sürüm/iş akışı verisini yeniden yazmaz. Routing olaylarında cursor boş kalır. Kullanıcı tercihleri başlangıçta açıktır. Receipt yalnız olay, kullanıcı ve belge kimliklerini içerir; güncel başlık/numara listeleme sırasında merkezi yetki filtresiyle çözülür. Bildirim verileri ve outbox aynı PostgreSQL yedeğinin parçası olmalıdır.
+
+Bildirim teslimatı ayrı DMS worker döngüsünde çalışır; API'nin hazır olması veya portalın açık olması teslimatın ilerlediğini kanıtlamaz. `DOCUMENT_NOTIFICATION` türü için bekleyen en eski olay yaşı, `nextAttemptAt`, ardışık `attempts`, `deliveryCursor` ilerlemesi ve dead-letter sayısı ayrıca izlenmelidir. Alıcı partisi en fazla 50 kullanıcıdır; receipt ve cursor tek transaction'da commit olur. DB hatasında parti geri alınır, bounded backoff uygulanır ve `DMS_PROCESSING_MAX_ATTEMPTS` sınırında dead-letter olur. Uzun OCR/yönlendirme işi bildirim gecikmesini artırabilir; bu döngü gerçek zamanlı SLA sağlamaz.
+
+`NOTIFICATION_PAYLOAD_INVALID` bozuk olay, `NOTIFICATION_DELIVERY_FAILED` teslimat transaction hatası, `NOTIFICATION_EXPIRY_INVALID` hatalı eski geçerlilik tarihi içindir. Sabit kodlar hassas içerik taşımaz. Hata nedenini ve ilgili olay türünü incelemeden outbox lease/cursor/attempt alanlarını topluca sıfırlamayın; yönetim/replay ekranı bu fazda yoktur. Bildirim tekilliği tekrar receipt'i önler ama yanlış hedef veya bozulan politikayı kendiliğinden düzeltmez.
+
+UTC bugün ile yedi gün sonrasındaki geçerlilik tarihi hatırlatmaları 50 belgelik partilerle oluşturulur. Boş parti sonrası bir sonraki tarama en erken 60 saniye sonradır; gerçek çalışma aralığı worker işlerine bağlıdır. Aynı tarih için tekrar olay üretilmez; tarih değişmişse, geçmişse veya belge iptal/arşiv/ret durumundaysa eski olay teslim edilmez. Bu mekanizma retention süresi belirlemez ve fiziksel silme yapmaz. Kullanıcı kategori tercihini kapatabilir; böyle bir durumda işlem audit'i yine korunur. E-posta, harici push ve kurumsal alarm servisi bu kapsamda değildir.
+
 ## API kapanışı ve yeniden başlatma
 
 API SIGINT, SIGTERM veya SIGHUP aldığında Fastify kapanışını yalnız bir kez başlatır. Bekleyen istekler, arşiv işi ve erişim reddi audit yazımları mevcut `onClose` yolundan tamamlanır; ardından Prisma bağlantısı kapanır ve süreç `0` ile çıkar. `SHUTDOWN_TIMEOUT_MS` varsayılanı 25.000 ms, izin verilen aralık 1.000–120.000 ms'dir. Süre aşımı veya kapanış hatası `1` ile biter; zorunlu kapanış tamamlanmamış dış depolama işlemlerini atomik hale getirmez.
