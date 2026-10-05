@@ -2,8 +2,8 @@ module.exports = {
   apps: [
     {
       name: "dosya-merkezi-portal",
-      script: "node_modules/vinext/dist/cli.js",
-      args: "start --hostname 127.0.0.1 --port 4200",
+      script: "scripts/start-portal.mjs",
+      args: "--hostname 127.0.0.1 --port 4200",
       interpreter: "node",
       node_args: "--env-file=/etc/filehub/filehub.env",
       cwd: "/opt/filehub/current",

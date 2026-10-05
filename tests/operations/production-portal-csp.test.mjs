@@ -15,7 +15,7 @@ test("built Node SSR portal hydrates under nonce CSP and blocks untrusted inline
   await new Promise((resolve, reject) => { reservation.once("error", reject); reservation.listen(0, "127.0.0.1", resolve); });
   const port = reservation.address().port;
   await new Promise((resolve) => reservation.close(resolve));
-  const child = spawn(process.execPath, ["node_modules/vinext/dist/cli.js", "start", "--hostname", "127.0.0.1", "--port", String(port)], {
+  const child = spawn(process.execPath, ["--require", "./tests/operations/runtime-build-boundary.cjs", "scripts/start-portal.mjs", "--hostname", "127.0.0.1", "--port", String(port)], {
     cwd: root, env: { ...process.env, NODE_ENV: "production", WRANGLER_WRITE_LOGS: "false" }, detached: process.platform !== "win32", stdio: "ignore",
   });
   t.after(() => stopOwnedProcess(child, { group: true, graceMs: 5000 }));
