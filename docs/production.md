@@ -109,6 +109,14 @@ Yönetici politika kurallarını, alan sahibi belgeye bağlamayı yönetir. Kata
 
 Rapor salt okunurdur ve fiziksel imha her yanıt/UI'da kapalıdır. Gün sayısı ve 2–5 farklı onaylayan kuralı tanımlamak bir yasal politika onayı veya imha yürütümü değildir; bu sürümde fiziksel silme endpoint'i, scheduler'ı veya açılabilir deployment bayrağı yoktur. Adaylık süresi dolan arşiv/iptal belgeleri için inceleme yardımcısıdır; hold, kapalı alan, aktif iş akışı veya eksik tarih engeli önceliklidir. Çok kişi onay kaydı, imha kanıtı ve backup/ZIP kopyalarının etkisi henüz tamamlanmış sayılmaz. Mevcut sağlayıcı günlük tam sunucu imajı yaklaşımı [arşiv ve veri koruma](backup-and-archive.md) belgesindedir.
 
+## ZIP arşivinin DMS erişim sınırı
+
+`20261006010000_archive_document_manifest` expand migration'ı `ArchiveJob.dmsManifest` alanını ekler. Eski paketler veya referanslar silinmez; geçmiş paketlere tahmini güvenlik kaydı atanmaz. İçerik kanıtı bulunmayan eski hazır ZIP'ler indirmeye kapatılır ve UI yeniden oluşturmayı ister. Geçişi yayın öncesinde duyurun; kurumun günlük tam sunucu imajı yedeği bundan bağımsızdır.
+
+Yeni ZIP'lerde DMS dosyaları merkezi indirme yetkisi, production'a uygun tarama kanıtı, boyut ve SHA-256 ile doğrulanır. Hazır paket indirilirken güncel alan sahipliği ve tüm belge/sürüm bağları tekrar kontrol edilir. Bir dosya engelliyse paket bütünüyle reddedilir; sessiz kısmi arşiv yoktur. Normal ortak dosyalar mevcut arşiv akışında kalır. Manifest sunucuya özeldir; arşiv API çıktılarında belge kimliği/özel yol/checksum listesi bulunmaz. Özel Nextcloud servis klasörünü portal kullanıcılarına yazılabilir hale getirmeyin.
+
+Arşivleme depolama/kota journal'ının veya restore tatbikatının yerine geçmez. 100.000 dosya/klasör girişi ve mevcut byte sınırı kaynak tüketimini sınırlar; gerçek geçici disk kapasitesi ve Nextcloud kabulü ayrıca gereklidir. Ayrıntılar [arşiv ve veri koruma](backup-and-archive.md) belgesindedir.
+
 ## API kapanışı ve yeniden başlatma
 
 API SIGINT, SIGTERM veya SIGHUP aldığında Fastify kapanışını yalnız bir kez başlatır. Bekleyen istekler, arşiv işi ve erişim reddi audit yazımları mevcut `onClose` yolundan tamamlanır; ardından Prisma bağlantısı kapanır ve süreç `0` ile çıkar. `SHUTDOWN_TIMEOUT_MS` varsayılanı 25.000 ms, izin verilen aralık 1.000–120.000 ms'dir. Süre aşımı veya kapanış hatası `1` ile biter; zorunlu kapanış tamamlanmamış dış depolama işlemlerini atomik hale getirmez.

@@ -49,7 +49,7 @@ Saklama kilidi, yönlendirme kuralları ve Gmail alımı alan sahibine; departma
 
 ## Depolama ve dosya koruması
 
-- Belge dosyaları ortak alanın Nextcloud Team Folder'ındaki `.belge-merkezi` sistem klasöründe tutulur; alan kotasına, arşiv paketine ve alan yaşam döngüsüne (kapatma) dahildir.
+- Belge dosyaları ortak alanın Nextcloud Team Folder'ındaki `.belge-merkezi` sistem klasöründe tutulur; alan kotasına, yetkili arşiv paketine ve alan yaşam döngüsüne (kapatma) dahildir. ZIP oluşturma ve indirme, belgeye ait merkezi indirme yetkisi ile temiz tarama kanıtını da kontrol eder; alan sahipliği DENY veya karantina için arka kapı değildir. Ayrıntılar [arşiv ve veri koruma](backup-and-archive.md) belgesindedir.
 - Dosya gezgini `.belge-merkezi` klasörünü listelemez; listeleme, indirme, klasör oluşturma, yeniden adlandırma, silme, upload oturumu ve public-link rotaları bu yolu `403 DOCUMENT_FOLDER_RESERVED` ile reddeder.
 - Yükleme sırası: dosya doğrulanır (uzantı, imza, DOCX yapısı, boyut) ve scanner'dan temiz kanıt alınır → Nextcloud'a yazılır → belge/sürüm/iş/numara/kota/denetim kayıtları tek transaction ile oluşturulur. Transaction başarısız olursa dosya geri alınır. Scanner kapalı veya erişilemezse yükleme fail-closed reddedilir. Harici depolama journal/reconciliation ve gerçek ClamAV kabul testi audit'te halen açıktır.
 - `uploadId` (UUID) verilirse aynı kimlik ve aynı içerikle tekrar yükleme yeni kayıt açmaz (`replayed: true`).
