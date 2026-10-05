@@ -22,7 +22,9 @@ import { permissionNames } from "../lib/permissions.js";
 import { prisma } from "../lib/prisma.js";
 import type { NextcloudClient } from "../nextcloud/client.js";
 import { writeAudit } from "../services/audit.js";
-import { requireAuth, requireCsrf } from "../services/auth.js";
+import { requireAuth, requireCsrf, resolveSession } from "../services/auth.js";
+import { prepareDocumentManifest } from "../services/document-manifest.js";
+import { manifestLimits, removeOrphanedManifests } from "../dms/manifest-file.js";
 import {
   addComment,
   addGrant,
@@ -31,7 +33,6 @@ import {
   createDocument,
   deleteDraft,
   documentStats,
-  exportManifest,
   listComments,
   listDocuments,
   listGrants,
@@ -139,7 +140,11 @@ async function accessSummary(access: DocumentAccess, separationOfDuties: boolean
 export async function documentRoutes(app: FastifyInstance, config: AppConfig, nextcloud: NextcloudClient) {
   const storage = new DocumentStorage(nextcloud);
   const malwareScanner = new MalwareScanner(config);
+  const orphans = await removeOrphanedManifests();
+  if (orphans) app.log.info({ removed: orphans }, "orphaned private manifest files removed");
   const separationOfDuties = async () => (await getEffectiveSystemSettings(config)).separationOfDuties;
+  const exports = new Set<{ userId: string; abort: () => void; done: Promise<void> }>();
+  app.addHook("preClose", async () => { for (const task of exports) task.abort(); await Promise.all([...exports].map((task) => task.done)); });
 
   app.get("/api/dms/settings", { preHandler: [requireAuth] }, async (request) => {
     const typeDefinitions = await documentTypeCatalogue();
@@ -203,11 +208,35 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
   });
 
   app.get("/api/dms/export", { preHandler: [requireAuth], config: { rateLimit: { max: 20, timeWindow: "1 hour" } } }, async (request, reply) => {
-    const manifest = await exportManifest(request.auth!.userId);
-    await writeAudit(request, { action: "DOCUMENT_MANIFEST_EXPORTED", objectType: "document", objectName: "Belge envanteri JSON", metadata: { documents: manifest.documents.length, versions: manifest.versions.length } });
-    reply.header("Content-Type", "application/json; charset=utf-8");
-    reply.header("Content-Disposition", `attachment; filename="buray-belge-envanteri-${new Date().toISOString().slice(0, 10)}.json"`);
-    return JSON.stringify(manifest, null, 2);
+    const userId = request.auth!.userId;
+    if (exports.size >= manifestLimits.concurrency || [...exports].some((task) => task.userId === userId)) throw new AppError(429, "DOCUMENT_EXPORT_BUSY", "Bir envanter aktarımı zaten devam ediyor. Tamamlanınca yeniden deneyin.");
+    const controller = new AbortController();
+    let manifest: Awaited<ReturnType<typeof prepareDocumentManifest>> | undefined;
+    let stream: ReturnType<NonNullable<typeof manifest>["stream"]> | undefined;
+    let complete!: () => void;
+    const task = { userId, abort: () => { controller.abort(); stream?.destroy(); }, done: new Promise<void>((resolve) => { complete = resolve; }) };
+    exports.add(task);
+    const expiry = setTimeout(task.abort, manifestLimits.lifetimeMs); expiry.unref();
+    let cleanup: Promise<void> | undefined;
+    const release = () => cleanup ??= (async () => {
+      try { await manifest?.dispose(); }
+      catch { request.log.error({ requestId: request.id, code: "DOCUMENT_EXPORT_CLEANUP_FAILED" }, "manifest cleanup failed"); }
+      finally { clearTimeout(expiry); exports.delete(task); complete(); request.raw.off("aborted", task.abort); reply.raw.off("close", task.abort); }
+    })();
+    request.raw.once("aborted", task.abort); reply.raw.once("close", task.abort);
+    try {
+      manifest = await prepareDocumentManifest(userId, controller.signal);
+      request.auth = await resolveSession(request, config); await requireAuth(request);
+      await manifest.validateVisibility();
+      await writeAudit(request, { action: "DOCUMENT_MANIFEST_EXPORTED", objectType: "document", objectName: "Belge envanteri JSON", metadata: { phase: "PREPARED", documents: manifest.documents, versions: manifest.versions, spaces: manifest.spaces, bytes: manifest.bytes, exportedAt: manifest.exportedAt } });
+      if (controller.signal.aborted) throw new AppError(499, "DOCUMENT_EXPORT_CANCELLED", "Envanter isteği iptal edildi.");
+      stream = manifest.stream();
+      stream.once("close", () => { void release(); });
+      reply.header("Content-Type", "application/json; charset=utf-8");
+      reply.header("Content-Length", manifest.bytes);
+      reply.header("Content-Disposition", `attachment; filename="buray-belge-envanteri-${manifest.exportedAt.slice(0, 10)}.json"`);
+      return reply.send(stream);
+    } catch (error) { task.abort(); await release(); throw error; }
   });
 
   /** Belge oluşturulabilecek alanlar: eski yükleme biti ya da birim rolü (document.create) olan aktif alanlar. */

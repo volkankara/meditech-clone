@@ -1,4 +1,5 @@
 import path from "node:path";
+import { readFile } from "node:fs/promises";
 import { adminCredentials, apiClient, createReadyUser, createSpace, expect, expectLoggedIn, loginViaUi, test, textFile, uniqueSuffix } from "./support";
 
 const fixtures = path.resolve("tests/fixtures");
@@ -166,12 +167,15 @@ test.describe.serial("Belge Merkezi", () => {
     await page.getByRole("button", { name: /Tüm belgeler/ }).click();
     await expect(page.locator(".dms-table tbody tr", { hasText: title })).toBeVisible();
 
-    const manifest = await page.request.get("/api/dms/export");
-    expect(manifest.status()).toBe(200);
-    const body = await manifest.json() as { format: string; documents: Array<{ title: string }>; versions: Array<Record<string, unknown>> };
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "Envanteri indir", exact: true }).click()]);
+    expect(await download.failure()).toBeNull();
+    expect(download.suggestedFilename()).toMatch(/^buray-belge-envanteri-\d{4}-\d{2}-\d{2}\.json$/);
+    const downloadedPath = await download.path(); expect(downloadedPath).toBeTruthy();
+    const body = JSON.parse(await readFile(downloadedPath!, "utf8")) as { format: string; documents: Array<{ title: string }>; versions: Array<Record<string, unknown>> };
     expect(body.format).toBe("buray-file-hub-document-manifest-v1");
     expect(body.documents.some((item) => item.title === title)).toBeTruthy();
     expect(body.versions.every((version) => !("storagePath" in version))).toBeTruthy();
+    await download.delete();
   });
 
   test("dijital PDF metni çıkarılır ve önizleme çizilir", async ({ page }) => {

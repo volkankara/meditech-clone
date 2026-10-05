@@ -42,6 +42,15 @@ test("search expand migration indexes existing data without rewriting documents,
     assert.deepEqual(await legacy.$queryRaw`SELECT row_to_json(j) AS job FROM "DocumentJob" j`, jobsBefore);
     const fifo = await prisma.$queryRaw<Array<{ count: bigint }>>`SELECT count(*) FROM pg_indexes WHERE schemaname = ${schemaName} AND indexname LIKE '%fifo_idx'`;
     assert.equal(fifo[0].count, 2n);
+    await promisify(execFile)(process.execPath, [path.resolve("node_modules/prisma/build/index.js"), "db", "execute", "--schema", "prisma/schema.prisma", "--file", "prisma/migrations/20261005200000_document_export_index/migration.sql"], { env: { ...process.env, DATABASE_URL: url.toString() }, timeout: 30_000 });
+    assert.deepEqual(await legacy.$queryRaw`SELECT row_to_json(d) AS document FROM "Document" d`, documentsBefore);
+    assert.deepEqual(await legacy.$queryRaw`SELECT row_to_json(j) AS job FROM "DocumentJob" j`, jobsBefore);
+    const globalFifo = await prisma.$queryRaw<Array<{ count: bigint }>>`SELECT count(*) FROM pg_indexes WHERE schemaname = ${schemaName} AND indexname = 'Document_export_fifo_idx'`;
+    assert.equal(globalFifo[0].count, 1n);
+    await promisify(execFile)(process.execPath, [path.resolve("node_modules/prisma/build/index.js"), "db", "execute", "--schema", "prisma/schema.prisma", "--file", "prisma/migrations/20261005200100_document_export_materialized_snapshot/migration.sql"], { env: { ...process.env, DATABASE_URL: url.toString() }, timeout: 30_000 });
+    assert.deepEqual(await legacy.$queryRaw`SELECT row_to_json(d) AS document FROM "Document" d`, documentsBefore);
+    const removedGlobal = await prisma.$queryRaw<Array<{ count: bigint }>>`SELECT count(*) FROM pg_indexes WHERE schemaname = ${schemaName} AND indexname = 'Document_export_fifo_idx'`;
+    assert.equal(removedGlobal[0].count, 0n);
   } finally {
     await legacy.$disconnect();
     await prisma.$executeRawUnsafe(`DROP SCHEMA "${schemaName}" CASCADE`);

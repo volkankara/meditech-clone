@@ -3,8 +3,8 @@ import { Prisma, type Document, type DocumentVersion, type SharedSpace } from "@
 import type { FastifyRequest } from "fastify";
 import { pendingStatuses, type DocumentStatusValue, type PermissionKey } from "../access/catalog.js";
 import { documentContext, loadDocumentAccess, type DocumentAccess, type DocumentWithVersion } from "../access/guard.js";
-import { canSee, type DocumentContext } from "../access/policy.js";
-import { describeGrant, legacyGrants, loadSubject, type SubjectDetails } from "../access/subject.js";
+import { type DocumentContext } from "../access/policy.js";
+import { describeGrant, type SubjectDetails } from "../access/subject.js";
 import { metadataAuditDiff, metadataFromDocument, normalizeSearchText, type DocumentMetadata, type ValidatedPage } from "../dms/domain.js";
 import { dynamicMetadataAuditDiff } from "../dms/dynamic-metadata.js";
 import type { ValidatedDocumentFile } from "../dms/files.js";
@@ -19,19 +19,6 @@ import { issueDocumentNumber } from "./document-codes.js";
 
 export { auditEntry } from "./audit.js";
 export type { DocumentAccess, DocumentWithVersion } from "../access/guard.js";
-
-type SpaceAccessEntry = {
-  id: string;
-  name: string;
-  kind: SharedSpace["kind"];
-  department: string | null;
-  unitId: string | null;
-  visibility: SharedSpace["visibility"];
-  ownerId: string;
-  closedAt: Date | null;
-  nextcloudMountPoint: string | null;
-  memberPermissions: number | null;
-};
 
 const spaceClosed = () => new AppError(409, "SPACE_CLOSED", "Bu ortak alan kapalıdır. Belge işlemleri yeniden açılana kadar kullanılamaz.");
 
@@ -130,85 +117,9 @@ export function spaceCreateContext(space: SharedSpace, subject: SubjectDetails, 
   return documentContext(template, space, subject.units);
 }
 
-/**
- * Kullanıcının görebildiği belge evreni: eski alan erişimi (sahip/üye/şirket içi) + rol atamasıyla erişilen birimlerin
- * alanları + kendisinin oluşturduğu/kendisine atanan belgeler. Her belge ayrıca gizlilik ve kapsam süzgecinden geçer.
- */
-async function visibleDocuments(userId: string, where: Prisma.DocumentWhereInput = {}, take = 2000) {
-  const subject = await loadSubject(userId);
-  const unitScoped = subject.grants.some((grant) => grant.permission === "document.view" && ["TEAM", "UNIT", "UNITS", "ORGANIZATION"].includes(grant.scope));
-  const orgWide = subject.grants.some((grant) => grant.permission === "document.view" && grant.scope === "ORGANIZATION");
-  const unitIds = subject.unitIds.filter((id): id is string => id !== null);
-  const spaces = await prisma.sharedSpace.findMany({
-    where: {
-      deletedAt: null,
-      OR: [
-        { ownerId: userId },
-        { provisioningStatus: "ACTIVE", closedAt: null, visibility: "COMPANY_PUBLIC" },
-        { provisioningStatus: "ACTIVE", closedAt: null, members: { some: { userId } } },
-        ...(orgWide ? [{ provisioningStatus: "ACTIVE" as const, closedAt: null }] : []),
-        ...(unitScoped && (subject.organizationWide || unitIds.length) ? [{ provisioningStatus: "ACTIVE" as const, closedAt: null, unitId: subject.organizationWide ? { not: null } : { in: unitIds } }] : []),
-      ],
-    },
-    include: { members: { where: { userId }, select: { permissions: true } } },
-  });
-  const spaceMap = new Map<string, SpaceAccessEntry>(spaces.map((space) => [space.id, {
-    id: space.id,
-    name: space.name,
-    kind: space.kind,
-    department: space.department,
-    unitId: space.unitId,
-    visibility: space.visibility,
-    ownerId: space.ownerId,
-    closedAt: space.closedAt,
-    nextcloudMountPoint: space.nextcloudMountPoint,
-    memberPermissions: space.members[0]?.permissions ?? null,
-  }]));
-  subject.grants.push(...legacyGrants(userId, spaceMap.values()));
-  const spaceIds = [...spaceMap.keys()];
-  const rows = await prisma.document.findMany({
-    where: {
-      deletedAt: null,
-      ...where,
-      OR: [{ spaceId: { in: spaceIds } }, { createdById: userId }, { assigneeId: userId }],
-    },
-    include: {
-      currentVersion: { select: { id: true, filename: true, mime: true, size: true, pageCount: true, processing: true, error: true, malwareScan: true, scanEngine: true } },
-      space: true,
-      assignee: { select: { id: true, displayName: true } },
-    },
-    orderBy: { updatedAt: "desc" },
-    take,
-  });
-  const visible = rows.filter((row) => {
-    if (row.space.deletedAt || row.space.provisioningStatus !== "ACTIVE") return false;
-    return canSee(subject, documentContext(row, row.space, subject.units)).allowed;
-  });
-  return { subject, spaces: spaceMap, rows: visible };
-}
-
 export { listDocuments, documentStats } from "./document-search.js";
 
 export { listIntakeDocuments, pendingJobs } from "./document-queues.js";
-
-/** JSON envanter: görülebilen belgeler, sürüm kimlikleri ve dosya özetleri. Depolama yolları dışarı verilmez. */
-export async function exportManifest(userId: string) {
-  const { spaces, rows } = await visibleDocuments(userId, {}, 5000);
-  const documentIds = rows.map((row) => row.id);
-  const documents = documentIds.length ? await prisma.document.findMany({ where: { id: { in: documentIds } }, orderBy: { createdAt: "asc" } }) : [];
-  const versions = documentIds.length ? await prisma.documentVersion.findMany({ where: { documentId: { in: documentIds } }, orderBy: [{ documentId: "asc" }, { sequence: "asc" }] }) : [];
-  const spaceIds = [...new Set(rows.map((row) => row.spaceId))];
-  return {
-    format: "buray-file-hub-document-manifest-v1",
-    exportedAt: new Date().toISOString(),
-    spaces: spaceIds.map((id) => {
-      const known = spaces.get(id) ?? rows.find((row) => row.spaceId === id)?.space;
-      return { id, name: known?.name ?? "", kind: known?.kind ?? "SHARED" };
-    }),
-    documents,
-    versions: versions.map((version) => serializeVersion(version)),
-  };
-}
 
 function documentFields(metadata: DocumentMetadata, number: string) {
   return {

@@ -10,6 +10,13 @@ import { documentSearchPredicate, documentStats, listDocuments } from "../../ser
 import { normalizeSearchText } from "../../server/dms/domain.js";
 import { prisma } from "../../server/lib/prisma.js";
 import { listIntakeDocuments, pendingJobs } from "../../server/services/document-queues.js";
+import { fork } from "node:child_process";
+import { buildApp } from "../../server/app.js";
+import { loadConfig } from "../../server/config.js";
+import { hashPassword } from "../../server/lib/crypto.js";
+import { request as httpRequest } from "node:http";
+import { readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
 
 test("SQL visibility matches the central policy across scopes, legacy bits, clearance, DENY and document grants", async (t) => {
   t.after(() => prisma.$disconnect());
@@ -84,7 +91,7 @@ test("SQL visibility matches the central policy across scopes, legacy bits, clea
 test("100k documents: exact authorized counts, indexed literal search, current trusted content and cursor isolation", { timeout: 120_000 }, async (t) => {
   t.after(() => prisma.$disconnect());
   const suffix = randomUUID();
-  const owner = await prisma.user.create({ data: { username: `scale.${suffix}`, displayName: "İşlem Ölçek Sahibi", passwordHash: "not-a-login" } });
+  const owner = await prisma.user.create({ data: { username: `scale.${suffix}`, displayName: "İşlem Ölçek Sahibi", passwordHash: await hashPassword("ExportScale!2026Start") } });
   const other = await prisma.user.create({ data: { username: `hidden.${suffix}`, displayName: "Hidden", passwordHash: "not-a-login" } });
   const visible = await prisma.sharedSpace.create({ data: { name: "Scale visible", department: "Satın Alma", ownerId: owner.id, quotaBytes: 1_000_000n, provisioningStatus: "ACTIVE" } });
   const hidden = await prisma.sharedSpace.create({ data: { name: "Scale hidden", ownerId: other.id, quotaBytes: 1_000_000n, provisioningStatus: "ACTIVE" } });
@@ -162,6 +169,58 @@ test("100k documents: exact authorized counts, indexed literal search, current t
   t.diagnostic(JSON.stringify({ documents: 100000, visible: 50000, trustedContentMatches: 4000, metadataMs: Math.round(metadataMs), contentMs: Math.round(contentMs), plan: plan.map((line) => line["QUERY PLAN"]) }));
   assert.ok(metadataMs < 5000 && contentMs < 5000, "Local 100k regression budget: each search below 5s (not a production SLA).");
   assert.ok((await loadSubject(owner.id)).grants.length === 0, "Scale proof uses existing space ownership, not an organization-wide override.");
+  const exporter = fork(new URL("../fixtures/document-manifest-child.ts", import.meta.url), [], { execArgv: ["--max-old-space-size=192", "--import", "tsx"], env: { ...process.env, MANIFEST_TEST_USER: owner.id, MANIFEST_TEST_SPACE: visible.id }, stdio: ["ignore", "ignore", "pipe", "ipc"] });
+  let exportOutput = ""; exporter.stderr!.on("data", (chunk) => { exportOutput = (exportOutput + String(chunk)).slice(-4000); });
+  t.after(() => { if (exporter.exitCode === null && exporter.signalCode === null) exporter.kill("SIGTERM"); });
+  type ExportProof = { ok: boolean; error?: string; ms: number; bytes: number; rssGrowth: number; heapGrowth: number };
+  const proof = await new Promise<ExportProof>((resolve, reject) => {
+    let message: ExportProof | undefined;
+    exporter.on("message", (value) => { message = value as typeof message; });
+    exporter.once("error", reject);
+    exporter.once("exit", (code, signal) => { if (code === 0 && message?.ok) resolve(message); else reject(new Error(`${message?.error ?? "Export child failed"}: ${code}/${signal} ${exportOutput}`)); });
+  });
+  assert.ok(proof.ms < 60000, "50k complete export and fresh policy validation must finish within the local 60s budget.");
+  assert.ok(proof.heapGrowth < 96 * 1024 * 1024 && proof.rssGrowth < 192 * 1024 * 1024, "Isolated export memory budget excludes QA JSON parsing, never buffers all rows.");
+  t.diagnostic(JSON.stringify({ manifest: proof, heapBudgetMiB: 96, rssGrowthBudgetMiB: 192 }));
+  const exportApp = await buildApp(loadConfig({ ...process.env, NODE_ENV: "test" }));
+  t.after(() => exportApp.close());
+  const address = await exportApp.listen({ host: "127.0.0.1", port: 0 });
+  const login = await exportApp.inject({ method: "POST", url: "/api/auth/login", payload: { username: owner.username, password: "ExportScale!2026Start", remember: false } });
+  assert.equal(login.statusCode, 200, login.body);
+  const rawCookie = login.headers["set-cookie"]!; const headers = { cookie: (Array.isArray(rawCookie) ? rawCookie[0] : rawCookie).split(";", 1)[0] };
+  const before = (await readdir(tmpdir())).filter((name) => name.startsWith(`filehub-dms-manifest-${process.pid}-`)).sort();
+  const stalled = httpRequest(`${address}/api/dms/export`, { headers }); stalled.once("error", () => {});
+  t.after(() => stalled.destroy());
+  const response = await new Promise<import("node:http").IncomingMessage>((resolve, reject) => { stalled.once("response", (response) => { response.pause(); response.once("error", () => {}); resolve(response); }); stalled.once("error", reject); stalled.end(); });
+  assert.equal(response.statusCode, 200);
+  assert.ok(Number(response.headers["content-length"]) > 30_000_000);
+  const busy = await exportApp.inject({ method: "GET", url: "/api/dms/export", headers });
+  assert.equal(busy.statusCode, 429, "A slow download keeps its bounded export slot, not an unlimited queue.");
+  const held = await prisma.$queryRaw<Array<{ count: bigint }>>`SELECT count(*) FROM pg_stat_activity WHERE state = 'idle in transaction' AND query LIKE '%dms_manifest_documents%'`;
+  assert.equal(held[0].count, 0n, "HTTP backpressure must not retain a DB transaction.");
+  response.destroy(); stalled.destroy();
+  const deadline = Date.now() + 5000;
+  while ((await readdir(tmpdir())).filter((name) => name.startsWith(`filehub-dms-manifest-${process.pid}-`)).length !== before.length && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25));
+  const early = httpRequest(`${address}/api/dms/export`, { headers }); early.once("error", () => {});
+  early.end();
+  const preparationDeadline = Date.now() + 5000;
+  while ((await readdir(tmpdir())).filter((name) => name.startsWith(`filehub-dms-manifest-${process.pid}-`)).length === before.length && Date.now() < preparationDeadline) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.ok((await readdir(tmpdir())).filter((name) => name.startsWith(`filehub-dms-manifest-${process.pid}-`)).length > before.length, "The request must be actively preparing before it is cancelled.");
+  early.destroy();
+  await exportApp.close();
+  assert.deepEqual((await readdir(tmpdir())).filter((name) => name.startsWith(`filehub-dms-manifest-${process.pid}-`)).sort(), before, "Client abort and app shutdown remove the private artifact.");
+  const closingApp = await buildApp(loadConfig({ ...process.env, NODE_ENV: "test" })); t.after(() => closingApp.close());
+  const closingAddress = await closingApp.listen({ host: "127.0.0.1", port: 0 });
+  const shutdownDownload = httpRequest(`${closingAddress}/api/dms/export`, { headers }); shutdownDownload.once("error", () => {});
+  t.after(() => shutdownDownload.destroy());
+  const shutdownResponse = await new Promise<import("node:http").IncomingMessage>((resolve, reject) => { shutdownDownload.once("response", (response) => { response.pause(); response.once("error", () => {}); resolve(response); }); shutdownDownload.once("error", reject); shutdownDownload.end(); });
+  assert.equal(shutdownResponse.statusCode, 200);
+  const shutdownStart = performance.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try { await Promise.race([closingApp.close(), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("Slow export prevented graceful shutdown")), 5000); })]); }
+  finally { clearTimeout(timer); shutdownResponse.destroy(); shutdownDownload.destroy(); }
+  assert.ok(performance.now() - shutdownStart < 5000);
+  assert.deepEqual((await readdir(tmpdir())).filter((name) => name.startsWith(`filehub-dms-manifest-${process.pid}-`)).sort(), before, "preClose must abort slow active responses before the HTTP server drains.");
   await prisma.sharedSpace.update({ where: { id: visible.id }, data: { kind: "INTAKE" } });
   await prisma.$executeRaw(Prisma.sql`INSERT INTO "DocumentJob" ("id", "versionId", "status", "createdAt", "updatedAt")
     SELECT gen_random_uuid(), v."id", 'QUEUED', timestamp '2026-01-01', timestamp '2026-01-01' FROM "DocumentVersion" v JOIN "Document" d ON d."id" = v."documentId" WHERE d."spaceId" = ${visible.id}::uuid`);
