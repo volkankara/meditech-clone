@@ -162,6 +162,14 @@ Yeni ZIP'lerde DMS dosyaları merkezi indirme yetkisi, production'a uygun tarama
 
 Arşivleme depolama/kota journal'ının veya restore tatbikatının yerine geçmez. 100.000 dosya/klasör girişi ve mevcut byte sınırı kaynak tüketimini sınırlar; gerçek geçici disk kapasitesi ve Nextcloud kabulü ayrıca gereklidir. Ayrıntılar [arşiv ve veri koruma](backup-and-archive.md) belgesindedir.
 
+## Periyodik depolama fark raporu
+
+DMS worker başlangıcında ve beş dakikalık aralıklarla OCR'dan bağımsız gözlem çalıştırır. Global, lease/token ile korunan UUID cursor her koşuda en fazla 10 etkin/provision edilmiş alanı sırayla seçer. Son koşu, ilerleme ve alan gözlemleri ayrı typed tablolara yazılır; domain sayaçları veya Nextcloud dosyaları değiştirilmez. Aktif işlem, değişen veritabanı/sağlayıcı kullanımı ve doğrulanamayan kota başarı sayılmaz.
+
+Tek alanda 1.000 referans/giriş, 50 belge klasörü, 1 MiB WebDAV liste yanıtı; toplam koşuda 30 saniye ve kanıtta en fazla 20 hash'lenmiş örnek sınırı vardır. Aynı fiziksel dosyayı paylaşan metadata sürümleri tekilleştirilir. Eksik/boyutu uyuşmayan dosya, kayıtsız yol ve sağlayıcı–uygulama kullanım farkı raporlanır. Dosya içeriği okunmaz; bu kontrol checksum veya antivirüs kabulü değildir. Limit aşımında TRUNCATED/INCOMPLETE açıkça kaydedilir; büyük alanın tamamının tarandığı veya bütün orphan'ların bulunduğu iddia edilmez.
+
+`npx tsx server/scripts/storage-reconciliation.ts latest` son teknik raporu okur; `run` tek sınırlı gözlem başlatır. CLI server operatörüne yöneliktir, browser yetkisini genişletmez. Onarım/silme komutu yoktur; bilinmeyen dosyalar korunur. Tamamlanmış run ve gözlem kanıtı UPDATE/DELETE/TRUNCATE ile değiştirilemez; dosya adı, mount ve içerik örneklerde bulunmaz. Teknik kanıt aktör kimliği içermez. Gerçek Group Folders kota semantiği, dış Nextcloud yazarları ve host kapasitesi ayrı yayın kabulü gerektirir.
+
 ## API kapanışı ve yeniden başlatma
 
 API SIGINT, SIGTERM veya SIGHUP aldığında Fastify kapanışını yalnız bir kez başlatır. Bekleyen istekler, arşiv işi ve erişim reddi audit yazımları mevcut `onClose` yolundan tamamlanır; ardından Prisma bağlantısı kapanır ve süreç `0` ile çıkar. `SHUTDOWN_TIMEOUT_MS` varsayılanı 25.000 ms, izin verilen aralık 1.000–120.000 ms'dir. Süre aşımı veya kapanış hatası `1` ile biter; zorunlu kapanış tamamlanmamış dış depolama işlemlerini atomik hale getirmez.
