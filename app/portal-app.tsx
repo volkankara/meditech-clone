@@ -60,10 +60,11 @@ import { AccessAdmin, MyDelegationsCard } from "./access/access-admin";
 import { DocumentCenter } from "./dms/documents-view";
 import { IntakeCenter } from "./dms/intake-view";
 import { NotificationBell } from "./dms/notifications";
+import { consumeErpSsoFragment } from "./erp-sso";
 import type { DmsSettings } from "./dms/shared";
 import { EmptyPanel, PageTitle, StatusBadge, errorMessage, focusFormError, formatBytes, formatDate, formatDateTime, formatter, initials, parseResponse, setFormPending, useModalFocus, type ApiClient } from "./portal-ui";
 
-type User = { id: string; username: string; displayName: string; email?: string; role: "USER" | "SYSTEM_ADMIN"; quotaBytes: string; mustChangePassword?: boolean };
+type User = { id: string; username: string; displayName: string; email?: string; role: "USER" | "SYSTEM_ADMIN"; quotaBytes: string; mustChangePassword?: boolean; erpManaged?: boolean };
 type Space = {
   id: string;
   name: string;
@@ -116,7 +117,7 @@ type FileFilter = "all" | "files" | "folders";
 type Notice = { kind: "success" | "error" | "info"; message: string };
 type ActivityItem = { id: string; action: string; objectType: string; objectName?: string; outcome?: "SUCCESS" | "DENIED" | "FAILED"; createdAt: string; user?: { id: string; username?: string; displayName: string }; space?: { id: string; name: string } };
 type ArchiveItem = { id: string; status: "QUEUED" | "PROCESSING" | "READY" | "FAILED" | "EXPIRED" | "CANCELLED"; progress: number; sizeBytes: string | null; errorCode?: string; requiresRebuild?: boolean; createdAt: string; completedAt?: string; expiresAt?: string; space: { id: string; name: string }; requestedBy: { id: string; displayName: string } };
-type ManagedUser = { id: string; username: string; email?: string; displayName: string; role: "USER" | "SYSTEM_ADMIN"; status: "ACTIVE" | "DISABLED"; quotaBytes: string; mustChangePassword?: boolean; passwordResetPending?: boolean; createdAt: string; updatedAt?: string; _count?: { ownedSpaces: number; memberships: number } };
+type ManagedUser = { id: string; username: string; email?: string; displayName: string; role: "USER" | "SYSTEM_ADMIN"; status: "ACTIVE" | "DISABLED"; quotaBytes: string; erpManaged?: boolean; mustChangePassword?: boolean; passwordResetPending?: boolean; createdAt: string; updatedAt?: string; _count?: { ownedSpaces: number; memberships: number } };
 type ManagedUserDetail = ManagedUser & {
   failedLoginCount: number;
   lockedUntil?: string;
@@ -283,19 +284,71 @@ export function PortalApp() {
   const [publicShares, setPublicShares] = useState<PublicShareItem[]>([]);
   const [memberOpen, setMemberOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [stepUpOpen, setStepUpOpen] = useState(false);
+  const [stepUpError, setStepUpError] = useState("");
+  const [stepUpTtlMinutes, setStepUpTtlMinutes] = useState<number | null>(null);
   const [createdShareUrl, setCreatedShareUrl] = useState("");
   const [resetCredential, setResetCredential] = useState<{ user: ManagedUser; resetToken: string; expiresAt: string } | null>(null);
   const [selectedFiles, setSelectedFiles] = useState<Set<string>>(new Set());
   const fileInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const pausedRef = useRef(new Set<string>());
+  const bootstrapStartedRef = useRef(false);
+  const accountEpochRef = useRef(0);
+  const stepUpPromiseRef = useRef<Promise<void> | null>(null);
+  const stepUpResolveRef = useRef<(() => void) | null>(null);
+  const stepUpRejectRef = useRef<((error: Error) => void) | null>(null);
 
-  const api = useCallback(async <T,>(path: string, init: RequestInit = {}) => {
+  const requestStepUp = useCallback(() => {
+    if (stepUpPromiseRef.current) return stepUpPromiseRef.current;
+    setStepUpError("");
+    setStepUpOpen(true);
+    stepUpPromiseRef.current = new Promise<void>((resolve, reject) => {
+      stepUpResolveRef.current = resolve;
+      stepUpRejectRef.current = reject;
+    });
+    return stepUpPromiseRef.current;
+  }, []);
+
+  const cancelStepUp = useCallback(() => {
+    const reject = stepUpRejectRef.current;
+    stepUpPromiseRef.current = null;
+    stepUpResolveRef.current = null;
+    stepUpRejectRef.current = null;
+    setStepUpOpen(false);
+    setStepUpError("");
+    reject?.(new Error("Yönetici doğrulaması iptal edildi."));
+  }, []);
+
+  const fetchWithStepUp = useCallback(async (path: string, init: RequestInit = {}) => {
+    const accountEpoch = accountEpochRef.current;
     const headers = new Headers(init.headers);
     if (csrf && init.method && !["GET", "HEAD"].includes(init.method)) headers.set(csrfHeader, csrf);
     if (init.body && !(init.body instanceof Blob) && !(init.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
-    return parseResponse<T>(await fetch(path, { ...init, headers, credentials: "include" }));
-  }, [csrf]);
+    const send = () => fetch(path, { ...init, headers, credentials: "include" });
+    const response = await send();
+    if (path !== "/api/auth/step-up" && response.status === 403) {
+      const payload = await response.clone().json().catch(() => ({})) as { error?: { code?: string; details?: { ttlMinutes?: unknown } } };
+      if (payload.error?.code === "STEP_UP_REQUIRED") {
+        const ttl = payload.error.details?.ttlMinutes;
+        setStepUpTtlMinutes(typeof ttl === "number" && Number.isInteger(ttl) && ttl > 0 && ttl <= 60 ? ttl : null);
+        await requestStepUp();
+        if (accountEpoch !== accountEpochRef.current) throw new Error("Oturum değişti; işlemi yeniden başlatın.");
+        return send(); // One retry only, and only after an explicit pre-action authentication challenge.
+      }
+    }
+    return response;
+  }, [csrf, requestStepUp]);
+
+  const api = useCallback(async <T,>(path: string, init: RequestInit = {}) => parseResponse<T>(await fetchWithStepUp(path, init)), [fetchWithStepUp]);
+
+  useEffect(() => () => {
+    accountEpochRef.current += 1;
+    stepUpRejectRef.current?.(new Error("Oturum kapandı; işlemi yeniden başlatın."));
+    stepUpPromiseRef.current = null;
+    stepUpResolveRef.current = null;
+    stepUpRejectRef.current = null;
+  }, []);
 
   const loadSpaces = useCallback(async () => {
     const items = await api<Space[]>("/api/spaces");
@@ -351,10 +404,19 @@ export function PortalApp() {
   }, [loadView]);
 
   useEffect(() => {
+    if (bootstrapStartedRef.current) return;
+    bootstrapStartedRef.current = true;
+    let erpLogin = false;
     void (async () => {
       try {
-        const currentUser = await parseResponse<User>(await fetch("/api/me", { credentials: "include" }));
-        const csrfResponse = await parseResponse<{ csrfToken: string }>(await fetch("/api/auth/csrf", { credentials: "include" }));
+        erpLogin = window.location.hash.startsWith("#erp-sso=");
+        const ticket = consumeErpSsoFragment(window.location, window.history);
+        const erpResult = ticket ? await parseResponse<{ user: User; csrfToken: string }>(await fetch("/api/auth/erp-sso", {
+          method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", redirect: "error",
+          body: JSON.stringify({ token: ticket }),
+        })) : null;
+        const currentUser = erpResult?.user ?? await parseResponse<User>(await fetch("/api/me", { credentials: "include" }));
+        const csrfResponse = erpResult ?? await parseResponse<{ csrfToken: string }>(await fetch("/api/auth/csrf", { credentials: "include" }));
         setUser(currentUser);
         setCsrf(csrfResponse.csrfToken);
         if (!currentUser.mustChangePassword) await loadPortalData();
@@ -366,7 +428,8 @@ export function PortalApp() {
       } catch (error) {
         const message = error instanceof Error ? error.message : "";
         const code = (error as Error & { code?: string }).code;
-        setConnectionError(code !== "UNAUTHORIZED" && !message.includes("Oturum"));
+        if (erpLogin) setAuthError(errorMessage(error, "ERP girişi tamamlanamadı. ERP kısayolunu yeniden açın."));
+        setConnectionError(!erpLogin && code !== "UNAUTHORIZED" && !message.includes("Oturum"));
       } finally {
         setBooting(false);
       }
@@ -489,11 +552,56 @@ export function PortalApp() {
   };
 
   const logout = async () => {
+    accountEpochRef.current += 1;
+    cancelStepUp();
     await api<void>("/api/auth/logout", { method: "POST" }).catch(() => undefined);
     resetAccountState();
     setUser(null);
     setCsrf("");
     setConnectionError(false);
+  };
+
+  const completeStepUp = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const formElement = event.currentTarget;
+    const pending = stepUpPromiseRef.current;
+    if (!pending) return;
+    const form = new FormData(formElement);
+    setStepUpError("");
+    setFormPending(formElement, true);
+    try {
+      await parseResponse(await fetch("/api/auth/step-up", {
+        method: "POST", headers: { "Content-Type": "application/json", [csrfHeader]: csrf }, credentials: "include",
+        body: JSON.stringify({ password: form.get("password") }),
+      }));
+      formElement.reset();
+      if (stepUpPromiseRef.current !== pending) return;
+      const resolve = stepUpResolveRef.current;
+      stepUpPromiseRef.current = null;
+      stepUpResolveRef.current = null;
+      stepUpRejectRef.current = null;
+      setStepUpOpen(false);
+      setStepUpError("");
+      resolve?.();
+    } catch (error) {
+      if (stepUpPromiseRef.current === pending) setStepUpError(errorMessage(error, "Yönetici doğrulaması tamamlanamadı."));
+    } finally {
+      setFormPending(formElement, false);
+    }
+  };
+
+  const exportAdminActivity = async () => {
+    try {
+      const response = await fetchWithStepUp("/api/admin/activity/export?limit=5000");
+      if (!response.ok) { await parseResponse(response); return; }
+      const href = URL.createObjectURL(await response.blob());
+      try {
+        const link = document.createElement("a");
+        link.href = href;
+        link.download = "filehub-denetim-kayitlari.csv";
+        link.click();
+      } finally { window.setTimeout(() => URL.revokeObjectURL(href), 1000); }
+    } catch (error) { showNotice("error", errorMessage(error, "Denetim kayıtları indirilemedi.")); }
   };
 
   const openSpace = async (space: Space) => {
@@ -895,6 +1003,7 @@ export function PortalApp() {
   };
 
   const resetManagedUserPassword = async (target: ManagedUser) => {
+    if (target.erpManaged) { showNotice("error", "ERP bağlantılı hesabın parolası ERP üzerinden yönetilir."); return; }
     if (!window.confirm(`${target.displayName} için 15 dakika geçerli, tek kullanımlık bir sıfırlama kodu üretilecek ve tüm açık oturumları kapatılacak. Devam edilsin mi?`)) return;
     try {
       const result = await api<{ resetToken: string; expiresAt: string }>(`/api/admin/users/${target.id}/password-reset`, { method: "POST" });
@@ -1221,7 +1330,7 @@ export function PortalApp() {
           </section>
         ) : activeView === "documents" ? <DocumentCenter api={api} spaces={spaces} settings={dmsSettings} search={search} notify={showNotice} onSpacesChanged={loadSpaces} onCatalogueChanged={loadPortalData} />
           : activeView === "intake" ? <IntakeCenter api={api} spaces={spaces} settings={dmsSettings} search={search} notify={showNotice} onSpacesChanged={loadSpaces} />
-          : activeView === "activity" ? <ActivityView items={activityItems} search={search} isAdmin={user.role === "SYSTEM_ADMIN"} hasMore={Boolean(activityCursor)} onRefresh={() => void loadView("activity")} onLoadMore={() => void loadMoreCentralActivity()} />
+          : activeView === "activity" ? <ActivityView items={activityItems} search={search} isAdmin={user.role === "SYSTEM_ADMIN"} hasMore={Boolean(activityCursor)} onRefresh={() => void loadView("activity")} onLoadMore={() => void loadMoreCentralActivity()} onExport={() => void exportAdminActivity()} />
           : activeView === "archives" ? <ArchivesView items={archiveItems} search={search} onRefresh={() => void loadView("archives")} onCancel={(item) => void cancelArchive(item)} />
             : activeView === "users" && user.role === "SYSTEM_ADMIN" ? <UsersView users={managedUsers} currentUserId={user.id} search={search} onCreate={() => setCreateUserOpen(true)} onInspect={(target) => void openManagedUserDetail(target)} onUpdate={updateManagedUser} onReset={resetManagedUserPassword} onDelete={safelyDeleteManagedUser} onRefresh={() => void loadView("users")} />
               : activeView === "system" && user.role === "SYSTEM_ADMIN" ? <SystemView status={systemStatus} onRefresh={() => void loadView("system")} />
@@ -1239,6 +1348,7 @@ export function PortalApp() {
       {managedUserDetail && <ManagedUserDetailModal detail={managedUserDetail} onClose={() => setManagedUserDetail(null)} onUpdate={updateManagedUser}/>}
       {fileAction && <FileActionModal action={fileAction} onClose={() => setFileAction(null)} onSubmit={applyFileAction} />}
       {helpOpen && <HelpModal onClose={() => setHelpOpen(false)} />}
+      {stepUpOpen && <StepUpModal onClose={cancelStepUp} onSubmit={completeStepUp} error={stepUpError} ttlMinutes={stepUpTtlMinutes} />}
       {(uploadOpen || uploads.length > 0) && <UploadPanel items={uploads} open={uploadOpen} onToggle={() => setUploadOpen((value) => !value)} onPause={pauseUpload} onResume={resumeUpload} onRecover={recoverUpload} onCancel={cancelUpload} />}
       {notice && <div className={`toast ${notice.kind}`} role={notice.kind === "error" ? "alert" : "status"}><span>{notice.message}</span><button onClick={() => setNotice(null)} aria-label="Bildirimi kapat"><X size={16}/></button></div>}
     </div>
@@ -1397,11 +1507,11 @@ function SpaceSettingsPanel({ space, ownerOptions, archiveEnabled, onSubmit, onT
   return <div className="space-panel-section"><div className="panel-heading"><div><span className="eyebrow">SAHİBE ÖZEL</span><h2>Ortak Alan Ayarları</h2><p>Bu değerleri yalnız alan sahibi değiştirebilir; her değişiklik denetim izine yazılır.</p></div></div><form className="space-settings-form" onSubmit={onSubmit}><label>Ortak alan adı<input name="name" required minLength={2} maxLength={120} defaultValue={space.name}/><small>Departman veya proje adını açık biçimde yazın.</small></label><label>Görünürlük<select name="visibility" defaultValue={space.visibility}><option value="PRIVATE">Özel — yalnız eklenen üyeler</option><option value="COMPANY_PUBLIC">Şirket içi — tüm aktif kullanıcılar görüntüler</option></select><small>Şirket içi alanlarda üye olmayanlar yalnız görüntüleme ve indirme yapar.</small></label><label className="span-two">Açıklama<textarea name="description" maxLength={500} defaultValue={space.description}/></label><label>Kota (GB)<input name="quotaGb" type="number" required min={1} max={50} step={1} defaultValue={Math.round(Number(space.quotaBytes) / 1024 ** 3)}/><small>Kota kullanılan miktarın altına indirilemez.</small></label><div className="settings-owner-card"><ShieldCheck size={21}/><span><strong>Alan sahibi</strong><small>{space.owner?.displayName ?? "—"} · Üyeleri ve alan ayarlarını yöneten tek kişi</small></span></div><div className="space-settings-actions"><button className="primary-button"><Check size={16}/>Değişiklikleri Kaydet</button></div></form><section className="ownership-transfer-card"><div><span className="eyebrow">KRİTİK İŞLEM</span><h3>Sahipliği Devret</h3><p>Yeni sahip üye ve alan ayarlarının tek yetkilisi olur. Mevcut sahip içerik yöneticisi olarak kalır.</p></div><div><select value={nextOwnerId} onChange={(event) => setNextOwnerId(event.target.value)} aria-label="Yeni alan sahibi"><option value="">Yeni sahip seçin</option>{uniqueOptions.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.displayName} · {candidate.email || candidate.username}</option>)}</select><button className="secondary-button danger-outline" disabled={!nextOwnerId} onClick={() => onTransfer(nextOwnerId)}>Sahipliği Devret</button></div></section><section className="ownership-transfer-card archive-space-card"><div><span className="eyebrow">UZUN SÜRELİ SAKLAMA</span><h3>ZIP Arşivi Oluştur</h3><p>Alan içeriği arka planda paketlenir. İlerleme, sonuç, indirme ve iptal işlemleri denetim izinde tutulur; hazır paket 7 gün saklanır.</p></div><div><button className="secondary-button" disabled={!archiveEnabled} onClick={onCreateArchive}><Archive size={16}/>{archiveEnabled ? "Arşiv İşi Başlat" : "Arşiv Politikası Kapalı"}</button></div></section><section className="ownership-transfer-card close-space-card"><div><span className="eyebrow">ALAN YAŞAM DÖNGÜSÜ</span><h3>Ortak Alanı Kapat</h3><p>Üyelerin erişimi durur; aktif paylaşım bağlantıları ve devam eden yüklemeler iptal edilir. Alan sahibi daha sonra yeniden açabilir.</p></div><div><button className="danger-button" onClick={onCloseSpace}><LockKeyhole size={16}/>Ortak Alanı Kapat</button></div></section></div>;
 }
 
-function ActivityView({ items, search, isAdmin, hasMore, onRefresh, onLoadMore }: { items: ActivityItem[]; search: string; isAdmin: boolean; hasMore: boolean; onRefresh: () => void; onLoadMore: () => void }) {
+function ActivityView({ items, search, isAdmin, hasMore, onRefresh, onLoadMore, onExport }: { items: ActivityItem[]; search: string; isAdmin: boolean; hasMore: boolean; onRefresh: () => void; onLoadMore: () => void; onExport: () => void }) {
   const [outcome, setOutcome] = useState<"ALL" | NonNullable<ActivityItem["outcome"]>>("ALL");
   const query = search.toLocaleLowerCase("tr-TR");
   const filtered = items.filter((item) => (outcome === "ALL" || (item.outcome ?? "SUCCESS") === outcome) && [activityLabels[item.action] ?? item.action, item.objectName, item.user?.displayName, item.space?.name].some((value) => value?.toLocaleLowerCase("tr-TR").includes(query)));
-  return <section className="content"><PageTitle eyebrow={isAdmin ? "YÖNETİM DENETİM İZİ" : "DENETİM İZİ"} title="Aktivite" description={isAdmin ? "Platformdaki yönetim, güvenlik ve ortak alan işlemlerinin değiştirilemez denetim kayıtları." : "Erişebildiğiniz alanlarda gerçekleşen son işlemler."} action={<div className="row-actions">{isAdmin && <button className="secondary-button" onClick={() => window.open("/api/admin/activity/export?limit=5000", "_blank")}><ArrowDownToLine size={16}/>CSV Dışa Aktar</button>}<button className="secondary-button" onClick={onRefresh}><RefreshCw size={16}/>Yenile</button></div>}/><div className="activity-filter-bar"><label>Sonuç<select value={outcome} onChange={(event) => setOutcome(event.target.value as typeof outcome)}><option value="ALL">Tüm sonuçlar</option><option value="SUCCESS">Başarılı</option><option value="DENIED">Reddedildi</option><option value="FAILED">Başarısız</option></select></label><span>{filtered.length} kayıt gösteriliyor</span></div><div className="panel-list">{filtered.map((item) => <article className="activity-row" key={item.id}><span className={`activity-icon ${item.outcome?.toLowerCase() ?? "success"}`}><Activity size={18}/></span><div><strong>{item.user?.displayName ?? "Sistem"} · {activityLabels[item.action] ?? item.action}</strong><p>{item.objectName || item.objectType}{item.space ? ` · ${item.space.name}` : ""}<span className={`audit-outcome ${item.outcome?.toLowerCase() ?? "success"}`}>{item.outcome === "FAILED" ? "Başarısız" : item.outcome === "DENIED" ? "Reddedildi" : "Başarılı"}</span></p></div><time>{formatDateTime(item.createdAt)}</time></article>)}{!filtered.length && <EmptyPanel icon={<Activity size={28}/>} title="Aktivite bulunamadı" text={search || outcome !== "ALL" ? "Arama veya sonuç filtrenize uygun kayıt yok." : "Henüz görüntülenecek bir işlem kaydı yok."}/>}</div>{hasMore && <div className="activity-load-more"><button className="secondary-button" onClick={onLoadMore}>Daha Eski Kayıtları Yükle</button></div>}</section>;
+  return <section className="content"><PageTitle eyebrow={isAdmin ? "YÖNETİM DENETİM İZİ" : "DENETİM İZİ"} title="Aktivite" description={isAdmin ? "Platformdaki yönetim, güvenlik ve ortak alan işlemlerinin değiştirilemez denetim kayıtları." : "Erişebildiğiniz alanlarda gerçekleşen son işlemler."} action={<div className="row-actions">{isAdmin && <button className="secondary-button" onClick={onExport}><ArrowDownToLine size={16}/>CSV Dışa Aktar</button>}<button className="secondary-button" onClick={onRefresh}><RefreshCw size={16}/>Yenile</button></div>}/><div className="activity-filter-bar"><label>Sonuç<select value={outcome} onChange={(event) => setOutcome(event.target.value as typeof outcome)}><option value="ALL">Tüm sonuçlar</option><option value="SUCCESS">Başarılı</option><option value="DENIED">Reddedildi</option><option value="FAILED">Başarısız</option></select></label><span>{filtered.length} kayıt gösteriliyor</span></div><div className="panel-list">{filtered.map((item) => <article className="activity-row" key={item.id}><span className={`activity-icon ${item.outcome?.toLowerCase() ?? "success"}`}><Activity size={18}/></span><div><strong>{item.user?.displayName ?? "Sistem"} · {activityLabels[item.action] ?? item.action}</strong><p>{item.objectName || item.objectType}{item.space ? ` · ${item.space.name}` : ""}<span className={`audit-outcome ${item.outcome?.toLowerCase() ?? "success"}`}>{item.outcome === "FAILED" ? "Başarısız" : item.outcome === "DENIED" ? "Reddedildi" : "Başarılı"}</span></p></div><time>{formatDateTime(item.createdAt)}</time></article>)}{!filtered.length && <EmptyPanel icon={<Activity size={28}/>} title="Aktivite bulunamadı" text={search || outcome !== "ALL" ? "Arama veya sonuç filtrenize uygun kayıt yok." : "Henüz görüntülenecek bir işlem kaydı yok."}/>}</div>{hasMore && <div className="activity-load-more"><button className="secondary-button" onClick={onLoadMore}>Daha Eski Kayıtları Yükle</button></div>}</section>;
 }
 
 function ArchivesView({ items, search, onRefresh, onCancel }: { items: ArchiveItem[]; search: string; onRefresh: () => void; onCancel: (item: ArchiveItem) => void }) {
@@ -1465,7 +1575,7 @@ function UsersView({ users, currentUserId, search, onCreate, onInspect, onUpdate
     <div className="management-summary" aria-label="Kullanıcı özeti"><span><b>{users.length}</b> toplam hesap</span><span><b>{users.filter((item) => item.status === "ACTIVE").length}</b> aktif</span><span><b>{users.filter((item) => item.role === "SYSTEM_ADMIN").length}</b> sistem yöneticisi</span><span><b>{users.filter((item) => item.passwordResetPending).length}</b> sıfırlama bekliyor</span></div>
     <div className="management-card">
       <div className="management-filters"><label>Rol<select value={roleFilter} onChange={(event) => { setRoleFilter(event.target.value as typeof roleFilter); setPage(1); }}><option value="ALL">Tüm roller</option><option value="USER">Kullanıcı</option><option value="SYSTEM_ADMIN">Sistem yöneticisi</option></select></label><label>Durum<select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value as typeof statusFilter); setPage(1); }}><option value="ALL">Tüm durumlar</option><option value="ACTIVE">Aktif</option><option value="DISABLED">Devre dışı</option></select></label><label>Sıralama<select value={sortBy} onChange={(event) => { setSortBy(event.target.value as typeof sortBy); setPage(1); }}><option value="name">Ada göre</option><option value="newest">En yeni</option><option value="oldest">En eski</option><option value="role">Role göre</option></select></label><span>{filtered.length} eşleşen hesap</span></div>
-      <div className="management-table-scroll"><table className="management-table users-table"><thead><tr><th>Kullanıcı</th><th>Rol</th><th>Durum</th><th>Alanlar</th><th>Oluşturulma</th><th>İşlem</th></tr></thead><tbody>{visible.map((item) => <tr key={item.id}><td><div className="table-user"><span className="avatar light">{initials(item.displayName)}</span><span><strong>{item.displayName}</strong><small>{item.email || item.username}{item.passwordResetPending ? " · Sıfırlama kodu bekleniyor" : item.mustChangePassword ? " · Parola değişimi bekleniyor" : ""}</small></span></div></td><td><StatusBadge value={item.role}/></td><td><StatusBadge value={item.status}/></td><td>{(item._count?.ownedSpaces ?? 0) + (item._count?.memberships ?? 0)}</td><td>{formatDate(item.createdAt)}</td><td><div className="row-actions user-actions"><button className="table-action" onClick={() => onInspect(item)}>Detay</button><button className="table-action" disabled={item.id === currentUserId || item.status !== "ACTIVE"} onClick={() => onReset(item)}>Parolayı sıfırla</button><button className="table-action" disabled={item.id === currentUserId} onClick={() => onUpdate(item, { role: item.role === "SYSTEM_ADMIN" ? "USER" : "SYSTEM_ADMIN" })}>{item.role === "SYSTEM_ADMIN" ? "Yetkiyi düşür" : "Sistem yöneticisi yap"}</button><button className={`table-action ${item.status === "ACTIVE" ? "danger-text" : ""}`} disabled={item.id === currentUserId} onClick={() => onUpdate(item, { status: item.status === "ACTIVE" ? "DISABLED" : "ACTIVE" })}>{item.status === "ACTIVE" ? "Devre dışı bırak" : "Etkinleştir"}</button><button className="table-action danger-text" disabled={item.id === currentUserId} onClick={() => onDelete(item)}>Güvenli sil</button></div></td></tr>)}</tbody></table></div>
+      <div className="management-table-scroll"><table className="management-table users-table"><thead><tr><th>Kullanıcı</th><th>Rol</th><th>Durum</th><th>Alanlar</th><th>Oluşturulma</th><th>İşlem</th></tr></thead><tbody>{visible.map((item) => <tr key={item.id}><td><div className="table-user"><span className="avatar light">{initials(item.displayName)}</span><span><strong>{item.displayName}</strong><small>{item.email || item.username}{item.erpManaged ? " · ERP hesabı" : ""}{item.passwordResetPending ? " · Sıfırlama kodu bekleniyor" : item.mustChangePassword ? " · Parola değişimi bekleniyor" : ""}</small></span></div></td><td><StatusBadge value={item.role}/></td><td><StatusBadge value={item.status}/></td><td>{(item._count?.ownedSpaces ?? 0) + (item._count?.memberships ?? 0)}</td><td>{formatDate(item.createdAt)}</td><td><div className="row-actions user-actions"><button className="table-action" onClick={() => onInspect(item)}>Detay</button><button className="table-action" disabled={item.erpManaged || item.id === currentUserId || item.status !== "ACTIVE"} title={item.erpManaged ? "Parola ERP üzerinden yönetilir" : undefined} onClick={() => onReset(item)}>Parolayı sıfırla</button><button className="table-action" disabled={item.id === currentUserId} onClick={() => onUpdate(item, { role: item.role === "SYSTEM_ADMIN" ? "USER" : "SYSTEM_ADMIN" })}>{item.role === "SYSTEM_ADMIN" ? "Yetkiyi düşür" : "Sistem yöneticisi yap"}</button><button className={`table-action ${item.status === "ACTIVE" ? "danger-text" : ""}`} disabled={item.id === currentUserId} onClick={() => onUpdate(item, { status: item.status === "ACTIVE" ? "DISABLED" : "ACTIVE" })}>{item.status === "ACTIVE" ? "Devre dışı bırak" : "Etkinleştir"}</button><button className="table-action danger-text" disabled={item.id === currentUserId} onClick={() => onDelete(item)}>Güvenli sil</button></div></td></tr>)}</tbody></table></div>
       {!visible.length && <EmptyPanel icon={<Users size={28}/>} title="Kullanıcı bulunamadı" text="Arama ve filtre kriterlerinizi değiştirin."/>}
       <div className="management-pagination"><span>{filtered.length ? `${(currentPage - 1) * pageSize + 1}–${Math.min(currentPage * pageSize, filtered.length)} / ${filtered.length}` : "0 sonuç"}</span><div><button className="secondary-button" disabled={currentPage <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>Önceki</button><b>{currentPage} / {pageCount}</b><button className="secondary-button" disabled={currentPage >= pageCount} onClick={() => setPage((value) => Math.min(pageCount, value + 1))}>Sonraki</button></div></div>
     </div>
@@ -1519,6 +1629,19 @@ function ServiceCard({ icon, name, value }: { icon: React.ReactNode; name: strin
 function CreateFolderModal({ onClose, onSubmit }: { onClose: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
   const dialogRef = useModalFocus<HTMLFormElement>(onClose);
   return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><form ref={dialogRef} className="modal compact-modal" role="dialog" aria-modal="true" aria-label="Klasör oluştur" onSubmit={onSubmit}><div className="modal-head"><div><span className="eyebrow">YENİ ÖĞE</span><h2>Klasör Oluştur</h2><p>Dosyaları düzenlemek için yeni bir klasör ekleyin.</p></div><button type="button" className="icon-button" onClick={onClose} aria-label="Pencereyi kapat"><X size={19}/></button></div><div className="modal-body"><label>Klasör adı<input name="name" required minLength={1} maxLength={255} placeholder="Örn. Sözleşmeler"/></label></div><div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose}>Vazgeç</button><button className="primary-button"><FolderPlus size={16}/>Oluştur</button></div></form></div>;
+}
+
+function StepUpModal({ onClose, onSubmit, error, ttlMinutes }: {
+  onClose: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void; error: string; ttlMinutes: number | null;
+}) {
+  const dialogRef = useModalFocus<HTMLFormElement>(onClose);
+  return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+    <form ref={dialogRef} className="modal compact-modal" role="dialog" aria-modal="true" aria-labelledby="step-up-title" onSubmit={onSubmit}>
+      <div className="modal-head"><div><span className="eyebrow">KRİTİK İŞLEM KORUMASI</span><h2 id="step-up-title">Yönetici Doğrulaması</h2><p>Devam etmek için kendi hesap parolanızı yeniden girin.</p></div><button type="button" className="icon-button" onClick={onClose} aria-label="Pencereyi kapat"><X size={19}/></button></div>
+      <div className="modal-body"><label>Mevcut parolanız<input name="password" type="password" required minLength={8} maxLength={256} autoComplete="current-password" aria-describedby="step-up-help"/></label>{error && <div className="form-error" role="alert">{error}</div>}<p id="step-up-help">Doğrulama yalnız bu oturumda{ttlMinutes ? ` ve en fazla ${ttlMinutes} dakika` : " kısa süreyle"} geçerlidir. ERP hesabınız bağlıysa ERP parolanızı kullanın. Parola tarayıcı depolamasına veya işlem loguna yazılmaz.</p></div>
+      <div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose}>Vazgeç</button><button className="primary-button"><LockKeyhole size={16}/>Doğrula ve Devam Et</button></div>
+    </form>
+  </div>;
 }
 
 function CreateUserModal({ defaultQuotaBytes, onClose, onSubmit }: { defaultQuotaBytes: string; onClose: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {

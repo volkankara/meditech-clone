@@ -37,7 +37,17 @@ Rollback kod release symlink'ini önceki SHA'ya döndürür. Veritabanı migrati
 
 5 Ekim salt okunur kontrolde Ubuntu 22.04.3 LTS, Node 22.23.2, PM2 7.0.3, PostgreSQL 16.14 UTF8, Nextcloud 34.0.2 ve aktif ClamAV servisi görüldü. `pg_trgm` ve `und-x-icu` mevcut. Canlı iki servis `/home/filehub/apps/file-hub-buray` altında eski standalone portal ve derlenmiş API kullanıyor; hazırlanmış üç süreçli şablon bu kurulumla aynı değildir. Bunlar servis envanteridir; gerçek DMS tarama/yükleme/kurtarma kabulünün yerine geçmez.
 
-Canlı checkout `b3e116f6d5898b5ace6e7e2836f8c610a3a3a628` üzerinde commitlenmemiş ERP/core değişiklikleri ve yerelde bulunmayan dokuz uygulanmış migration içerir. Yerel geliştirme bu değişiklikleri ezerek dağıtılamaz. Secret içermeyen kaynak kopyası ayrı yerel alana alınmıştır; ERP kimlik bağı, kullanıcı yaşam döngüsü, upload durumu ve migration checksum'ları karşılaştırılmalıdır. Canlı veritabanı/env değiştirilmemiş, servis yeniden başlatılmamıştır. Kullanıcı, kota ve audit politikalarını değiştiren eski bakım/sync script'leri bir yayın adımı değildir.
+Canlı checkout `b3e116f6d5898b5ace6e7e2836f8c610a3a3a628` üzerinde commitlenmemiş ERP/core değişiklikleri ve yerelde bulunmayan dokuz uygulanmış migration içerir. Yerel geliştirme bu değişiklikleri ezerek dağıtılamaz. Secret içermeyen kaynak kopyası ayrı yerel alana alınmıştır. Structure-only ERP köprüsü eski şema ve mevcut yerel zincirde kullanıcı/kota/oturum/migration geçmişini koruyan izole testlerden geçti; bütün eksik DMS migration'larıyla canlı başlangıç provası ayrıca gerekir. Canlı veritabanı/env değiştirilmemiş, servis yeniden başlatılmamıştır. Kullanıcı, kota ve audit politikalarını değiştiren eski bakım/sync script'leri bir yayın adımı değildir.
+
+Kullanıcı iki özel hesabın kendisine ait olduğunu bildirdi ve bu hesapların mevcut tam ortak-alan erişimi/log muafiyetinin korunmasını istedi. İstisnalar silinmez veya gizlice genel kurala dönüştürülmez. Legacy DB audit INSERT engeli yeni transaction'larla uyumlu hale getirilmeden bu hesapların sorunsuz ERP/DMS kullanımı kabul edilmiş sayılmaz. Diğer kullanıcıların rol/alan/DMS erişimi korunmalıdır.
+
+## ERP girişinin güvenli işletimi
+
+`ERP_AUTH_ENABLED=false` varsayılan kapalıdır. Canlıda kullanmak için mevcut ERP uç noktası ve secret yerinde korunarak açık opt-in gerekir; `ERP_API_URL` production'da HTTPS ve `ERP_SSO_SECRET` güçlü 32–512 karakter değer olmalıdır. Boş/örnek değer başlangıçta reddedilir; gerçek secret env veya secret yönetiminde kalır. `STEP_UP_TTL_MINUTES` varsayılan 15'tir. Yerel test fixture'ı canlı ERP hesabı değildir.
+
+Mevcut hesap ERP kullanıcı kimliği ve tenant kimliğiyle eşleşir; e-posta üzerinden kendiliğinden bağlama, hesap oluşturma, rol değiştirme veya kota yeniden atama yapılmaz. Bağlı hesap yerel parola fallback'i kullanmaz; parola ERP'de yönetilir. Kullanıcı yönetimine yalnız `erpManaged` gösterilir, ERP UUID'leri veya secret verilmez. SSO bileti kısa ömürlüdür; replay kaydı, profil, oturum ve audit transaction'ı birlikte commit olur. Giriş bileti frontend URL fragment'ından istekten önce kaldırılır; localStorage/sessionStorage'a yazılmaz veya sayfa yenilemesinde tekrar denenmez.
+
+Kritik production yönetim işlemleri geçerli oturum ve CSRF yanında yeniden parola doğrulaması ister. UI explicit `STEP_UP_REQUIRED` yanıtında bir doğrulama dialog'u açar; başarılı doğrulama sonrası yalnız bir kez yeniden gönderir. İptal/Escape mutation'ı tekrar etmez. Parola tarayıcı depolamasına/loga yazılmaz; bağlı hesapta ERP parolası doğrulanır. Gerçek ERP/MFA, reverse proxy/origin, mevcut özel hesap istisnaları ve session kabulü canlı geçiş öncesi zorunludur.
 
 ## Opsiyonel dış servislerin kapalı profili
 
