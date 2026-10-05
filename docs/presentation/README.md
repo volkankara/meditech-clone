@@ -1,5 +1,32 @@
 # FileHub belge yönetimi sunumu
 
+## İK ve demiryolu Teknik Ofis anlatımı
+
+Güncel sunum: [FileHub Belge Yönetimi, İK ve Teknik Ofis](../../artifacts/presentations/FileHub-Belge-Yonetimi-IK-ve-Teknik-Ofis-v3.pptx).
+
+Bu sürüm yönetim ve departman kullanıcıları için 32 slayt içerir. Yaklaşık 25–30 dakikalık anlatımın tamamlayıcı açıklamaları PowerPoint konuşmacı notlarındadır. İK eğitim katılım belgesi ve demiryolu hat kontrol raporu, bütün süreci basit örneklerle açıklar. Önceki sunum ayrı dosya olarak korunur.
+
+| Slaytlar | Konu |
+|---|---|
+| 1–5 | Günlük ihtiyaç, mevcut FileHub, ortak mimari ve belgenin nereden geldiği |
+| 6–10 | Merkez, arama, yeni yükleme, tür kataloğu ve dinamik alanlar |
+| 11–15 | Kabul, yönlendirme, belgeye özel görünüm ve alan erişimi ayrımı |
+| 16–23 | Kodlar, ilişkiler, iş akışı, iade, sürümler, geçmiş ve bildirimler |
+| 24–26 | Dosya depolaması, kurtarma, arşiv ve saklama sınırları |
+| 27–32 | İK ve Teknik Ofis yaşam döngüleri, kısa kullanım örnekleri ve değerlendirme |
+
+Erişim anlatımı şu ayrımları korur:
+
+- Belgeye özel izin veya uygun rol kapsamı, özel kabul alanının bütün üyelik haklarını açmaz. Belge odaklı görünüm yalnız yetkili kayıtları gösterir. Yükleme, yönlendirme ve kural yönetimi ayrıca yetki gerektirir.
+- Atama tek başına izin değildir. Kullanıcının uygun belge rolü, kapsamı ve gizlilik yetkisi de gerekir.
+- Şirkete açık alan yalnız onaylı belge yayın filtresi değildir. Genel/Birim içi seviyesindeki taslaklar mevcut yetki kapsamında görünebilir. İK ve hassas kabul çalışma alanları özel tutulur.
+- Nihai onay ilgili sürümü sabitler, belgeyi kendiliğinden bütün çalışanlara açmaz.
+- Bu sürüm fiziksel belge imhası yapmaz. AI ve Gmail ayrı, varsayılan kapalı seçeneklerdir. Canlıya geçiş ayrı yayın kabulüne bağlıdır.
+
+Yeni kaynak `build-ik-teknik-deck.mjs` dosyasıdır. Aşağıdaki yeniden üretim adımları aynı şekilde geçerlidir. Yeni builder için `FILEHUB_PRESENTATION_BUILD` özel build dizinini, `FILEHUB_PRESENTATION_SCREENS` ise güncel `assets/ik-teknik/` ekranlarını seçer. Önceki builder ve ekranlar önceki sunuma aittir.
+
+## Önceki sunum
+
 Bu sunum yönetim ve departman kullanıcıları için Belge Merkezi, Belge Kabul ve FileHub ortak belge yaşam döngüsünü anlatır. 24 slayt, konuşmacı notları ve ekran üzerinden anlatımla yaklaşık 20–25 dakikalık kullanım içindir.
 
 Teslim dosyası: [FileHub Belge Merkezi ve Kabul](../../artifacts/presentations/FileHub-Belge-Merkezi-ve-Kabul.pptx). Ayrıntılı anlatım PowerPoint konuşmacı notlarındadır. Metinler, tablolar ve süreç şemaları düzenlenebilir. Gerçek uygulama ekranları yalnız sentetik yerel kayıtlar içerir.
