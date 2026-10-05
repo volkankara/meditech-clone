@@ -8,30 +8,24 @@ Bu belge geliştirme/QA ortamı içindir. Kullanıcının talebi gereği deploy 
 |---|---|---|
 | Portal | `http://localhost:3002` | HTML `200`, güvenlik başlıkları |
 | API | `http://127.0.0.1:4100` | `/healthz` ve `/readyz` |
-| PostgreSQL | Docker `postgres` | `pg_isready`, Prisma sorgusu |
-| Nextcloud | `http://127.0.0.1:8080` | `/status.php`, WebDAV/OCS duman testi |
+| PostgreSQL | Gömülü yerel test kümesi, `127.0.0.1:5433` | Prisma sorgusu, migration kabulü |
+| Nextcloud test çifti | `http://127.0.0.1:8081` | `/status.php`, sentetik WebDAV/OCS |
 
-`/healthz` yalnız API prosesinin canlı olduğunu; `/readyz` PostgreSQL ve Nextcloud erişiminin birlikte hazır olduğunu bildirir. Hazır olma yanıtı bağlantı dizesi, kullanıcı adı veya hata gövdesi döndürmez.
+`/healthz` yalnız API prosesinin canlı olduğunu; `/readyz` PostgreSQL ve yapılandırılmış Nextcloud erişiminin birlikte hazır olduğunu bildirir. Test çifti üzerindeki readiness gerçek Nextcloud kabulü değildir. Hazır olma yanıtı bağlantı dizesi, kullanıcı adı veya hata gövdesi döndürmez.
 
 ## Günlük başlangıç ve kontrol
 
 ```bash
-docker compose up -d postgres nextcloud-db nextcloud
-npm run db:deploy
-npm run dev:api
-npm run dev
+npm run stack:local
 curl -fsS http://127.0.0.1:4100/readyz
 ```
 
-Doğrulama paketi:
+`stack:local`, migration ve yerel kullanıcı fixture'larını hazırlar; PostgreSQL, test storage, API, portal ve DMS worker süreçlerinin sahibidir. Varsayılan başlangıç yerel veriyi sıfırlamaz; `--reset` yalnız açıkça istenen test sıfırlaması içindir. QA kullanıcı/parolaları `.local/` altında tutulur, canlı kimlik değildir. Ctrl+C veya yakalanabilir kapanış sinyali sahip olunan süreçleri kapatır. Gerçek servis geliştirme alternatifi Docker compose dosyasını ve ayrı ortam değişkenlerini kullanabilir; bu alternatif otomatik QA yığını veya mevcut canlı kurulum ile aynı değildir.
+
+Tam yerel doğrulama paketi test veritabanı ve Nextcloud test çifti durumunu sıfırlar; açık yerel yığın varken çalıştırmayın:
 
 ```bash
-npm run db:validate
-npm run lint
-npm run build:api
-npm test
-npm run test:integration
-npm audit --omit=dev
+npm run check:local
 git diff --check
 ```
 
@@ -75,7 +69,7 @@ Mevcut günlük tam sunucu imajı yedeği kullanılacaktır. Sağlayıcıyla ger
 - **PostgreSQL kapalı:** `/readyz` `503`; mutasyon yapılmaz. Veritabanı döndüğünde API yeniden hazır olur.
 - **Nextcloud kapalı:** `/readyz` `503`; dosya işlemleri kullanıcıya eyleme dönük servis hatası verir. Secret veya Nextcloud ham yanıtı dönmez.
 - **Provisioning yarıda kaldı:** alan sahibinin listesinde “Kurulum hatası · yeniden dene” görünür. `/api/spaces/:id/reconcile` deterministik mount adını bulur veya oluşturur, grup/kotayı yeniden uygular ve sonucu audit'e yazar.
-- **Stale arşiv işi:** worker 30 dakikadan eski `PROCESSING` işini tekrar kuyruğa alır; hazır paket 7 gün sonra temizlenir.
+- **Stale arşiv işi:** 90 saniyelik lease, 20 saniyelik heartbeat ve 30 dakikalık toplam iş süresi kullanılır. Lease'i sona ermiş `PROCESSING` iş FAILED olur; körlemesine aynı hedefe yeniden yazılmaz. Journal kanıtlı nesneyi koşullu temizler, belirsiz PUT ve kanıtsız legacy paketi REVIEW_REQUIRED olarak korur. READY paket 7 gün sonunda önce indirmeye kapatılır; fiziksel temizlik bundan sonra yürür. [Dar operatör akışı](backup-and-archive.md) reservation ve teknik kanıtı elle silmeden incelemeyi sağlar.
 - **Stale upload:** istemci IndexedDB metadata'sından kullanıcıya ait oturumu duraklatılmış olarak yükler; aynı dosya adı/boyut/değiştirilme zamanı doğrulanmadan devam etmez.
 
 ## Release/no-release kapısı
