@@ -36,6 +36,15 @@ test("ERP compatibility: local30 and legacy16 expand without data rewrites, pres
   for (const profile of ["local30", "legacy16"] as const) await t.test(profile, async () => withSchema(async (db, url) => {
     for (const name of profile === "local30" ? local30 : common7) await execute(url, `prisma/migrations/${name}/migration.sql`);
     if (profile === "legacy16") for (const item of manifest.migrations) await execute(url, `deploy/legacy-migrations/${item.name}/migration.sql`);
+    // db execute deliberately does not own Prisma history. Model the original applied
+    // ledger so the bridge proves it neither rewrites checksums nor drops legacy rows.
+    await db.$executeRawUnsafe('CREATE TABLE "_prisma_migrations" ("id" VARCHAR(36) PRIMARY KEY, "checksum" VARCHAR(64) NOT NULL, "finished_at" TIMESTAMPTZ, "migration_name" VARCHAR(255) NOT NULL, "logs" TEXT, "rolled_back_at" TIMESTAMPTZ, "started_at" TIMESTAMPTZ NOT NULL DEFAULT now(), "applied_steps_count" INTEGER NOT NULL DEFAULT 0)');
+    const historyFiles = profile === "local30" ? local30.map((name) => ({ name, file: `prisma/migrations/${name}/migration.sql` })) : [...common7.map((name) => ({ name, file: `prisma/migrations/${name}/migration.sql` })), ...manifest.migrations.map(({ name }) => ({ name, file: `deploy/legacy-migrations/${name}/migration.sql` }))];
+    for (const entry of historyFiles) {
+      const checksum = createHash("sha256").update(await readFile(entry.file)).digest("hex");
+      await db.$executeRaw`INSERT INTO "_prisma_migrations" ("id", "checksum", "migration_name", "started_at", "finished_at", "applied_steps_count") VALUES (${randomUUID()}, ${checksum}, ${entry.name}, '2020-01-02'::timestamptz, '2020-01-03'::timestamptz, 1)`;
+    }
+    const history = await db.$queryRaw`SELECT * FROM "_prisma_migrations" ORDER BY "migration_name"`;
     const id = randomUUID(), deletedId = randomUUID(), spaceId = randomUUID(), sessionId = randomUUID(), uploadId = randomUUID(), auditId = randomUUID();
     await db.$executeRaw`INSERT INTO "User" ("id", "username", "email", "displayName", "passwordHash", "status", "updatedAt", "nextcloudUserId") VALUES (${id}::uuid, ${`fixture.${id}`}, 'fixture@example.test', 'Migration fixture', 'not-an-authenticating-hash', 'ACTIVE', '2020-01-02'::timestamp, 'preserved-nextcloud-fixture')`;
     await db.$executeRaw`INSERT INTO "User" ("id", "username", "email", "displayName", "passwordHash", "status", "updatedAt", "nextcloudUserId") VALUES (${deletedId}::uuid, ${`disabled.${deletedId}`}, 'disabled@example.test', 'Old fixture (Silindi)', 'not-an-authenticating-hash', 'DISABLED', '2020-01-03'::timestamp, 'preserved-disabled-nextcloud')`;
@@ -55,11 +64,13 @@ test("ERP compatibility: local30 and legacy16 expand without data rewrites, pres
     const audits = await db.$queryRaw`SELECT * FROM "ActivityLog"`;
     const grants = profile === "legacy16" ? await db.$queryRaw`SELECT * FROM "ErpSsoGrant"` : [];
     const policyTriggers = await db.$queryRaw`SELECT tgname, pg_get_triggerdef(oid) AS definition FROM pg_trigger WHERE tgrelid IN ('"User"'::regclass, '"ActivityLog"'::regclass) AND NOT tgisinternal ORDER BY tgname`;
+    const policyFunctions = await db.$queryRaw`SELECT proname, pg_get_functiondef(oid) AS definition FROM pg_proc WHERE oid IN (SELECT tgfoid FROM pg_trigger WHERE tgrelid IN ('"User"'::regclass, '"ActivityLog"'::regclass) AND NOT tgisinternal) ORDER BY proname`;
     const policyConstraints = await db.$queryRaw`SELECT conname, pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conrelid = '"User"'::regclass AND contype = 'c' ORDER BY conname`;
     const existingMapping = profile === "legacy16" ? await db.$queryRaw`SELECT "id", "erpUserId", "erpTenantId", "deletedAt" FROM "User" ORDER BY "id"` : null;
     const existingStrategy = profile === "legacy16" ? await db.$queryRaw`SELECT "id", "conflictStrategy" FROM "UploadSession"` : null;
     await execute(url, `prisma/migrations/${bridge}/migration.sql`);
     await execute(url, `prisma/migrations/${bridge}/migration.sql`); // Duplicate-safe replay proves existing structures are checked, not recreated.
+    assert.deepEqual(await db.$queryRaw`SELECT * FROM "_prisma_migrations" ORDER BY "migration_name"`, history, "Every original applied migration row and checksum is retained");
     assert.deepEqual(await db.$queryRaw`SELECT "id", "username", "email", "displayName", "passwordHash", "status", "role", "quotaBytes", "nextcloudUserId", "updatedAt" FROM "User" ORDER BY "id"`, users);
     assert.deepEqual(await db.$queryRaw`SELECT "id", "userId", "tokenHash", "csrfTokenHash", "expiresAt", "revokedAt" FROM "Session"`, sessions);
     assert.deepEqual(await db.$queryRaw`SELECT "id", "status", "fileSize", "uploadedBytes", "targetPath", "fingerprint" FROM "UploadSession"`, uploads);
@@ -67,6 +78,7 @@ test("ERP compatibility: local30 and legacy16 expand without data rewrites, pres
     assert.deepEqual(await db.$queryRaw`SELECT * FROM "ActivityLog"`, audits);
     assert.deepEqual(await db.$queryRaw`SELECT * FROM "ErpSsoGrant"`, grants);
     assert.deepEqual(await db.$queryRaw`SELECT tgname, pg_get_triggerdef(oid) AS definition FROM pg_trigger WHERE tgrelid IN ('"User"'::regclass, '"ActivityLog"'::regclass) AND NOT tgisinternal ORDER BY tgname`, policyTriggers, "Named-admin and audit-exclusion trigger definitions are unchanged");
+    assert.deepEqual(await db.$queryRaw`SELECT proname, pg_get_functiondef(oid) AS definition FROM pg_proc WHERE oid IN (SELECT tgfoid FROM pg_trigger WHERE tgrelid IN ('"User"'::regclass, '"ActivityLog"'::regclass) AND NOT tgisinternal) ORDER BY proname`, policyFunctions, "Named-admin and audit-exclusion function bodies are unchanged");
     assert.deepEqual(await db.$queryRaw`SELECT conname, pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conrelid = '"User"'::regclass AND contype = 'c' ORDER BY conname`, policyConstraints, "Existing named-admin constraints are unchanged");
     if (profile === "legacy16") {
       assert.deepEqual(await db.$queryRaw`SELECT "id", "erpUserId", "erpTenantId", "deletedAt" FROM "User" ORDER BY "id"`, existingMapping);
