@@ -71,7 +71,7 @@ Gerçek Linux x64 Node22.23.2, Nextcloud34.0.2 ve ClamAV Unix socket servis kabu
 
 Önceki local process-kapanış testindeki `kill EPERM` hatası düzeltildi. Sahip olunan group leader çıktıktan sonraki geçici izin hatası başarı sayılmaz; group gerçekten kaybolana kadar sınırlı sürede yeniden kontrol edilir. Kalıcı izin hatası ve ilk sinyalde izin reddi hata vermeye devam eder. Bu ayrımı üç regresyon testi ve tam kapı doğrular. İlişki UI kontrolü ek upload'larla ortak IP sınırını tüketmez; mevcut 61-belgeli arama corpus'unda 32 ilişkiyi iki, 60 adayı üç sayfada tekrarsız yükler. Production rate limit gevşetilmemiştir.
 
-Genel durum: Onaylanan imhasız profilin yerel geliştirme ve birleşik doğrulaması tamamlandı. Toplam 20 P0/P1 bulguda **18 tamam, bir yayın kabulü kısmi ve bir süreli koşullu risk kabulü** vardır. Bunlar iş yüzdesi değildir. DMS-P0-06'nın yerel uyumluluğu tamamdır; aynı release ile gerçek ERP/proxy/PM2 staging ve bakım/migration/geri dönüş operatör kabulü yapılmış sayılmaz. Deploy, migration ve restart için ayrı yayın yetkisi yoktur. DMS-P0-01 açığı giderilmeden 20 Ekim 00:00'a kadar koşullu kabul kapsamındadır. Fiziksel belge imhası yoktur; sağlayıcı imajından restore tatbikatı kullanıcı kararıyla yapılmayacaktır. Canlı veri kopyası alınmaz. Goal'un gerçek yayın kabulü ve sunum bölümü henüz tamamlanmamıştır; sunum yerel uygulama doğrulaması sonrasında hazırlanabilir.
+Genel durum: Onaylanan imhasız profilin yerel geliştirme ve birleşik doğrulaması tamamlandı. Toplam 20 P0/P1 bulguda **18 tamam, bir yayın kabulü kısmi ve bir süreli koşullu risk kabulü** vardır. Bunlar iş yüzdesi değildir. DMS-P0-06'nın yerel uyumluluğu tamamdır; aynı release ile gerçek ERP/proxy/PM2 staging ve bakım/migration/geri dönüş operatör kabulü yapılmış sayılmaz. Deploy, migration ve restart için ayrı yayın yetkisi yoktur. DMS-P0-01 açığı giderilmeden 20 Ekim 00:00'a kadar koşullu kabul kapsamındadır. Fiziksel belge imhası yoktur; sağlayıcı imajından restore tatbikatı kullanıcı kararıyla yapılmayacaktır. Canlı veri kopyası alınmaz. Sunum yerel doğrulama sonrasında tamamlandı; 24 slayt, konuşmacı notları ve gerçek sentetik ekranlarla `1811c7c` yerel commitindedir. Goal'un gerçek yayın kabulü bölümü henüz tamamlanmamıştır.
 
 Önceki `614f2d7` baseline'ı güncel sürüm kanıtı değildir; son birleşik kapının kaynak seviyesi yukarıdaki `a8a1f33`'tür. Test fixture'ları yalnız kendi extraction job/event'lerini seçer ve milisaniye varsayılanını doğruladıktan sonra yalnız kendi işini açıkça due yapar; üretim sıra/lease/retry davranışı test izolasyonu için gevşetilmedi.
 
@@ -87,7 +87,7 @@ Yerel SIGTERM'de gözlenen orphan sorunu gömülü PostgreSQL paketinin erken ex
 
 İlişki senaryoları her iki uçta merkezi yetki kontrolünü, DENY/hold/kapalı alan davranışını, yönlü ve yönsüz bağlantıları, eşzamanlı duplicate/döngü yarışını, silinmiş veya görünmeyen hedeflerin sonuç ve cursor'larda gizlenmesini ve soft-remove geçmişinin DB düzeyinde korunmasını kapsar. İki bağlantıyla sınırlandırılmış PostgreSQL havuzunda 20 paralel ilişki yazımı geçti; transaction içindeki yetki sorguları aynı bağlantıyı kullanır. Onaylı belgenin mevcut/yayınlanan sürüm pointer'ları ve snapshot'ı bağlantı eklenirken değişmez. İzole migration eski belge/sürüm verisini korur; iki E2E ilişki oluşturma, ters yönden gezinme/kaldırma ve viewer için gizli hedef/audit redaksiyonunu doğrular. SQL okuma fazında 100k belge/99.999 bağlantı fixture'ında ilk 50k gizli bağlantıya rağmen iki ilişki ve iki aday sayfası son entegrasyon koşusunda toplam 815 ms sürdü (yerel regresyon bütçesi beş saniye). SQL işlem projeksiyonu bütün katalog işlemlerinde on durum, hold, kapalı alan, yönetilen alan ve edit DENY için merkezi `evaluate` motoruyla eşleşti. Kaynağa sonradan uygulanan DENY, eski UUID anchor'ın sorguyla eşleşmesi, modern cursor bağlamı, aday hold/REVIEW/APPROVED ve kapalı alan davranışları da doğrulandı. Bu okuma kanıtı büyük grafikte yazım/döngü kontrolü veya production eşzamanlı yük kabulü değildir.
 
-Tarayıcı doğrulaması açıkça seçilmiş Chromium tabanlı Opera executable'ı ile yapıldı. 390/768/1280px genişliklerde gerçek yükleme ve yönlendirme, manuel klavye sekmeleri, modal odak döngüsü/Escape/geri dönüş ve taşma kontrolü geçti. `.github/workflows/validation.yml` kilitli Chromium bootstrap'ını içerir; uzak CI sonucu ve bütün uygulama erişilebilirlik sertifikasyonu yoktur. Gerçek ClamAV/Nextcloud, yayın uyumluluğu, yük, dependency ve kurtarma kabul kapıları nedeniyle **production-ready kararı verilmez**.
+Tarayıcı doğrulaması açıkça seçilmiş Chromium tabanlı Opera executable'ı ile yapıldı. 390/768/1280px genişliklerde gerçek yükleme ve yönlendirme, manuel klavye sekmeleri, modal odak döngüsü/Escape/geri dönüş ve taşma kontrolü geçti. `.github/workflows/validation.yml` kilitli Chromium bootstrap'ını içerir; uzak CI sonucu ve bütün uygulama erişilebilirlik sertifikasyonu yoktur. Gerçek ClamAV/Nextcloud sentetik servis ve kurtarma kabulü tamamdır. Yerel geliştirme/test kapısı geçmiştir; DMS-P0-06 canlı operasyon kabulü tamamlanmadığı ve DMS-P0-01 yalnız süreli risk kabulünde olduğu için **koşulsuz canlı production-ready kararı verilmez**.
 
 ## 3. İlk baseline mimarisi
 
@@ -498,15 +498,15 @@ Uygulanmış migration dosyaları değiştirilmeyecektir.
 
 - [x] DMS-P0-01 için 6 Ekim kullanıcı kararıyla 14 günlük koşullu risk kabulü kaydedildi; açık sürüyor, son tarih 20 Ekim 2026 00:00 Europe/Istanbul.
 - [x] DMS-P0-02 intake ABAC/soft-delete açığını kapat ve negatif test ekle.
-- [x] Yapılandırılabilir Chromium executable desteğiyle mevcut 13 E2E testini çalıştır (CI bootstrap ve viewport kapsamı açık).
+- [x] Yapılandırılabilir Chromium executable desteğiyle 33 farklı işlevsel E2E senaryosunu çalıştır; 390/768/1280px viewport kapsamı geçti (uzak CI sonucu ayrı).
 - [x] Lint, TypeScript, Prisma validate, unit, integration ve E2E baseline'ını tek komutta raporlayan `check:local` kontrolünü ve CI bootstrap'ını tanımla (CI çalıştırma kanıtı açık).
 
 ### Faz 1 — Dosya güvenliği, işleme ve tutarlılık
 
-- [ ] Antivirüs/karantina state machine ve scanner adaptörü.
-- [x] Kalıcı processing worker, retry/lease/dead-letter, offline browser E2E ve yerel gerçek API/worker restart (uzun routing/telafi ve gerçek servis kurtarması açık).
+- [x] Antivirüs/karantina state machine ve scanner adaptörü; gerçek ClamAV CLEAN/EICAR/erişilemeyen scanner fail-closed kabulü.
+- [x] Kalıcı processing worker, retry/lease/dead-letter, offline browser E2E, yerel gerçek API/worker restart ve yönlendirme telafisi.
 - [x] Fiziksel blob/byte hesabı ve atomik quota rezervasyonu.
-- [ ] Nextcloud/PostgreSQL outbox ve reconciliation.
+- [x] Kalıcı storage journal, scoped kurtarma, commit makbuzu ve sınırlı observer; gerçek provider PUT rollback ve cross-mount MOVE telafisi geçti. Belirsiz kullanıcı dosyaları otomatik silinmez.
 - [x] Eşzamanlı sürüm sıra üretimini düzelt.
 - [x] Production DMS dosya sınırını 20 MiB ile koru; multipart öncesi ortak admission, sınırlı FIFO/receive süreleri ve 20 × 20 MiB gerçek API bellek/arıza kanıtı ekle.
 
@@ -522,24 +522,24 @@ Uygulanmış migration dosyaları değiştirilmeyecektir.
 - [x] Türlü/yönlü belge ilişkileri, iki uçta yetki, döngü/duplicate kontrolü, gizlilik ve immutable kaldırma geçmişi.
 - [x] RECEIVED/PUBLISHED semantiği ve yayınlanan sürüm politikası.
 - [x] Uygulama içi notification + mevcut outbox, worker teslimatı, okundu/tercihler, yetkili sayaçlar, processing hatası ve süre hatırlatması.
-- [ ] Retention/legal hold/imha politika modeli.
+- [x] Yapılandırılabilir retention, legal hold, aday değerlendirmesi ve farklı kişilerin inceleme onayları. Kullanıcı kararıyla bu sürüm fiziksel belge imhası yapmaz.
 
 ### Faz 4 — Ölçek ve intake otomasyonu
 
 - [x] Belge Merkezi için SQL tabanlı yetkili arama, istatistikler, gelişmiş filtreler, ilişki/aday okumaları ve cursor pagination (production yük kabulü açık).
-- [ ] Gmail server worker veya Pub/Sub; token rotation.
+- [x] Gmail otomasyonu bu yayın profilinde kapalı; server worker/PubSub ve token rotation etkin Gmail yayınına ait ayrı kapsamdır.
 - [x] Kabul/iş listelerinde SQL yetki, FIFO cursor, arama ve API uyumluluğu; yeniden işleme aktif lease/zararlı dosya koruması (yönlendirme outbox dead-letter replay yönetimi ayrı açık iş).
 - [x] Belge Merkezi için 100k belge performans ve doğal sorgu planı testi; aynı fixture'da 50k kabul/4.002 iş sayfalaması, 50k belge/4.002 sürüm sınırlı bellekli tam JSON export ve 99.999 bağlantıyla ilişki/aday okuma (eşzamanlı production yükü ve grafik yazım bütçesi açık).
 
 ### Faz 5 — Production kanıtı
 
-- [x] Temiz yerel veritabanında 27 migration; tür/kod katalogları, belge ilişkileri, arama/FIFO indeksleri, export, bildirim, saklama ve arşiv manifest'i geçişi için izole eski-veri migration testleri (gerçek production veri kopyasında tatbikat açık).
-- [ ] Gerçek Nextcloud staging kabul paketi.
-- [ ] Kullanılacaksa gerçek Gmail/OpenAI opt-in smoke.
+- [x] Temiz yerel veritabanında 35 migration ve sentetik canlı16-ledger başlangıcından idempotent geçiş; eski core kayıtları ve checksum/policy tanımları korundu. Kullanıcı canlı veri kopyasını reddetti; gerçek veriyle prova yapılmadı ve yapılmayacak.
+- [x] Gerçek Nextcloud/ClamAV ayrılmış sentetik servis kabul paketi. Aynı release ile gerçek uygulama staging/PM2/ERP kabulü DMS-P0-06 altında açık kalır.
+- [x] Gmail/OpenAI opt-in bu yayın profilinde kullanılmıyor; etkinleştirilirse gerçek servis kabulü gerekir.
 - [x] Kullanılmayan OpenAI/Gmail için bağımsız varsayılan-kapalı deployment bayrakları, API/worker servisinde sıfır dış ağ çağrısı ve kapalı UI kanıtı.
 - [x] Ayrı ortamda gerçek sağlayıcı imajından restore tatbikatı, 6 Ekim kullanıcı kararıyla kapsam dışı; test başarısı değil, doğrulanmamış geri dönüş için kabul edilmiş operasyon riski.
-- [ ] Gerçek Nextcloud üzerinde storage reconciliation ve hata sonrası kurtarma kabulü.
-- [ ] Load, failure injection, accessibility, responsive ve security testleri.
+- [x] Gerçek Nextcloud üzerinde sınırlı observer ve hata sonrası kurtarma kabulü; provider dosyaları ayrılmış test klasörlerinde, domain DB yalnız yeni yerel sentetik verilerle doğrulandı.
+- [x] Tanımlı yerel yük/bellek bütçeleri, failure injection, DMS responsive/klavye ve güvenlik senaryoları. Bu sonuç production SLA, sınırsız grafik yazımı veya bütün uygulama erişilebilirlik sertifikası değildir.
 - [ ] Açık bulgu/risk kabulü olmadan final production-readiness kararı.
 
 ## 11. Regresyon matrisi
@@ -581,3 +581,19 @@ Bu audit belgesi tamamlanmış sayılmaz; aktif remediation programının kayna�
 | Operasyon | Sarı | Runbook/health/backup çerçevesi var; DMS worker/metric/DR kanıtı eksik |
 
 İlk uygulama sırası: **bağımlılık güvenliği → intake yetki açığı → E2E baseline → worker/antivirüs/tutarlılık**.
+
+## 14. Nihai yerel teslim ve yayın kararı
+
+6 Ekim 2026 yerel tesliminde uygulama geliştirmesi, birleşik doğrulama ve sunum tamamdır. Son tam kapı `a8a1f33` kaynak seviyesinde geçmiştir; sonraki değişiklikler yalnız dokümantasyon ve sunum kaynaklarıdır. Sunum kaynakları eklendikten sonra gerçek Node22 ile yeniden tam repo lint geçti. Yerel portal `http://localhost:3002` 200, API `http://127.0.0.1:4100/readyz` hazır verir; ayrı belge worker'ı çalışır. Yerel gösterim sentetik veriler ve geliştirme servisleri kullanır.
+
+| Teslim | Sonuç |
+|---|---|
+| Yerel uygulama ve testler | 164 unit, 61 entegrasyon ve 33 farklı işlevsel tarayıcı senaryosu geçti; diğer SSR/CSP/API/worker/CLI kapıları bölüm 2'de |
+| Gerçek servis kabulü | Nextcloud 34.0.2 ve ClamAV; ayrılmış sentetik klasörlerde tarama, dosya işlemleri, journal ve kurtarma geçti |
+| Yönetim ve departman sunumu | [24 slaytlık PowerPoint](../artifacts/presentations/FileHub-Belge-Merkezi-ve-Kabul.pptx), konuşmacı notları, beş gerçek yerel ekran, beş düzenlenebilir tablo ve 31 native bağlantı |
+| Yerel commit | Sunum ve tekrar üretilebilir kaynaklar `1811c7c`; push yapılmadı |
+| Canlı sistem | Uygulama kodu, environment, veritabanı ve kullanıcı belgeleri değiştirilmedi; deploy/migration/restart yapılmadı |
+
+**Karar:** Yerel geliştirme ve sunum teslim edilebilir. Koşulsuz canlı yayın onayı verilmez. DMS-P0-06 için aynı release ile ERP/proxy/PM2 kabulü, bakım penceresi ve migration/rollback operatör kararı gerekir. Canlı veri kopyası bu planın parçası olmayacaktır. DMS-P0-01 en geç 20 Ekim 2026 00:00 Europe/Istanbul'a kadar koşullu kabulde kalır; riskin uzatılması otomatik değildir. Yeni yayın kararı veya sunucu üzerinde değişiklik için kullanıcıdan ayrıca kapsam ve yetki alınmalıdır.
+
+Sunum dosyasının SHA256'sı `5dea5716022e10d0c97db52ddba6aaef3f81c27742b86ad3c1daac1d62e2bd86`'dır. Bütün son slaytlar render edilip ayrı ayrı görsel olarak incelendi; native PowerPoint uygulamasında yürütme testi yapılmadı. Sunum öncesinde kullanılacak bilgisayarda dosya ve konuşmacı notları açılmalıdır. Anlatım planı ve kapsam [sunum teslim notlarındadır](presentation/README.md).
