@@ -27,6 +27,8 @@ const envSchema = z.object({
   STORAGE_BLOCK_PERCENT: z.coerce.number().int().min(1).max(100).default(95),
   ARCHIVE_ENABLED: booleanString.default(true),
   ARCHIVE_MAX_SIZE_BYTES: z.coerce.number().int().positive().default(20 * 1024 ** 3),
+  // Only an explicit operator capacity may replace an unavailable/unlimited provider quota.
+  ARCHIVE_SERVICE_CAPACITY_BYTES: z.preprocess((value) => value === "" ? undefined : value, z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional()),
   PUBLIC_APP_URL: z.string().url(),
   TRUST_PROXY: booleanString.default(false),
   // IP başına hız sınırları; yerel test yığını yüksek değerler verir, üretimde varsayılanlar korunur.

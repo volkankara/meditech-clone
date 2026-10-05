@@ -33,6 +33,13 @@ test("API shutdown deadline defaults to 25 seconds and accepts only bounded valu
   for (const value of ["999", "120001", "-1", "invalid"]) assert.throws(() => loadConfig({ ...baseEnv, SHUTDOWN_TIMEOUT_MS: value }), /SHUTDOWN_TIMEOUT_MS/);
 });
 
+test("archive service capacity is never guessed and accepts only explicit safe byte limits", () => {
+  assert.equal(loadConfig(baseEnv).ARCHIVE_SERVICE_CAPACITY_BYTES, undefined);
+  assert.equal(loadConfig({ ...baseEnv, ARCHIVE_SERVICE_CAPACITY_BYTES: "" }).ARCHIVE_SERVICE_CAPACITY_BYTES, undefined);
+  assert.equal(loadConfig({ ...baseEnv, ARCHIVE_SERVICE_CAPACITY_BYTES: "104857600" }).ARCHIVE_SERVICE_CAPACITY_BYTES, 104857600);
+  for (const value of ["0", "-1", "3.5", "invalid", "9007199254740992"]) assert.throws(() => loadConfig({ ...baseEnv, ARCHIVE_SERVICE_CAPACITY_BYTES: value }), /ARCHIVE_SERVICE_CAPACITY_BYTES/);
+});
+
 test("boş opsiyonel Nextcloud yönetici bilgilerini tanımsız kabul eder", () => {
   const config = loadConfig(baseEnv);
   assert.equal(config.NEXTCLOUD_ADMIN_USER, undefined);
