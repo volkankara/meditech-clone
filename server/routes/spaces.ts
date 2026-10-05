@@ -7,7 +7,8 @@ import { prisma } from "../lib/prisma.js";
 import type { NextcloudClient } from "../nextcloud/client.js";
 import { getSpaceAccess, requireSpaceOwner } from "../services/access.js";
 import { writeAudit } from "../services/audit.js";
-import { getEffectiveSystemSettings } from "../services/settings.js";
+import { ensurePersonalSpace } from "../services/intake.js";
+import { assertSpaceAllowance, getSpaceAllowance, provisionSpace, reconcileSpace, serializeSpaceAccess } from "../services/spaces.js";
 import { requireAuth, requireCsrf } from "../services/auth.js";
 
 const spaceParams = z.object({ id: z.string().uuid() });
@@ -19,7 +20,7 @@ const createSpaceSchema = z.object({
 }).strict();
 const addMemberSchema = z.object({
   userId: z.string().uuid(),
-  role: z.enum(["VIEWER", "CONTRIBUTOR", "EDITOR", "MANAGER", "CUSTOM"]),
+  role: z.enum(["VIEWER", "CONTRIBUTOR", "EDITOR", "REVIEWER", "MANAGER", "CUSTOM"]),
   permissions: z.number().int().min(0).max(RolePermissions.MANAGER).optional(),
 }).strict();
 const updateMemberSchema = addMemberSchema.omit({ userId: true });
@@ -46,15 +47,6 @@ function serializeSpace<T extends { quotaBytes: bigint; usedBytes: bigint }>(spa
   return { ...space, quotaBytes: space.quotaBytes.toString(), usedBytes: space.usedBytes.toString() };
 }
 
-function mountPointFor(name: string, id: string): string {
-  const normalized = Array.from(name.normalize("NFKC"))
-    .map((character) => character === "/" || character === "\\" || character.charCodeAt(0) <= 31 ? " " : character)
-    .join("")
-    .replace(/\s+/g, " ")
-    .trim();
-  return `${normalized.slice(0, 90)} — ${id.slice(0, 8)}`;
-}
-
 function permissionsFor(body: z.infer<typeof updateMemberSchema>): number {
   const permissions = body.role === "CUSTOM" ? (body.permissions ?? 0) : RolePermissions[body.role];
   if (!hasPermission(permissions, Permission.VIEW)) {
@@ -75,60 +67,24 @@ export async function spaceRoutes(app: FastifyInstance, config: AppConfig, nextc
           { provisioningStatus: "ACTIVE", closedAt: null, members: { some: { userId: auth.userId } } },
         ],
       },
-      include: { _count: { select: { members: true } }, owner: { select: { displayName: true } } },
+      include: { _count: { select: { members: true } }, owner: { select: { displayName: true } }, members: { where: { userId: auth.userId }, select: { permissions: true } } },
       orderBy: { updatedAt: "desc" },
     });
-    return spaces.map((space) => serializeSpace(space));
+    // Belge Merkezi ve yükleme ekranları, listede açık izin adlarına ihtiyaç duyar.
+    return spaces.map(({ members, ...space }) => ({ ...serializeSpace(space), ...serializeSpaceAccess(space, members[0]?.permissions ?? null, auth.userId) }));
   });
 
   app.post("/api/spaces", { preHandler: [requireAuth, requireCsrf] }, async (request, reply) => {
     const auth = request.auth!;
     const body = createSpaceSchema.parse(request.body);
-    const settings = await getEffectiveSystemSettings(config);
-    const [owner, spaceCount, allocatedQuota] = await Promise.all([
-      prisma.user.findUniqueOrThrow({ where: { id: auth.userId } }),
-      prisma.sharedSpace.count({ where: { ownerId: auth.userId, deletedAt: null } }),
-      prisma.sharedSpace.aggregate({ where: { ownerId: auth.userId, deletedAt: null }, _sum: { quotaBytes: true } }),
-    ]);
-    if (spaceCount >= settings.maxSharedSpacesPerUser) {
-      throw new AppError(422, "SPACE_LIMIT_REACHED", "Ortak alan oluşturma limitine ulaştınız.");
+    assertSpaceAllowance(await getSpaceAllowance(config, auth.userId), body.quotaBytes);
+    const result = await provisionSpace(nextcloud, { ownerId: auth.userId, name: body.name, description: body.description, visibility: body.visibility, quotaBytes: body.quotaBytes });
+    if (!result.ok) {
+      await writeAudit(request, { spaceId: result.space.id, action: "SPACE_PROVISIONING_FAILED", objectType: "space", objectId: result.space.id, objectName: result.space.name, outcome: "FAILED", metadata: { errorCode: result.errorCode } });
+      throw result.error;
     }
-    const remainingOwnerQuota = owner.quotaBytes - (allocatedQuota._sum.quotaBytes ?? 0n);
-    if (body.quotaBytes > remainingOwnerQuota) {
-      throw new AppError(422, "QUOTA_EXCEEDED", `Bu alan için en fazla ${remainingOwnerQuota > 0n ? remainingOwnerQuota.toString() : "0"} bayt kota ayırabilirsiniz. Kullanıcı kotanızın kalan kısmını kontrol edin.`, { fields: { quotaBytes: ["Kullanıcı kotanızın kalan kısmından daha yüksek bir alan kotası girdiniz."] } });
-    }
-
-    const space = await prisma.sharedSpace.create({
-      data: {
-        ownerId: auth.userId,
-        name: body.name,
-        description: body.description,
-        visibility: body.visibility,
-        quotaBytes: body.quotaBytes,
-      },
-    });
-
-    try {
-      const folder = await nextcloud.ensureGroupFolder(mountPointFor(body.name, space.id), body.quotaBytes);
-      const active = await prisma.sharedSpace.update({
-        where: { id: space.id },
-        data: {
-          provisioningStatus: "ACTIVE",
-          nextcloudFolderId: folder.id,
-          nextcloudMountPoint: folder.mountPoint,
-        },
-      });
-      await writeAudit(request, { spaceId: space.id, action: "SPACE_CREATED", objectType: "space", objectId: space.id, objectName: space.name, metadata: { visibility: space.visibility, quotaBytes: space.quotaBytes.toString() } });
-      return reply.code(201).send(serializeSpace(active));
-    } catch (error) {
-      const errorCode = error instanceof AppError ? error.code : "PROVISIONING_FAILED";
-      await prisma.sharedSpace.update({
-        where: { id: space.id },
-        data: { provisioningStatus: "FAILED", provisioningError: errorCode },
-      });
-      await writeAudit(request, { spaceId: space.id, action: "SPACE_PROVISIONING_FAILED", objectType: "space", objectId: space.id, objectName: space.name, outcome: "FAILED", metadata: { errorCode } });
-      throw error;
-    }
+    await writeAudit(request, { spaceId: result.space.id, action: "SPACE_CREATED", objectType: "space", objectId: result.space.id, objectName: result.space.name, metadata: { visibility: result.space.visibility, quotaBytes: result.space.quotaBytes.toString() } });
+    return reply.code(201).send(serializeSpace(result.space));
   });
 
   app.post("/api/spaces/:id/reconcile", {
@@ -139,21 +95,13 @@ export async function spaceRoutes(app: FastifyInstance, config: AppConfig, nextc
     const space = await requireSpaceOwner(id, request.auth!.userId, { allowClosed: true, allowNonActive: true });
     if (space.provisioningStatus === "ACTIVE") throw new AppError(422, "SPACE_ALREADY_ACTIVE", "Ortak alan dosya servisine zaten bağlıdır.");
     if (space.provisioningStatus === "DELETING") throw new AppError(409, "SPACE_DELETING", "Silinmekte olan ortak alan yeniden hazırlanamaz.");
-    await prisma.sharedSpace.update({ where: { id }, data: { provisioningStatus: "PROVISIONING", provisioningError: null } });
-    try {
-      const folder = await nextcloud.ensureGroupFolder(mountPointFor(space.name, space.id), space.quotaBytes);
-      const active = await prisma.sharedSpace.update({
-        where: { id },
-        data: { provisioningStatus: "ACTIVE", nextcloudFolderId: folder.id, nextcloudMountPoint: folder.mountPoint, provisioningError: null },
-      });
-      await writeAudit(request, { spaceId: id, action: "SPACE_PROVISIONING_RECOVERED", objectType: "space", objectId: id, objectName: space.name, metadata: { previousStatus: space.provisioningStatus } });
-      return serializeSpace(active);
-    } catch (error) {
-      const errorCode = error instanceof AppError ? error.code : "PROVISIONING_FAILED";
-      await prisma.sharedSpace.update({ where: { id }, data: { provisioningStatus: "FAILED", provisioningError: errorCode } });
-      await writeAudit(request, { spaceId: id, action: "SPACE_PROVISIONING_FAILED", objectType: "space", objectId: id, objectName: space.name, outcome: "FAILED", metadata: { errorCode } });
-      throw error;
+    const result = await reconcileSpace(nextcloud, space);
+    if (!result.ok) {
+      await writeAudit(request, { spaceId: id, action: "SPACE_PROVISIONING_FAILED", objectType: "space", objectId: id, objectName: space.name, outcome: "FAILED", metadata: { errorCode: result.errorCode } });
+      throw result.error;
     }
+    await writeAudit(request, { spaceId: id, action: "SPACE_PROVISIONING_RECOVERED", objectType: "space", objectId: id, objectName: space.name, metadata: { previousStatus: space.provisioningStatus } });
+    return serializeSpace(result.space);
   });
 
   app.get("/api/spaces/:id", { preHandler: [requireAuth] }, async (request) => {
@@ -307,6 +255,7 @@ export async function spaceRoutes(app: FastifyInstance, config: AppConfig, nextc
     if (!target) throw new AppError(404, "USER_NOT_FOUND", "Etkin kullanıcı bulunamadı.");
     const space = await prisma.sharedSpace.findUniqueOrThrow({ where: { id } });
     if (space.ownerId === body.userId) throw new AppError(422, "OWNER_ALREADY_HAS_ACCESS", "Alan sahibi ayrıca üye olarak eklenemez.");
+    if (space.kind === "PERSONAL") throw new AppError(403, "PERSONAL_SPACE_MEMBERS_FORBIDDEN", "Kişisel alan yalnızca sahibine açıktır; üye eklenemez veya değiştirilemez.");
     const previous = await prisma.spaceMember.findUnique({ where: { spaceId_userId: { spaceId: id, userId: body.userId } } });
     const permissions = permissionsFor(body);
     const member = await prisma.spaceMember.upsert({
@@ -322,6 +271,12 @@ export async function spaceRoutes(app: FastifyInstance, config: AppConfig, nextc
       objectName: target.displayName,
       metadata: { previous: previous ? { role: previous.role, permissions: previous.permissions } : null, next: { role: body.role, permissions } },
     });
+    // Departman ortak alanına eklenen çalışan için yalnız kendisinin eriştiği kişisel belge alanı açılır (en iyi çaba).
+    if (!previous && space.kind === "SHARED" && space.department) {
+      await ensurePersonalSpace(nextcloud, config, request, space.department, target.id).catch((error) => {
+        request.log.warn({ err: error, spaceId: id, userId: target.id }, "personal space provisioning skipped");
+      });
+    }
     return reply.code(previous ? 200 : 201).send(member);
   });
 

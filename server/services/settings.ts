@@ -11,6 +11,10 @@ export type EffectiveSystemSettings = {
   publicSharingEnabled: boolean;
   storageWarningPercent: number;
   storageCriticalPercent: number;
+  /** Görev ayrılığı: iş akışına bağlı belgede hazırlayan kişi nihai onayı veremez. */
+  separationOfDuties: boolean;
+  /** Belge kabulde yapay zekâ sınıflandırması; OPENAI_API_KEY tanımlı değilse kurallar kullanılır. */
+  aiClassification: boolean;
 };
 
 export const settingKeys = [
@@ -23,6 +27,8 @@ export const settingKeys = [
   "publicSharingEnabled",
   "storageWarningPercent",
   "storageCriticalPercent",
+  "separationOfDuties",
+  "aiClassification",
 ] as const;
 
 export async function getEffectiveSystemSettings(config: AppConfig): Promise<EffectiveSystemSettings> {
@@ -41,5 +47,7 @@ export async function getEffectiveSystemSettings(config: AppConfig): Promise<Eff
     publicSharingEnabled: boolean("publicSharingEnabled", true),
     storageWarningPercent: numeric("storageWarningPercent", config.STORAGE_WARNING_PERCENT),
     storageCriticalPercent: numeric("storageCriticalPercent", config.STORAGE_CRITICAL_PERCENT),
+    separationOfDuties: boolean("separationOfDuties", true),
+    aiClassification: boolean("aiClassification", true),
   };
 }

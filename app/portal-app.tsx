@@ -22,6 +22,7 @@ import {
   FileArchive,
   FileSpreadsheet,
   FileText,
+  FlaskConical,
   Folder,
   FolderPlus,
   FolderKanban,
@@ -41,6 +42,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  ScanText,
   Search,
   Server,
   Settings,
@@ -53,6 +55,11 @@ import {
   X,
 } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AccessAdmin, MyDelegationsCard } from "./access/access-admin";
+import { DocumentCenter } from "./dms/documents-view";
+import { IntakeCenter } from "./dms/intake-view";
+import type { DmsSettings } from "./dms/shared";
+import { EmptyPanel, PageTitle, StatusBadge, errorMessage, focusFormError, formatBytes, formatDate, formatDateTime, formatter, initials, parseResponse, setFormPending, useModalFocus, type ApiClient } from "./portal-ui";
 
 type User = { id: string; username: string; displayName: string; email?: string; role: "USER" | "SYSTEM_ADMIN"; quotaBytes: string; mustChangePassword?: boolean };
 type Space = {
@@ -60,6 +67,8 @@ type Space = {
   name: string;
   description?: string;
   visibility: "PRIVATE" | "COMPANY_PUBLIC";
+  kind?: "SHARED" | "PERSONAL" | "INTAKE";
+  department?: string | null;
   quotaBytes: string;
   usedBytes: string;
   permissions?: string[];
@@ -100,8 +109,7 @@ type UploadItem = {
   status: "waiting" | "uploading" | "paused" | "retrying" | "done" | "error";
   error?: string;
 };
-type ApiErrorPayload = { error?: { code?: string; message?: string; details?: unknown; fields?: Record<string, string[]>; requestId?: string } };
-type PortalView = "overview" | "spaces" | "activity" | "archives" | "users" | "system" | "settings";
+type PortalView = "overview" | "spaces" | "documents" | "intake" | "activity" | "archives" | "users" | "access" | "system" | "settings";
 type FileFilter = "all" | "files" | "folders";
 type Notice = { kind: "success" | "error" | "info"; message: string };
 type ActivityItem = { id: string; action: string; objectType: string; objectName?: string; outcome?: "SUCCESS" | "DENIED" | "FAILED"; createdAt: string; user?: { id: string; username?: string; displayName: string }; space?: { id: string; name: string } };
@@ -118,71 +126,17 @@ type ManagedUserDetail = ManagedUser & {
   activity: ActivityItem[];
 };
 type SystemStatus = { status: "operational" | "degraded"; services: { api: string; database: string; fileService: string }; counts: { users: number; spaces: number; activeUploads: number; sessions: number }; uptimeSeconds: number; environment: string; checkedAt: string };
-type PortalSettings = { sessionTtlHours: number; maxUploadSizeBytes: string; maxConcurrentUploads: number; maxSharedSpacesPerUser: number; defaultUserQuotaBytes: string; archiveEnabled: boolean; publicSharingEnabled: boolean; storageWarningPercent: number; storageCriticalPercent: number };
+type PortalSettings = { sessionTtlHours: number; maxUploadSizeBytes: string; maxConcurrentUploads: number; maxSharedSpacesPerUser: number; defaultUserQuotaBytes: string; archiveEnabled: boolean; publicSharingEnabled: boolean; separationOfDuties?: boolean; aiClassification?: boolean; storageWarningPercent: number; storageCriticalPercent: number };
 type FileAction = { mode: "rename" | "delete"; file: DavFile };
-type SpaceTab = "files" | "members" | "activity" | "shares" | "settings";
-type SpaceMember = { id: string; userId: string; role: "VIEWER" | "CONTRIBUTOR" | "EDITOR" | "MANAGER" | "CUSTOM"; permissions: number; createdAt: string; user: { id: string; username: string; displayName: string; email?: string; status: "ACTIVE" | "DISABLED" } };
+type SpaceTab = "files" | "documents" | "members" | "activity" | "shares" | "settings";
+type SpaceMember = { id: string; userId: string; role: "VIEWER" | "CONTRIBUTOR" | "EDITOR" | "REVIEWER" | "MANAGER" | "CUSTOM"; permissions: number; createdAt: string; user: { id: string; username: string; displayName: string; email?: string; status: "ACTIVE" | "DISABLED" } };
 type MemberCandidate = { id: string; username: string; displayName: string; email?: string };
 type SpaceUsage = { usedBytes: string; quotaBytes: string; availableBytes: string; usagePercent: number };
 type SpaceActivityPage = { items: ActivityItem[]; nextCursor: string | null };
 type PublicShareItem = { id: string; path: string; tokenHint?: string; allowDownload: boolean; allowUpload: boolean; passwordRequired: boolean; status: "ACTIVE" | "REVOKED" | "EXPIRED"; expiresAt?: string; createdAt: string; revokedAt?: string; createdBy: { id: string; displayName: string } };
 
 const csrfHeader = "x-csrf-token";
-const formatter = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 1 });
 const minimumShareDate = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
-
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
-  return `${formatter.format(bytes / 1024 ** index)} ${units[index]}`;
-}
-
-function formatDate(value: string | null): string {
-  if (!value) return "—";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "—" : new Intl.DateTimeFormat("tr-TR", { day: "2-digit", month: "short", year: "numeric" }).format(date);
-}
-
-function formatDateTime(value: string | null): string {
-  if (!value) return "—";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "—" : new Intl.DateTimeFormat("tr-TR", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(date);
-}
-
-function errorMessage(error: unknown, fallback = "İşlem tamamlanamadı."): string {
-  return error instanceof Error ? error.message : fallback;
-}
-
-function focusFormError(error: unknown, form: HTMLFormElement): boolean {
-  const fields = (error as Error & { fields?: Record<string, string[]> })?.fields;
-  const first = Object.entries(fields ?? {}).find(([, messages]) => messages?.length);
-  if (!first) return false;
-  const aliases: Record<string, string> = { quotaBytes: "quotaGb", maxUploadSizeBytes: "maxUploadSizeGb", defaultUserQuotaBytes: "defaultUserQuotaGb" };
-  const control = form.elements.namedItem(aliases[first[0]] ?? first[0]);
-  if (!(control instanceof HTMLInputElement || control instanceof HTMLSelectElement || control instanceof HTMLTextAreaElement)) return false;
-  const message = first[1][0];
-  control.setAttribute("aria-invalid", "true");
-  control.setCustomValidity(message);
-  control.focus();
-  control.reportValidity();
-  control.addEventListener("input", () => {
-    control.setCustomValidity("");
-    control.removeAttribute("aria-invalid");
-  }, { once: true });
-  return true;
-}
-
-function setFormPending(form: HTMLFormElement, pending: boolean): void {
-  form.setAttribute("aria-busy", String(pending));
-  form.querySelectorAll<HTMLButtonElement>('button[type="submit"], button:not([type])').forEach((button) => {
-    button.disabled = pending;
-  });
-}
-
-function initials(name: string): string {
-  return name.split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]).join("").toLocaleUpperCase("tr-TR");
-}
 
 function fileIcon(file: DavFile) {
   if (file.isDirectory) return <Folder size={20} />;
@@ -191,24 +145,6 @@ function fileIcon(file: DavFile) {
   if (["zip", "rar", "7z"].includes(extension ?? "")) return <FileArchive size={20} />;
   if (["pdf", "txt", "doc", "docx"].includes(extension ?? "")) return <FileText size={20} />;
   return <File size={20} />;
-}
-
-async function parseResponse<T>(response: Response): Promise<T> {
-  if (response.status === 204) return undefined as T;
-  const payload = await response.json().catch(() => ({})) as T & ApiErrorPayload;
-  if (!response.ok) {
-    const labels: Record<string, string> = { username: "Kullanıcı adı", displayName: "Ad soyad", email: "E-posta", password: "Parola", newPassword: "Yeni parola", name: "Ad", description: "Açıklama", quotaBytes: "Kota", storageWarningPercent: "Uyarı eşiği", storageCriticalPercent: "Kritik eşik" };
-    const fieldEntry = Object.entries(payload.error?.fields ?? {}).find(([, messages]) => messages?.length);
-    const fieldMessage = fieldEntry ? `${labels[fieldEntry[0]] ?? fieldEntry[0]}: ${fieldEntry[1][0]}` : null;
-    const message = fieldMessage ?? payload.error?.message ?? "İşlem tamamlanamadı.";
-    const error = new Error(message) as Error & { code?: string; details?: unknown; fields?: Record<string, string[]>; requestId?: string };
-    error.code = payload.error?.code;
-    error.details = payload.error?.details;
-    error.fields = payload.error?.fields;
-    error.requestId = payload.error?.requestId;
-    throw error;
-  }
-  return payload;
 }
 
 async function digestFingerprint(file: File, spaceId: string, directory: string): Promise<string> {
@@ -303,51 +239,6 @@ function removeUploadState(localId: string) {
   };
 }
 
-function useModalFocus<T extends HTMLElement>(onClose: () => void) {
-  const dialogRef = useRef<T>(null);
-  const closeRef = useRef(onClose);
-  useEffect(() => {
-    closeRef.current = onClose;
-  }, [onClose]);
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const focusableSelector = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])';
-    const focusables = () => Array.from(dialog.querySelectorAll<HTMLElement>(focusableSelector)).filter((element) => !element.hidden);
-    (focusables()[0] ?? dialog).focus({ preventScroll: true });
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        closeRef.current();
-        return;
-      }
-      if (event.key !== "Tab") return;
-      const items = focusables();
-      if (!items.length) {
-        event.preventDefault();
-        dialog.focus();
-        return;
-      }
-      const first = items[0];
-      const last = items.at(-1)!;
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    dialog.addEventListener("keydown", onKeyDown);
-    return () => {
-      dialog.removeEventListener("keydown", onKeyDown);
-      previous?.focus({ preventScroll: true });
-    };
-  }, []);
-  return dialogRef;
-}
-
 export function PortalApp() {
   const [user, setUser] = useState<User | null>(null);
   const [csrf, setCsrf] = useState("");
@@ -376,6 +267,7 @@ export function PortalApp() {
   const [managedUserDetail, setManagedUserDetail] = useState<ManagedUserDetail | null>(null);
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
   const [portalSettings, setPortalSettings] = useState<PortalSettings | null>(null);
+  const [dmsSettings, setDmsSettings] = useState<DmsSettings | null>(null);
   const [folderOpen, setFolderOpen] = useState(false);
   const [createUserOpen, setCreateUserOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -399,7 +291,7 @@ export function PortalApp() {
   const api = useCallback(async <T,>(path: string, init: RequestInit = {}) => {
     const headers = new Headers(init.headers);
     if (csrf && init.method && !["GET", "HEAD"].includes(init.method)) headers.set(csrfHeader, csrf);
-    if (init.body && !(init.body instanceof Blob) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+    if (init.body && !(init.body instanceof Blob) && !(init.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
     return parseResponse<T>(await fetch(path, { ...init, headers, credentials: "include" }));
   }, [csrf]);
 
@@ -409,6 +301,19 @@ export function PortalApp() {
   }, [api]);
 
   const showNotice = useCallback((kind: Notice["kind"], message: string) => setNotice({ kind, message }), []);
+
+  // Oturum verileri paralel alınır; her istek kendi zincirinde ayrıştırılır ki bir 403 diğeri beklenirken
+  // işlenmemiş promise reddine dönüşmesin. Geçici parola değişimi bekleyen kullanıcı için çağrılmaz.
+  const loadPortalData = useCallback(async () => {
+    const [items, settings, dms] = await Promise.all([
+      fetch("/api/spaces", { credentials: "include" }).then((response) => parseResponse<Space[]>(response)),
+      fetch("/api/settings", { credentials: "include" }).then((response) => parseResponse<PortalSettings>(response)),
+      fetch("/api/dms/settings", { credentials: "include" }).then((response) => parseResponse<DmsSettings>(response)).catch(() => null),
+    ]);
+    setSpaces(items);
+    setPortalSettings(settings);
+    setDmsSettings(dms);
+  }, []);
 
   const loadView = useCallback(async (nextView: PortalView) => {
     setContentLoading(true);
@@ -450,12 +355,7 @@ export function PortalApp() {
         const csrfResponse = await parseResponse<{ csrfToken: string }>(await fetch("/api/auth/csrf", { credentials: "include" }));
         setUser(currentUser);
         setCsrf(csrfResponse.csrfToken);
-        const [items, settings] = await Promise.all([
-          parseResponse<Space[]>(await fetch("/api/spaces", { credentials: "include" })),
-          parseResponse<PortalSettings>(await fetch("/api/settings", { credentials: "include" })),
-        ]);
-        setSpaces(items);
-        setPortalSettings(settings);
+        if (!currentUser.mustChangePassword) await loadPortalData();
         const restoredUploads = await loadUploadStates(currentUser.id);
         if (restoredUploads.length) {
           setUploads(restoredUploads);
@@ -469,7 +369,7 @@ export function PortalApp() {
         setBooting(false);
       }
     })();
-  }, []);
+  }, [loadPortalData]);
 
   const resetAccountState = () => {
     setView("overview");
@@ -487,6 +387,7 @@ export function PortalApp() {
     setManagedUserDetail(null);
     setSystemStatus(null);
     setPortalSettings(null);
+    setDmsSettings(null);
     setSpaceMembers([]);
     setMemberCandidates([]);
     setSpaceActivity([]);
@@ -546,12 +447,7 @@ export function PortalApp() {
       setUser(result.user);
       setCsrf(result.csrfToken);
       setConnectionError(false);
-      const [items, settings] = await Promise.all([
-        parseResponse<Space[]>(await fetch("/api/spaces", { credentials: "include" })),
-        parseResponse<PortalSettings>(await fetch("/api/settings", { credentials: "include" })),
-      ]);
-      setSpaces(items);
-      setPortalSettings(settings);
+      if (!result.user.mustChangePassword) await loadPortalData();
     } catch (error) {
       focusFormError(error, formElement);
       setAuthError(error instanceof Error ? error.message : "Giriş yapılamadı.");
@@ -1032,13 +928,21 @@ export function PortalApp() {
     setFormPending(formElement, true);
     try {
       await api("/api/auth/password", { method: "POST", body: JSON.stringify({ currentPassword: form.get("currentPassword"), newPassword }) });
-      setUser((current) => current ? { ...current, mustChangePassword: false } : current);
-      showNotice("success", "Parolanız değiştirildi. File Hub’ı kullanmaya devam edebilirsiniz.");
     } catch (error) {
       focusFormError(error, formElement);
       showNotice("error", errorMessage(error, "Parola değiştirilemedi."));
+      setFormPending(formElement, false);
+      return;
+    }
+    // Parola değişti; geçici parola engeli kalktığı için portal verileri ancak şimdi yüklenebilir.
+    try {
+      await loadPortalData();
+      showNotice("success", "Parolanız değiştirildi. File Hub’ı kullanmaya devam edebilirsiniz.");
+    } catch {
+      showNotice("error", "Parolanız değiştirildi ancak portal verileri yüklenemedi. Sayfayı yenileyin.");
     } finally {
       setFormPending(formElement, false);
+      setUser((current) => current ? { ...current, mustChangePassword: false } : current);
     }
   };
 
@@ -1067,6 +971,8 @@ export function PortalApp() {
           defaultUserQuotaBytes: String(Number(form.get("defaultUserQuotaGb")) * 1024 ** 3),
           archiveEnabled: form.get("archiveEnabled") === "on",
           publicSharingEnabled: form.get("publicSharingEnabled") === "on",
+          separationOfDuties: form.get("separationOfDuties") === "on",
+          aiClassification: form.get("aiClassification") === "on",
           storageWarningPercent: form.get("storageWarningPercent"),
           storageCriticalPercent: form.get("storageCriticalPercent"),
         }),
@@ -1224,7 +1130,7 @@ export function PortalApp() {
   if (!user) return <LoginScreen onSubmit={login} onReset={completePasswordReset} error={authError} success={authSuccess} connectionError={connectionError} />;
   if (user.mustChangePassword) return <ForcedPasswordChangeScreen user={user} onSubmit={changeForcedPassword} onLogout={() => void logout()} notice={notice} onDismissNotice={() => setNotice(null)}/>;
 
-  const activeView: PortalView = user.role !== "SYSTEM_ADMIN" && (view === "users" || view === "system") ? "overview" : view;
+  const activeView: PortalView = user.role !== "SYSTEM_ADMIN" && (view === "users" || view === "system" || view === "access") ? "overview" : view;
   const totalUsed = spaces.reduce((sum, space) => sum + Number(space.usedBytes), 0);
   const totalQuota = spaces.reduce((sum, space) => sum + Number(space.quotaBytes), 0);
   const granted = new Set(selectedSpace?.permissions ?? []);
@@ -1240,10 +1146,12 @@ export function PortalApp() {
         <nav className="main-nav" aria-label="Ana menü">
           <button className={!selectedSpace && activeView === "overview" ? "active" : ""} onClick={() => navigate("overview")}><LayoutDashboard size={18} /><span>Genel Bakış</span></button>
           <button className={!selectedSpace && activeView === "spaces" ? "active" : ""} onClick={() => navigate("spaces")}><FolderKanban size={18} /><span>Ortak Alanlar</span><b>{spaces.length}</b></button>
+          <button className={!selectedSpace && activeView === "documents" ? "active" : ""} onClick={() => navigate("documents")}><FileText size={18} /><span>Belge Merkezi</span></button>
+          <button className={!selectedSpace && activeView === "intake" ? "active" : ""} onClick={() => navigate("intake")}><ScanText size={18} /><span>Belge Kabul</span></button>
           <button className={!selectedSpace && activeView === "activity" ? "active" : ""} onClick={() => navigate("activity")}><Activity size={18} /><span>Aktivite</span></button>
           <button className={!selectedSpace && activeView === "archives" ? "active" : ""} onClick={() => navigate("archives")}><Archive size={18} /><span>Arşivler</span></button>
         </nav>
-        {user.role === "SYSTEM_ADMIN" && <div className="nav-section"><p>YÖNETİM</p><button className={view === "users" ? "active" : ""} onClick={() => navigate("users")}><Users size={18} /><span>Kullanıcılar</span></button><button className={view === "system" ? "active" : ""} onClick={() => navigate("system")}><Gauge size={18} /><span>Sistem Durumu</span></button><button className={view === "settings" ? "active" : ""} onClick={() => navigate("settings")}><Settings size={18} /><span>Ayarlar</span></button></div>}
+        {user.role === "SYSTEM_ADMIN" && <div className="nav-section"><p>YÖNETİM</p><button className={view === "users" ? "active" : ""} onClick={() => navigate("users")}><Users size={18} /><span>Kullanıcılar</span></button><button className={view === "access" ? "active" : ""} onClick={() => navigate("access")}><ShieldCheck size={18} /><span>Roller ve Yetkiler</span></button><button className={view === "system" ? "active" : ""} onClick={() => navigate("system")}><Gauge size={18} /><span>Sistem Durumu</span></button><button className={view === "settings" ? "active" : ""} onClick={() => navigate("settings")}><Settings size={18} /><span>Ayarlar</span></button></div>}
         <div className="sidebar-storage"><div className="storage-title"><span>Alan kullanımı</span><HardDrive size={16} /></div><strong>{formatBytes(totalUsed)}</strong><span>{totalQuota ? `${formatBytes(totalQuota)} ortak alan kotası` : "Henüz kota ayrılmadı"}</span><div className="mini-progress"><i style={{ width: `${totalQuota ? Math.min(totalUsed / totalQuota * 100, 100) : 0}%` }} /></div></div>
         <button className="profile-chip" onClick={logout}><span className="avatar">{initials(user.displayName)}</span><span><strong>{user.displayName}</strong><small>{user.role === "SYSTEM_ADMIN" ? "Sistem yöneticisi" : "Şirket kullanıcısı"}</small></span><LogOut size={17} /></button>
       </aside>
@@ -1251,7 +1159,7 @@ export function PortalApp() {
       <main className="main-area">
         <header className="topbar">
           <button className="icon-button mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="Menüyü aç"><Menu size={20} /></button>
-          <div className="global-search"><Search size={18} /><input ref={searchInputRef} value={search} onChange={(event) => setSearch(event.target.value)} placeholder={selectedSpace ? "Bu alanda dosya ara" : "Ekranda ara"} aria-label="Ara"/><kbd>⌘ K</kbd></div>
+          <div className="global-search"><Search size={18} /><input ref={searchInputRef} value={search} onChange={(event) => setSearch(event.target.value)} placeholder={selectedSpace ? (spaceTab === "documents" ? "Bu alanın belgelerinde ara" : "Bu alanda dosya ara") : activeView === "documents" ? "Belge adı, numarası veya içerikte ara" : "Ekranda ara"} aria-label="Ara"/><kbd>⌘ K</kbd></div>
           <div className="top-actions"><button className="icon-button" aria-label="Yardım" onClick={() => setHelpOpen(true)}><CircleHelp size={19} /></button><button className="icon-button notification" aria-label="Bildirimler" onClick={() => navigate("activity")}><Bell size={19} /><i /></button><span className="top-divider"/><button className="compact-user" onClick={() => navigate("settings")}><span className="avatar light">{initials(user.displayName)}</span><span>{user.displayName}</span><ChevronDown size={15} /></button></div>
         </header>
 
@@ -1273,7 +1181,7 @@ export function PortalApp() {
             {filteredSpaces.length ? <div className="space-grid">{filteredSpaces.map((space) => {
               const used = Number(space.usedBytes); const quota = Number(space.quotaBytes); const percent = quota ? used / quota * 100 : 0;
               const notReady = space.provisioningStatus && space.provisioningStatus !== "ACTIVE";
-              return <button className={`space-card ${space.closedAt ? "closed" : ""} ${notReady ? "provisioning-card" : ""}`} key={space.id} disabled={Boolean(notReady && space.provisioningStatus !== "FAILED")} onClick={() => space.provisioningStatus === "FAILED" ? void reconcileSpace(space) : space.closedAt ? void reopenSpace(space) : void openSpace(space)}><div className="space-top"><span className={`space-folder ${space.visibility === "COMPANY_PUBLIC" ? "public" : ""}`}><Folder size={23} fill="currentColor" /></span>{space.provisioningStatus === "FAILED" ? <span className="closed-space-badge error"><RefreshCw size={12}/>Kurulum hatası · yeniden dene</span> : notReady ? <StatusBadge value={space.provisioningStatus!}/> : space.closedAt ? <span className="closed-space-badge"><LockKeyhole size={12}/>Kapalı · yeniden aç</span> : <MoreHorizontal size={19}/>}</div><h3>{space.name}</h3><p>{space.description || "Bu ortak alan için açıklama eklenmemiş."}</p><div className="space-meta"><span><Users size={15}/>{(space._count?.members ?? 0) + 1} üye</span><span className={`visibility ${space.visibility === "COMPANY_PUBLIC" ? "company" : ""}`}>{space.visibility === "COMPANY_PUBLIC" ? <Building2 size={13}/> : <LockKeyhole size={13}/>} {space.visibility === "COMPANY_PUBLIC" ? "Şirket içi" : "Özel"}</span></div><div className="space-usage"><div><span>{formatBytes(used)} kullanıldı</span><b>{formatBytes(quota)}</b></div><div className="mini-progress"><i style={{ width: `${Math.min(percent, 100)}%` }}/></div></div></button>;
+              return <button className={`space-card ${space.closedAt ? "closed" : ""} ${notReady ? "provisioning-card" : ""}`} key={space.id} disabled={Boolean(notReady && space.provisioningStatus !== "FAILED")} onClick={() => space.provisioningStatus === "FAILED" ? void reconcileSpace(space) : space.closedAt ? void reopenSpace(space) : void openSpace(space)}><div className="space-top"><span className={`space-folder ${space.visibility === "COMPANY_PUBLIC" ? "public" : ""}`}><Folder size={23} fill="currentColor" /></span>{space.provisioningStatus === "FAILED" ? <span className="closed-space-badge error"><RefreshCw size={12}/>Kurulum hatası · yeniden dene</span> : notReady ? <StatusBadge value={space.provisioningStatus!}/> : space.closedAt ? <span className="closed-space-badge"><LockKeyhole size={12}/>Kapalı · yeniden aç</span> : <MoreHorizontal size={19}/>}</div><h3>{space.name}</h3><p>{space.description || "Bu ortak alan için açıklama eklenmemiş."}</p><div className="space-meta"><span><Users size={15}/>{(space._count?.members ?? 0) + 1} üye</span><span className={`visibility ${space.visibility === "COMPANY_PUBLIC" ? "company" : ""}`}>{space.visibility === "COMPANY_PUBLIC" ? <Building2 size={13}/> : <LockKeyhole size={13}/>} {space.visibility === "COMPANY_PUBLIC" ? "Şirket içi" : "Özel"}</span>{space.kind && space.kind !== "SHARED" && <span className="visibility">{space.kind === "PERSONAL" ? "Kişisel" : "Belge kabul"}</span>}</div><div className="space-usage"><div><span>{formatBytes(used)} kullanıldı</span><b>{formatBytes(quota)}</b></div><div className="mini-progress"><i style={{ width: `${Math.min(percent, 100)}%` }}/></div></div></button>;
             })}</div> : <EmptySpaces onCreate={() => setCreateOpen(true)} />}
           </section>
         ) : selectedSpace ? (
@@ -1286,6 +1194,7 @@ export function PortalApp() {
 
             <div className="space-tabs" role="tablist" aria-label="Ortak alan detayları">
               <button role="tab" aria-selected={spaceTab === "files"} className={spaceTab === "files" ? "active" : ""} onClick={() => { setSpaceTab("files"); setSearch(""); }}><Folder size={16}/>Dosyalar</button>
+              <button role="tab" aria-selected={spaceTab === "documents"} className={spaceTab === "documents" ? "active" : ""} onClick={() => { setSpaceTab("documents"); setSearch(""); }}><FileText size={16}/>Belgeler</button>
               {selectedSpace.isOwner && <button role="tab" aria-selected={spaceTab === "members"} className={spaceTab === "members" ? "active" : ""} onClick={() => { setSpaceTab("members"); setSearch(""); }}><Users size={16}/>Üyeler ve İzinler</button>}
               <button role="tab" aria-selected={spaceTab === "activity"} className={spaceTab === "activity" ? "active" : ""} onClick={() => { setSpaceTab("activity"); setSearch(""); }}><Activity size={16}/>Etkinlik</button>
               {granted.has("SHARE") && <button role="tab" aria-selected={spaceTab === "shares"} className={spaceTab === "shares" ? "active" : ""} onClick={() => { setSpaceTab("shares"); setSearch(""); }}><Link2 size={16}/>Paylaşımlar</button>}
@@ -1301,17 +1210,21 @@ export function PortalApp() {
                 <div className="file-table-wrap"><table className="file-table"><thead><tr><th className="check-cell"><input type="checkbox" aria-label="Tümünü seç" checked={filteredFiles.length > 0 && filteredFiles.every((file) => selectedFiles.has(file.href))} onChange={(event) => setSelectedFiles(event.target.checked ? new Set(filteredFiles.map((file) => file.href)) : new Set())}/></th><th>Ad</th><th>Sahibi</th><th>Değiştirilme</th><th>Boyut</th><th aria-label="İşlemler"/></tr></thead><tbody>{filteredFiles.map((file) => <tr key={file.href} onDoubleClick={() => file.isDirectory && void openFolder(file.name)}><td className="check-cell"><input type="checkbox" checked={selectedFiles.has(file.href)} onChange={(event) => setSelectedFiles((current) => { const next = new Set(current); if (event.target.checked) next.add(file.href); else next.delete(file.href); return next; })} aria-label={`${file.name} seç`}/></td><td><button className="file-name" disabled={!file.isDirectory && !canDownload} onClick={() => file.isDirectory ? void openFolder(file.name) : window.open(`/api/spaces/${selectedSpace.id}/files/download?path=${encodeURIComponent([currentPath, file.name].filter(Boolean).join("/"))}&disposition=inline`, "_blank")}><span className={`file-icon ${file.isDirectory ? "folder" : ""}`}>{fileIcon(file)}</span><span><strong>{file.name}</strong><small>{file.isDirectory ? "Klasör" : file.contentType || "Dosya"}</small></span></button></td><td>{selectedSpace.owner?.displayName || user.displayName}</td><td>{formatDate(file.modifiedAt)}</td><td>{file.isDirectory ? "—" : formatBytes(file.size)}</td><td><div className="row-actions">{!file.isDirectory && canDownload && <button className="icon-button" title="İndir" onClick={() => window.open(`/api/spaces/${selectedSpace.id}/files/download?path=${encodeURIComponent([currentPath, file.name].filter(Boolean).join("/"))}`, "_blank")}><ArrowDownToLine size={16}/></button>}{canEdit && <button className="icon-button" title="Yeniden adlandır" onClick={() => setFileAction({ mode: "rename", file })}><Pencil size={15}/></button>}{canDelete && <button className="icon-button danger" title="Çöp kutusuna taşı" onClick={() => setFileAction({ mode: "delete", file })}><Trash2 size={15}/></button>}</div></td></tr>)}</tbody></table>{!filteredFiles.length && <div className="empty-files"><Folder size={36}/><strong>{search || fileFilter !== "all" ? "Eşleşen öğe yok" : "Bu klasör boş"}</strong><span>{search || fileFilter !== "all" ? "Arama veya filtre seçiminizi değiştirin." : canUpload ? "Dosyaları sürükleyin veya “Dosya Yükle” ile başlayın." : "Bu alanda henüz dosya bulunmuyor."}</span></div>}</div>
                 <div className="file-footer"><span>{filteredFiles.length} öğe</span><span>{formatBytes(filteredFiles.reduce((sum, file) => sum + file.size, 0))}</span></div>
               </>}
+              {spaceTab === "documents" && <DocumentCenter api={api} spaces={spaces} settings={dmsSettings} search={search} notify={showNotice} onSpacesChanged={loadSpaces} spaceId={selectedSpace.id} spaceName={selectedSpace.name} />}
               {spaceTab === "members" && <SpaceMembersPanel members={spaceMembers} owner={selectedSpace.owner} search={search} onAdd={() => setMemberOpen(true)} onUpdate={updateSpaceMember} onRemove={removeSpaceMember}/>}
               {spaceTab === "activity" && <SpaceActivityPanel items={spaceActivity} search={search} hasMore={Boolean(spaceActivityCursor)} onRefresh={() => void refreshSpaceActivity()} onLoadMore={() => void loadMoreSpaceActivity()}/>}
               {spaceTab === "shares" && <SpaceSharesPanel shares={publicShares} onCreate={() => { setCreatedShareUrl(""); setShareOpen(true); }} onRevoke={revokePublicShare}/>}
               {spaceTab === "settings" && <SpaceSettingsPanel space={selectedSpace} ownerOptions={[...spaceMembers.map((member) => member.user), ...memberCandidates]} archiveEnabled={portalSettings?.archiveEnabled ?? false} onSubmit={updateSpaceSettings} onTransfer={transferSpaceOwner} onCreateArchive={createArchive} onCloseSpace={closeSpace}/>}
             </div>
           </section>
-        ) : activeView === "activity" ? <ActivityView items={activityItems} search={search} isAdmin={user.role === "SYSTEM_ADMIN"} hasMore={Boolean(activityCursor)} onRefresh={() => void loadView("activity")} onLoadMore={() => void loadMoreCentralActivity()} />
+        ) : activeView === "documents" ? <DocumentCenter api={api} spaces={spaces} settings={dmsSettings} search={search} notify={showNotice} onSpacesChanged={loadSpaces} />
+          : activeView === "intake" ? <IntakeCenter api={api} spaces={spaces} settings={dmsSettings} search={search} notify={showNotice} onSpacesChanged={loadSpaces} />
+          : activeView === "activity" ? <ActivityView items={activityItems} search={search} isAdmin={user.role === "SYSTEM_ADMIN"} hasMore={Boolean(activityCursor)} onRefresh={() => void loadView("activity")} onLoadMore={() => void loadMoreCentralActivity()} />
           : activeView === "archives" ? <ArchivesView items={archiveItems} search={search} onRefresh={() => void loadView("archives")} onCancel={(item) => void cancelArchive(item)} />
             : activeView === "users" && user.role === "SYSTEM_ADMIN" ? <UsersView users={managedUsers} currentUserId={user.id} search={search} onCreate={() => setCreateUserOpen(true)} onInspect={(target) => void openManagedUserDetail(target)} onUpdate={updateManagedUser} onReset={resetManagedUserPassword} onDelete={safelyDeleteManagedUser} onRefresh={() => void loadView("users")} />
               : activeView === "system" && user.role === "SYSTEM_ADMIN" ? <SystemView status={systemStatus} onRefresh={() => void loadView("system")} />
-                : activeView === "settings" ? <SettingsView user={user} settings={portalSettings} onRevokeSessions={() => void revokeOtherSessions()} onUpdateSystemSettings={updateSystemSettings} />
+                : activeView === "access" && user.role === "SYSTEM_ADMIN" ? <AccessAdmin api={api} notify={showNotice} search={search} />
+                : activeView === "settings" ? <SettingsView api={api} notify={showNotice} user={user} settings={portalSettings} dms={dmsSettings} onRevokeSessions={() => void revokeOtherSessions()} onUpdateSystemSettings={updateSystemSettings} />
                   : null}
       </main>
 
@@ -1330,7 +1243,46 @@ export function PortalApp() {
   );
 }
 
+type DevLoginHint = { username: string; password: string; users?: Array<{ username: string; password: string }> };
+
+/** Yerel test kullanıcılarını kullanıcı adının nokta öncesi departman kısaltmasına göre gruplar (ör. hukuk.mudur → hukuk). */
+function groupDevUsers(users: Array<{ username: string; password: string }>): Array<{ label: string; users: Array<{ username: string; password: string }> }> {
+  const groups = new Map<string, Array<{ username: string; password: string }>>();
+  for (const user of users) {
+    const label = user.username.includes(".") ? user.username.slice(0, user.username.indexOf(".")) : "diğer";
+    groups.set(label, [...(groups.get(label) ?? []), user]);
+  }
+  return [...groups].map(([label, entries]) => ({ label, users: entries }));
+}
+
 const activityLabels: Record<string, string> = {
+  DOCUMENT_FORWARDED: "Belge havale edildi",
+  DOCUMENT_ASSIGNED: "Belge görevi atandı",
+  DOCUMENT_CONTROLLED: "Belge kontrol edildi",
+  DOCUMENT_RETURNED: "Belge iade edildi",
+  DOCUMENT_CANCELLED: "Belge iptal edildi",
+  DOCUMENT_DELETED: "Taslak silindi",
+  DOCUMENT_REVISION_STARTED: "Belge revizyonu başlatıldı",
+  DOCUMENT_COMMENT_ADDED: "Belgeye not eklendi",
+  DOCUMENT_OPINION_ADDED: "Belge görüşü bildirildi",
+  DOCUMENT_ACCESS_GRANTED: "Belge erişimi verildi",
+  DOCUMENT_ACCESS_REVOKED: "Belge erişimi kaldırıldı",
+  ACCESS_ROLE_CREATED: "Rol oluşturuldu",
+  ACCESS_ROLE_UPDATED: "Rol güncellendi",
+  ACCESS_ROLE_DELETED: "Rol silindi",
+  ACCESS_ASSIGNMENT_CREATED: "Rol ataması yapıldı",
+  ACCESS_ASSIGNMENT_REVOKED: "Rol ataması kaldırıldı",
+  ACCESS_OVERRIDE_CREATED: "Yetki istisnası tanımlandı",
+  ACCESS_OVERRIDE_REVOKED: "Yetki istisnası kaldırıldı",
+  ACCESS_DELEGATION_CREATED: "Vekalet verildi",
+  ACCESS_DELEGATION_REVOKED: "Vekalet iptal edildi",
+  ACCESS_WORKFLOW_CREATED: "İş akışı oluşturuldu",
+  ACCESS_WORKFLOW_UPDATED: "İş akışı güncellendi",
+  ACCESS_WORKFLOW_DELETED: "İş akışı silindi",
+  ACCESS_WORKFLOW_DEACTIVATED: "İş akışı devre dışı bırakıldı",
+  ACCESS_UNIT_CREATED: "Birim oluşturuldu",
+  ACCESS_UNIT_UPDATED: "Birim güncellendi",
+  ACCESS_UNITS_SYNCED: "Birimler eşlendi",
   USER_LOGIN: "Oturum açtı",
   USER_LOGIN_FAILED: "Başarısız giriş denemesi",
   USER_LOGOUT: "Oturumu kapattı",
@@ -1367,12 +1319,42 @@ const activityLabels: Record<string, string> = {
   ARCHIVE_EXPIRED: "Arşiv paketinin süresi doldu",
   USER_PASSWORD_RESET_REQUESTED: "Parola sıfırlama kodu oluşturdu",
   USER_PASSWORD_RESET_COMPLETED: "Parola sıfırlamayı tamamladı",
+  DOCUMENT_CREATED: "Belge yükledi",
+  DOCUMENT_VERSION_ADDED: "Belgeye yeni sürüm yükledi",
+  DOCUMENT_METADATA_UPDATED: "Belge bilgilerini güncelledi",
+  DOCUMENT_ROLLED_BACK: "Önceki belge sürümünden taslak oluşturdu",
+  DOCUMENT_PROCESSED: "Belge metnini işledi",
+  DOCUMENT_PROCESSING_FAILED: "Belge metin çıkarımı başarısız oldu",
+  DOCUMENT_SUBMITTED: "Belgeyi iş akışına gönderdi",
+  DOCUMENT_APPROVED: "Belgeyi kurumsal olarak onayladı",
+  DOCUMENT_REJECTED: "Belgeyi reddetti",
+  DOCUMENT_ARCHIVED: "Belgeyi arşivledi",
+  DOCUMENT_RESTORED: "Belgeyi arşivden çıkardı",
+  DOCUMENT_HOLD_UPDATED: "Belge saklama kilidini güncelledi",
+  DOCUMENT_FILE_DOWNLOADED: "Belge dosyasını indirdi",
+  DOCUMENT_FILE_PREVIEWED: "Belge dosyasını önizledi",
+  DOCUMENT_MANIFEST_EXPORTED: "Belge envanterini dışa aktardı",
+  DOCUMENT_ROUTED_AUTOMATICALLY: "Belge otomatik yönlendirildi",
+  DOCUMENT_ROUTED_MANUALLY: "Belgeyi elle yönlendirdi",
+  DOCUMENT_TRANSFERRED: "Belgeyi başka departmana yönlendirdi",
+  DOCUMENT_TRANSFER_RECEIVED: "Belge başka departmandan yönlendirildi",
+  INTAKE_DOCUMENT_ROUTED: "Belge kabulden yönlendirildi",
+  INTAKE_RULE_UPDATED: "Yönlendirme kuralını güncelledi",
+  GMAIL_ATTACHMENTS_IMPORTED: "Gmail eklerini içe aldı",
+  DEPARTMENTS_CONFIGURED: "Departman alanlarını yapılandırdı",
+  PERSONAL_SPACE_CREATED: "Çalışan için kişisel alan açtı",
+  PERSONAL_SPACE_SKIPPED: "Kişisel alan açılamadı",
+  PERSONAL_SPACE_INSPECTOR_ADDED: "Kişisel alana denetim üyesi (sistem yöneticisi) eklendi",
+  CONTRACT_REVIEW_COMPLETED: "Sözleşme AI incelemesini tamamladı",
+  CONTRACT_REVIEW_FAILED: "Sözleşme AI incelemesi başarısız oldu",
+  CONTRACT_DRAFT_CREATED: "AI önerilerinden sözleşme taslağı oluşturdu",
 };
 
 const spaceRoleLabels: Record<SpaceMember["role"], string> = {
   VIEWER: "Görüntüleyici",
   CONTRIBUTOR: "Katkıcı",
   EDITOR: "Editör",
+  REVIEWER: "Onaylayan",
   MANAGER: "İçerik yöneticisi",
   CUSTOM: "Özel izin",
 };
@@ -1385,6 +1367,7 @@ function permissionSummary(permissions: number): string {
     [8, "Düzenleme"],
     [16, "Silme"],
     [32, "Paylaşma"],
+    [64, "Belge onaylama"],
   ].filter(([bit]) => (permissions & Number(bit)) === Number(bit)).map(([, label]) => label);
   return items.join(", ");
 }
@@ -1392,7 +1375,7 @@ function permissionSummary(permissions: number): string {
 function SpaceMembersPanel({ members, owner, search, onAdd, onUpdate, onRemove }: { members: SpaceMember[]; owner?: Space["owner"]; search: string; onAdd: () => void; onUpdate: (member: SpaceMember, role: SpaceMember["role"]) => void; onRemove: (member: SpaceMember) => void }) {
   const query = search.toLocaleLowerCase("tr-TR");
   const filtered = members.filter((member) => [member.user.displayName, member.user.username, member.user.email, spaceRoleLabels[member.role]].some((value) => value?.toLocaleLowerCase("tr-TR").includes(query)));
-  return <div className="space-panel-section"><div className="panel-heading"><div><span className="eyebrow">ERİŞİM KONTROLÜ</span><h2>Üyeler ve İzinler</h2><p>Yalnız alan sahibi üyeleri ekleyebilir, rollerini değiştirebilir veya erişimlerini kaldırabilir.</p></div><button className="primary-button" onClick={onAdd}><UserPlus size={16}/>Üye Ekle</button></div><div className="management-card"><table className="management-table member-table"><thead><tr><th>Kullanıcı</th><th>Rol</th><th>İzin özeti</th><th>Durum</th><th>İşlem</th></tr></thead><tbody>{owner && <tr className="owner-row"><td><div className="table-user"><span className="avatar light">{initials(owner.displayName)}</span><span><strong>{owner.displayName}</strong><small>@{owner.username}</small></span></div></td><td><span className="owner-badge"><ShieldCheck size={13}/>Alan sahibi</span></td><td>Tüm içerik, üye ve alan ayarları</td><td><StatusBadge value="ACTIVE"/></td><td><span className="locked-action"><LockKeyhole size={13}/>Değiştirilemez</span></td></tr>}{filtered.map((member) => <tr key={member.id}><td><div className="table-user"><span className="avatar light">{initials(member.user.displayName)}</span><span><strong>{member.user.displayName}</strong><small>{member.user.email || `@${member.user.username}`}</small></span></div></td><td><select className="inline-select" value={member.role} onChange={(event) => onUpdate(member, event.target.value as SpaceMember["role"])} aria-label={`${member.user.displayName} rolü`}>{member.role === "CUSTOM" && <option value="CUSTOM">Özel izin</option>}<option value="VIEWER">Görüntüleyici</option><option value="CONTRIBUTOR">Katkıcı</option><option value="EDITOR">Editör</option><option value="MANAGER">İçerik yöneticisi</option></select></td><td className="permission-summary">{permissionSummary(member.permissions)}</td><td><StatusBadge value={member.user.status}/></td><td><button className="table-action danger-text" onClick={() => onRemove(member)}>Erişimi kaldır</button></td></tr>)}</tbody></table>{!filtered.length && <EmptyPanel icon={<Users size={28}/>} title={search ? "Üye bulunamadı" : "Henüz üye eklenmedi"} text={search ? "Arama kriterinizi değiştirin." : "Alan sahibi dışında atanmış bir üye bulunmuyor."}/>}</div></div>;
+  return <div className="space-panel-section"><div className="panel-heading"><div><span className="eyebrow">ERİŞİM KONTROLÜ</span><h2>Üyeler ve İzinler</h2><p>Yalnız alan sahibi üyeleri ekleyebilir, rollerini değiştirebilir veya erişimlerini kaldırabilir.</p></div><button className="primary-button" onClick={onAdd}><UserPlus size={16}/>Üye Ekle</button></div><div className="management-card"><table className="management-table member-table"><thead><tr><th>Kullanıcı</th><th>Rol</th><th>İzin özeti</th><th>Durum</th><th>İşlem</th></tr></thead><tbody>{owner && <tr className="owner-row"><td><div className="table-user"><span className="avatar light">{initials(owner.displayName)}</span><span><strong>{owner.displayName}</strong><small>@{owner.username}</small></span></div></td><td><span className="owner-badge"><ShieldCheck size={13}/>Alan sahibi</span></td><td>Tüm içerik, üye ve alan ayarları</td><td><StatusBadge value="ACTIVE"/></td><td><span className="locked-action"><LockKeyhole size={13}/>Değiştirilemez</span></td></tr>}{filtered.map((member) => <tr key={member.id}><td><div className="table-user"><span className="avatar light">{initials(member.user.displayName)}</span><span><strong>{member.user.displayName}</strong><small>{member.user.email || `@${member.user.username}`}</small></span></div></td><td><select className="inline-select" value={member.role} onChange={(event) => onUpdate(member, event.target.value as SpaceMember["role"])} aria-label={`${member.user.displayName} rolü`}>{member.role === "CUSTOM" && <option value="CUSTOM">Özel izin</option>}<option value="VIEWER">Görüntüleyici</option><option value="CONTRIBUTOR">Katkıcı</option><option value="EDITOR">Editör</option><option value="REVIEWER">Onaylayan</option><option value="MANAGER">İçerik yöneticisi</option></select></td><td className="permission-summary">{permissionSummary(member.permissions)}</td><td><StatusBadge value={member.user.status}/></td><td><button className="table-action danger-text" onClick={() => onRemove(member)}>Erişimi kaldır</button></td></tr>)}</tbody></table>{!filtered.length && <EmptyPanel icon={<Users size={28}/>} title={search ? "Üye bulunamadı" : "Henüz üye eklenmedi"} text={search ? "Arama kriterinizi değiştirin." : "Alan sahibi dışında atanmış bir üye bulunmuyor."}/>}</div></div>;
 }
 
 function SpaceActivityPanel({ items, search, hasMore, onRefresh, onLoadMore }: { items: ActivityItem[]; search: string; hasMore: boolean; onRefresh: () => void; onLoadMore: () => void }) {
@@ -1501,28 +1484,14 @@ function SystemView({ status, onRefresh }: { status: SystemStatus | null; onRefr
   return <section className="content"><PageTitle eyebrow="OPERASYON" title="Sistem Durumu" description="File Hub bileşenlerinin canlı sağlık ve kullanım özeti." action={<button className="secondary-button" onClick={onRefresh}><RefreshCw size={16}/>Kontrol Et</button>}/>{status ? <><div className={`system-banner ${status.status}`}><ShieldCheck size={22}/><div><strong>{status.status === "operational" ? "Tüm sistemler çalışıyor" : "Bazı servisler dikkat gerektiriyor"}</strong><span>Son kontrol: {formatDateTime(status.checkedAt)}</span></div></div><div className="service-grid"><ServiceCard icon={<Server size={20}/>} name="Portal API" value={status.services.api}/><ServiceCard icon={<Database size={20}/>} name="PostgreSQL" value={status.services.database}/><ServiceCard icon={<Cloud size={20}/>} name="Nextcloud" value={status.services.fileService}/></div><div className="summary-grid system-counts"><article><span>Aktif kullanıcı</span><strong>{status.counts.users}</strong><small>Şirket hesabı</small></article><article><span>Ortak alan</span><strong>{status.counts.spaces}</strong><small>Aktif dosya alanı</small></article><article><span>Aktif oturum</span><strong>{status.counts.sessions}</strong><small>Doğrulanmış oturum</small></article></div></> : <EmptyPanel icon={<Gauge size={28}/>} title="Sistem bilgisi yükleniyor" text="Sağlık kontrolünü yenileyin."/>}</section>;
 }
 
-function SettingsView({ user, settings, onRevokeSessions, onUpdateSystemSettings }: { user: User; settings: PortalSettings | null; onRevokeSessions: () => void; onUpdateSystemSettings: (event: FormEvent<HTMLFormElement>) => void }) {
+function SettingsView({ api, notify, user, settings, dms, onRevokeSessions, onUpdateSystemSettings }: { api: ApiClient; notify: (kind: Notice["kind"], message: string) => void; user: User; settings: PortalSettings | null; dms: DmsSettings | null; onRevokeSessions: () => void; onUpdateSystemSettings: (event: FormEvent<HTMLFormElement>) => void }) {
   // Checkbox labels contain their visible text in the adjacent strong/small content block.
   // eslint-disable-next-line jsx-a11y/label-has-associated-control
-  return <section className="content"><PageTitle eyebrow="HESAP VE GÜVENLİK" title="Ayarlar" description={user.role === "SYSTEM_ADMIN" ? "Hesap güvenliğinizi ve platform politikalarını yönetin." : "Hesap bilgilerinizi ve aktif oturum güvenliğini yönetin."}/><div className="settings-grid"><article className="settings-card"><div className="settings-card-head"><span className="avatar settings-avatar">{initials(user.displayName)}</span><div><h2>{user.displayName}</h2><p>{user.email || user.username}</p></div></div><dl><div><dt>Rol</dt><dd>{user.role === "SYSTEM_ADMIN" ? "Sistem yöneticisi" : "Şirket kullanıcısı"}</dd></div><div><dt>Kullanıcı adı</dt><dd>{user.username}</dd></div><div><dt>Hesap kotası</dt><dd>{formatBytes(Number(user.quotaBytes))}</dd></div></dl></article><article className="settings-card"><h2>Oturum güvenliği</h2><p>Bu cihaz dışındaki açık oturumları güvenli şekilde sonlandırın.</p><button className="secondary-button danger-outline" onClick={onRevokeSessions}><LogOut size={16}/>Diğer oturumları kapat</button></article><article className="settings-card"><h2>Sistem sınırları</h2>{settings ? <dl><div><dt>Oturum süresi</dt><dd>{settings.sessionTtlHours} saat</dd></div><div><dt>En büyük dosya</dt><dd>{formatBytes(Number(settings.maxUploadSizeBytes))}</dd></div><div><dt>Eşzamanlı yükleme</dt><dd>{settings.maxConcurrentUploads}</dd></div><div><dt>Dış paylaşım</dt><dd>{settings.publicSharingEnabled ? "Etkin" : "Kapalı"}</dd></div><div><dt>Arşiv</dt><dd>{settings.archiveEnabled ? "Etkin" : "Kapalı"}</dd></div></dl> : <p>Ayar bilgileri yükleniyor.</p>}</article></div>{user.role === "SYSTEM_ADMIN" && settings && <form className="system-settings-form" onSubmit={onUpdateSystemSettings}><div className="panel-heading"><div><span className="eyebrow">PLATFORM POLİTİKALARI</span><h2>Sistem Ayarları</h2><p>Değişiklikler kalıcıdır, denetim izine yazılır ve yeni işlemlerde uygulanır.</p></div></div><div className="system-settings-fields"><label>Oturum süresi (saat)<input name="sessionTtlHours" type="number" min={1} max={168} required defaultValue={settings.sessionTtlHours}/></label><label>En büyük dosya (GB)<input name="maxUploadSizeGb" type="number" min={1} max={100} required defaultValue={Math.round(Number(settings.maxUploadSizeBytes) / 1024 ** 3)}/></label><label>Eşzamanlı yükleme<input name="maxConcurrentUploads" type="number" min={1} max={10} required defaultValue={settings.maxConcurrentUploads}/></label><label>Kullanıcı başına alan limiti<input name="maxSharedSpacesPerUser" type="number" min={1} max={100} required defaultValue={settings.maxSharedSpacesPerUser}/></label><label>Varsayılan kullanıcı kotası (GB)<input name="defaultUserQuotaGb" type="number" min={1} max={1024} required defaultValue={Math.round(Number(settings.defaultUserQuotaBytes) / 1024 ** 3)}/></label><label>Depolama uyarı eşiği (%)<input name="storageWarningPercent" type="number" min={1} max={98} required defaultValue={settings.storageWarningPercent}/></label><label>Depolama kritik eşiği (%)<input name="storageCriticalPercent" type="number" min={2} max={99} required defaultValue={settings.storageCriticalPercent}/></label><fieldset><legend>Özellik politikaları</legend><label className="setting-toggle"><input name="publicSharingEnabled" type="checkbox" defaultChecked={settings.publicSharingEnabled}/><span><strong>Dış paylaşım bağlantıları</strong><small>Yetkili alan kullanıcıları güvenli bağlantı oluşturabilir.</small></span></label><label className="setting-toggle"><input name="archiveEnabled" type="checkbox" defaultChecked={settings.archiveEnabled}/><span><strong>Arşiv işleri</strong><small>Uzun süreli saklama taleplerine izin ver.</small></span></label></fieldset></div><div className="space-settings-actions"><button className="primary-button"><Check size={16}/>Sistem Ayarlarını Kaydet</button></div></form>}</section>;
-}
-
-function PageTitle({ eyebrow, title, description, action }: { eyebrow: string; title: string; description: string; action?: React.ReactNode }) {
-  return <div className="page-heading"><div><span className="eyebrow">{eyebrow}</span><h1>{title}</h1><p>{description}</p></div>{action}</div>;
-}
-
-function StatusBadge({ value }: { value: string }) {
-  const normalized = value.toLowerCase();
-  const labels: Record<string, string> = { active: "Aktif", disabled: "Devre dışı", system_admin: "Sistem yöneticisi", user: "Kullanıcı", queued: "Sırada", processing: "İşleniyor", provisioning: "Hazırlanıyor", deleting: "Siliniyor", ready: "Hazır", failed: "Hatalı", expired: "Süresi doldu", cancelled: "İptal" };
-  return <span className={`status-badge ${normalized}`}>{labels[normalized] ?? value}</span>;
+  return <section className="content"><PageTitle eyebrow="HESAP VE GÜVENLİK" title="Ayarlar" description={user.role === "SYSTEM_ADMIN" ? "Hesap güvenliğinizi ve platform politikalarını yönetin." : "Hesap bilgilerinizi ve aktif oturum güvenliğini yönetin."}/><div className="settings-grid"><article className="settings-card"><div className="settings-card-head"><span className="avatar settings-avatar">{initials(user.displayName)}</span><div><h2>{user.displayName}</h2><p>{user.email || user.username}</p></div></div><dl><div><dt>Rol</dt><dd>{user.role === "SYSTEM_ADMIN" ? "Sistem yöneticisi" : "Şirket kullanıcısı"}</dd></div><div><dt>Kullanıcı adı</dt><dd>{user.username}</dd></div><div><dt>Hesap kotası</dt><dd>{formatBytes(Number(user.quotaBytes))}</dd></div></dl></article><article className="settings-card"><h2>Oturum güvenliği</h2><p>Bu cihaz dışındaki açık oturumları güvenli şekilde sonlandırın.</p><button className="secondary-button danger-outline" onClick={onRevokeSessions}><LogOut size={16}/>Diğer oturumları kapat</button></article><MyDelegationsCard api={api} notify={notify} /><article className="settings-card"><h2>Sistem sınırları</h2>{settings ? <dl><div><dt>Oturum süresi</dt><dd>{settings.sessionTtlHours} saat</dd></div><div><dt>En büyük dosya</dt><dd>{formatBytes(Number(settings.maxUploadSizeBytes))}</dd></div><div><dt>Eşzamanlı yükleme</dt><dd>{settings.maxConcurrentUploads}</dd></div><div><dt>Dış paylaşım</dt><dd>{settings.publicSharingEnabled ? "Etkin" : "Kapalı"}</dd></div><div><dt>Arşiv</dt><dd>{settings.archiveEnabled ? "Etkin" : "Kapalı"}</dd></div></dl> : <p>Ayar bilgileri yükleniyor.</p>}</article><article className="settings-card"><h2>Belge Merkezi</h2><p>Belge yönetimi sınırları ve bağlı dış servisler.</p>{dms ? <dl><div><dt>Belge dosyası sınırı</dt><dd>{formatBytes(dms.maxDocumentBytes)}</dd></div><div><dt>Belge türleri</dt><dd>{dms.documentTypes.length} tür</dd></div><div><dt>Metin çıkarımı / OCR</dt><dd>Tarayıcıda · Türkçe, İngilizce</dd></div><div><dt>AI sözleşme incelemesi</dt><dd>{dms.contractReviewConfigured ? `Sunucu anahtarı · ${dms.contractModel}` : "İstek başına anahtar"}</dd></div><div><dt>Gmail belge kabul</dt><dd>{dms.gmailIntakeSpaceId ? "Bağlı" : "Bağlı değil"}</dd></div></dl> : <p>Belge Merkezi bilgileri yükleniyor.</p>}</article></div>{user.role === "SYSTEM_ADMIN" && settings && <form className="system-settings-form" onSubmit={onUpdateSystemSettings}><div className="panel-heading"><div><span className="eyebrow">PLATFORM POLİTİKALARI</span><h2>Sistem Ayarları</h2><p>Değişiklikler kalıcıdır, denetim izine yazılır ve yeni işlemlerde uygulanır.</p></div></div><div className="system-settings-fields"><label>Oturum süresi (saat)<input name="sessionTtlHours" type="number" min={1} max={168} required defaultValue={settings.sessionTtlHours}/></label><label>En büyük dosya (GB)<input name="maxUploadSizeGb" type="number" min={1} max={100} required defaultValue={Math.round(Number(settings.maxUploadSizeBytes) / 1024 ** 3)}/></label><label>Eşzamanlı yükleme<input name="maxConcurrentUploads" type="number" min={1} max={10} required defaultValue={settings.maxConcurrentUploads}/></label><label>Kullanıcı başına alan limiti<input name="maxSharedSpacesPerUser" type="number" min={1} max={100} required defaultValue={settings.maxSharedSpacesPerUser}/></label><label>Varsayılan kullanıcı kotası (GB)<input name="defaultUserQuotaGb" type="number" min={1} max={1024} required defaultValue={Math.round(Number(settings.defaultUserQuotaBytes) / 1024 ** 3)}/></label><label>Depolama uyarı eşiği (%)<input name="storageWarningPercent" type="number" min={1} max={98} required defaultValue={settings.storageWarningPercent}/></label><label>Depolama kritik eşiği (%)<input name="storageCriticalPercent" type="number" min={2} max={99} required defaultValue={settings.storageCriticalPercent}/></label><fieldset><legend>Özellik politikaları</legend><label className="setting-toggle"><input name="publicSharingEnabled" type="checkbox" defaultChecked={settings.publicSharingEnabled}/><span><strong>Dış paylaşım bağlantıları</strong><small>Yetkili alan kullanıcıları güvenli bağlantı oluşturabilir.</small></span></label><label className="setting-toggle"><input name="archiveEnabled" type="checkbox" defaultChecked={settings.archiveEnabled}/><span><strong>Arşiv işleri</strong><small>Uzun süreli saklama taleplerine izin ver.</small></span></label><label className="setting-toggle"><input name="separationOfDuties" type="checkbox" defaultChecked={settings.separationOfDuties ?? true}/><span><strong>Görev ayrılığı</strong><small>İş akışına bağlı belgelerde hazırlayan kişi nihai onayı veremez.</small></span></label><label className="setting-toggle"><input name="aiClassification" type="checkbox" defaultChecked={settings.aiClassification ?? true}/><span><strong>Belge kabulde yapay zekâ sınıflandırması</strong><small>Sunucuda OPENAI_API_KEY tanımlıysa belge türü ve departman önerisi modelden alınır; kapalıysa anahtar kelime kuralları kullanılır.</small></span></label></fieldset></div><div className="space-settings-actions"><button className="primary-button"><Check size={16}/>Sistem Ayarlarını Kaydet</button></div></form>}</section>;
 }
 
 function ServiceCard({ icon, name, value }: { icon: React.ReactNode; name: string; value: string }) {
   return <article className="service-card"><span>{icon}</span><div><strong>{name}</strong><small>{value === "online" ? "Çalışıyor" : "Erişilemiyor"}</small></div><i className={value}/></article>;
-}
-
-function EmptyPanel({ icon, title, text }: { icon: React.ReactNode; title: string; text: string }) {
-  return <div className="empty-panel"><span>{icon}</span><strong>{title}</strong><p>{text}</p></div>;
 }
 
 function CreateFolderModal({ onClose, onSubmit }: { onClose: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
@@ -1532,12 +1501,12 @@ function CreateFolderModal({ onClose, onSubmit }: { onClose: () => void; onSubmi
 
 function CreateUserModal({ defaultQuotaBytes, onClose, onSubmit }: { defaultQuotaBytes: string; onClose: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
   const dialogRef = useModalFocus<HTMLFormElement>(onClose);
-  return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><form ref={dialogRef} className="modal" role="dialog" aria-modal="true" aria-label="Kullanıcı oluştur" onSubmit={onSubmit}><div className="modal-head"><div><span className="eyebrow">YENİ ŞİRKET HESABI</span><h2>Kullanıcı Oluştur</h2><p>File Hub’a erişecek çalışan hesabını tanımlayın.</p></div><button type="button" className="icon-button" onClick={onClose} aria-label="Pencereyi kapat"><X size={19}/></button></div><div className="modal-body two-column-form"><label>Ad soyad<input name="displayName" required minLength={2} maxLength={120}/><small>Çalışanın uygulamada görünecek tam adı.</small></label><label>Kullanıcı adı<input name="username" required minLength={2} maxLength={64} pattern="[\p{L}\p{N}._-]+"/><small>Harf, sayı, nokta, tire ve alt çizgi kullanın.</small></label><label className="span-two">E-posta (opsiyonel)<input name="email" type="email" maxLength={254} autoComplete="email"/></label><label>Geçici parola<input name="password" type="password" required minLength={12} maxLength={256} autoComplete="new-password"/><small>En az 12 karakter; büyük/küçük harf, rakam ve özel karakter.</small></label><label>Rol<select name="role" defaultValue="USER"><option value="USER">Kullanıcı</option><option value="SYSTEM_ADMIN">Sistem yöneticisi</option></select><small>Sistem yöneticiliği ortak alan içeriğine erişim vermez.</small></label><label>Kullanıcı kotası (GB)<input name="quotaGb" type="number" required min={1} max={1024} step={1} defaultValue={Math.max(1, Math.round(Number(defaultQuotaBytes) / 1024 ** 3))}/><small>Bu kullanıcıya ait ortak alanların üst sınırı.</small></label></div><div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose}>Vazgeç</button><button className="primary-button"><UserPlus size={16}/>Kullanıcı Oluştur</button></div></form></div>;
+  return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><form ref={dialogRef} className="modal" role="dialog" aria-modal="true" aria-label="Kullanıcı oluştur" onSubmit={onSubmit}><div className="modal-head"><div><span className="eyebrow">YENİ ŞİRKET HESABI</span><h2>Kullanıcı Oluştur</h2><p>File Hub’a erişecek çalışan hesabını tanımlayın.</p></div><button type="button" className="icon-button" onClick={onClose} aria-label="Pencereyi kapat"><X size={19}/></button></div><div className="modal-body two-column-form"><label>Ad soyad<input name="displayName" required minLength={2} maxLength={120}/><small>Çalışanın uygulamada görünecek tam adı.</small></label><label>Kullanıcı adı<input name="username" required minLength={2} maxLength={64} pattern="[\p{L}\p{N}._\-]+"/><small>Harf, sayı, nokta, tire ve alt çizgi kullanın.</small></label><label className="span-two">E-posta (opsiyonel)<input name="email" type="email" maxLength={254} autoComplete="email"/></label><label>Geçici parola<input name="password" type="password" required minLength={12} maxLength={256} autoComplete="new-password"/><small>En az 12 karakter; büyük/küçük harf, rakam ve özel karakter.</small></label><label>Rol<select name="role" defaultValue="USER"><option value="USER">Kullanıcı</option><option value="SYSTEM_ADMIN">Sistem yöneticisi</option></select><small>Sistem yöneticiliği ortak alan içeriğine erişim vermez.</small></label><label>Kullanıcı kotası (GB)<input name="quotaGb" type="number" required min={1} max={1024} step={1} defaultValue={Math.max(1, Math.round(Number(defaultQuotaBytes) / 1024 ** 3))}/><small>Bu kullanıcıya ait ortak alanların üst sınırı.</small></label></div><div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose}>Vazgeç</button><button className="primary-button"><UserPlus size={16}/>Kullanıcı Oluştur</button></div></form></div>;
 }
 
 function AddMemberModal({ candidates, onClose, onSubmit }: { candidates: MemberCandidate[]; onClose: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
   const dialogRef = useModalFocus<HTMLFormElement>(onClose);
-  return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><form ref={dialogRef} className="modal compact-modal" role="dialog" aria-modal="true" aria-label="Ortak alana üye ekle" onSubmit={onSubmit}><div className="modal-head"><div><span className="eyebrow">ERİŞİM ATA</span><h2>Ortak Alana Üye Ekle</h2><p>Kullanıcıyı ve içerik üzerinde kullanacağı rolü seçin.</p></div><button type="button" className="icon-button" onClick={onClose} aria-label="Pencereyi kapat"><X size={19}/></button></div>{candidates.length ? <><div className="modal-body"><label>Kullanıcı<select name="userId" required defaultValue=""><option value="" disabled>Kullanıcı seçin</option>{candidates.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.displayName} · {candidate.email || candidate.username}</option>)}</select></label><label>Alan rolü<select name="role" required defaultValue="VIEWER"><option value="VIEWER">Görüntüleyici — görüntüle ve indir</option><option value="CONTRIBUTOR">Katkıcı — görüntüle, indir ve yükle</option><option value="EDITOR">Editör — içerik düzenle ve sil</option><option value="MANAGER">İçerik yöneticisi — paylaşım dahil içerik yetkileri</option></select></label><div className="role-warning"><ShieldCheck size={17}/><p>Bu roller üyeleri veya alan ayarlarını yönetme yetkisi vermez. Bu yetki yalnız alan sahibindedir.</p></div></div><div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose}>Vazgeç</button><button className="primary-button"><UserPlus size={16}/>Üye Ekle</button></div></> : <div className="modal-body"><EmptyPanel icon={<Users size={28}/>} title="Eklenebilecek kullanıcı yok" text="Tüm aktif kullanıcılar bu alana zaten eklenmiş olabilir."/><button type="button" className="secondary-button" onClick={onClose}>Kapat</button></div>}</form></div>;
+  return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><form ref={dialogRef} className="modal compact-modal" role="dialog" aria-modal="true" aria-label="Ortak alana üye ekle" onSubmit={onSubmit}><div className="modal-head"><div><span className="eyebrow">ERİŞİM ATA</span><h2>Ortak Alana Üye Ekle</h2><p>Kullanıcıyı ve içerik üzerinde kullanacağı rolü seçin.</p></div><button type="button" className="icon-button" onClick={onClose} aria-label="Pencereyi kapat"><X size={19}/></button></div>{candidates.length ? <><div className="modal-body"><label>Kullanıcı<select name="userId" required defaultValue=""><option value="" disabled>Kullanıcı seçin</option>{candidates.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.displayName} · {candidate.email || candidate.username}</option>)}</select></label><label>Alan rolü<select name="role" required defaultValue="VIEWER"><option value="VIEWER">Görüntüleyici — görüntüle ve indir</option><option value="CONTRIBUTOR">Katkıcı — görüntüle, indir ve yükle</option><option value="EDITOR">Editör — içerik düzenle ve sil</option><option value="REVIEWER">Onaylayan — görüntüle, indir ve belge onayla</option><option value="MANAGER">İçerik yöneticisi — paylaşım ve belge onayı dahil içerik yetkileri</option></select></label><div className="role-warning"><ShieldCheck size={17}/><p>Bu roller üyeleri veya alan ayarlarını yönetme yetkisi vermez. Bu yetki yalnız alan sahibindedir.</p></div></div><div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose}>Vazgeç</button><button className="primary-button"><UserPlus size={16}/>Üye Ekle</button></div></> : <div className="modal-body"><EmptyPanel icon={<Users size={28}/>} title="Eklenebilecek kullanıcı yok" text="Tüm aktif kullanıcılar bu alana zaten eklenmiş olabilir."/><button type="button" className="secondary-button" onClick={onClose}>Kapat</button></div>}</form></div>;
 }
 
 function CreateShareModal({ createdUrl, onClose, onSubmit }: { createdUrl: string; onClose: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
@@ -1555,7 +1524,7 @@ function FileActionModal({ action, onClose, onSubmit }: { action: FileAction; on
 
 function HelpModal({ onClose }: { onClose: () => void }) {
   const dialogRef = useModalFocus<HTMLElement>(onClose);
-  return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section ref={dialogRef} tabIndex={-1} className="modal compact-modal" role="dialog" aria-modal="true" aria-label="File Hub kullanım yardımı"><div className="modal-head"><div><span className="eyebrow">YARDIM</span><h2>File Hub Kullanımı</h2><p>Sık kullanılan işlemler için kısa rehber.</p></div><button className="icon-button" onClick={onClose} aria-label="Pencereyi kapat"><X size={19}/></button></div><div className="help-list"><article><FolderKanban size={18}/><div><strong>Ortak alanlar</strong><p>Departman veya proje bazında kontrollü dosya alanları oluşturun.</p></div></article><article><CloudUpload size={18}/><div><strong>Büyük dosya yükleme</strong><p>Dosyaları sürükleyin; kesinti halinde yükleme kaldığı yerden devam eder.</p></div></article><article><ShieldCheck size={18}/><div><strong>Güvenli erişim</strong><p>Yetki sorunları için sistem yöneticinizle iletişime geçin.</p></div></article></div></section></div>;
+  return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section ref={dialogRef} tabIndex={-1} className="modal compact-modal" role="dialog" aria-modal="true" aria-label="File Hub kullanım yardımı"><div className="modal-head"><div><span className="eyebrow">YARDIM</span><h2>File Hub Kullanımı</h2><p>Sık kullanılan işlemler için kısa rehber.</p></div><button className="icon-button" onClick={onClose} aria-label="Pencereyi kapat"><X size={19}/></button></div><div className="help-list"><article><FolderKanban size={18}/><div><strong>Ortak alanlar</strong><p>Departman veya proje bazında kontrollü dosya alanları oluşturun.</p></div></article><article><CloudUpload size={18}/><div><strong>Büyük dosya yükleme</strong><p>Dosyaları sürükleyin; kesinti halinde yükleme kaldığı yerden devam eder.</p></div></article><article><FileText size={18}/><div><strong>Belge Merkezi</strong><p>Belgeleri sürümleyin, tarayıcıda OCR ile aranabilir yapın ve onay akışından geçirin.</p></div></article><article><ShieldCheck size={18}/><div><strong>Güvenli erişim</strong><p>Yetki sorunları için sistem yöneticinizle iletişime geçin.</p></div></article></div></section></div>;
 }
 
 function PasswordResetTokenModal({ credential, onClose }: { credential: { user: ManagedUser; resetToken: string; expiresAt: string }; onClose: () => void }) {
@@ -1572,6 +1541,37 @@ function LoginScreen({ onSubmit, onReset, error, success, connectionError }: { o
   const [showPassword, setShowPassword] = useState(false);
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [resetMode, setResetMode] = useState(false);
+  // Yerel geliştirme yığını giriş ipucu: API yalnız geliştirme modunda döndürür; üretimde 404 alınır ve kutu çizilmez.
+  const [devHint, setDevHint] = useState<DevLoginHint | null>(null);
+  const [devUser, setDevUser] = useState("");
+  const formRef = useRef<HTMLFormElement>(null);
+  const usernameRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/auth/dev-login-hint", { credentials: "include" })
+      .then((response) => response.ok ? response.json() as Promise<DevLoginHint> : null)
+      .then((hint) => { if (active && hint?.username && hint.password) setDevHint(hint); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+
+  const loginAsDevAdmin = () => {
+    if (!devHint || !formRef.current || !usernameRef.current || !passwordRef.current) return;
+    usernameRef.current.value = devHint.username;
+    passwordRef.current.value = devHint.password;
+    // Alanlar doldurulduktan sonra normal giriş akışı tetiklenir; hata ve bekleme durumları aynı yoldan işlenir.
+    formRef.current.requestSubmit();
+  };
+
+  const loginAsDevUser = () => {
+    const entry = devHint?.users?.find((user) => user.username === devUser);
+    if (!entry || !formRef.current || !usernameRef.current || !passwordRef.current) return;
+    usernameRef.current.value = entry.username;
+    passwordRef.current.value = entry.password;
+    formRef.current.requestSubmit();
+  };
 
   return (
     <main className="login-page erp-login" data-theme={theme}>
@@ -1603,7 +1603,7 @@ function LoginScreen({ onSubmit, onReset, error, success, connectionError }: { o
           {theme === "dark" ? <Sun size={17}/> : <Moon size={17}/>}<span>{theme === "dark" ? "Açık tema" : "Koyu tema"}</span>
         </button>
 
-        <form className="login-card" onSubmit={resetMode ? onReset : onSubmit}>
+        <form ref={formRef} className="login-card" onSubmit={resetMode ? onReset : onSubmit}>
           <div className="mobile-login-brand"><img className="mobile-buray-logo" src="/buray-logo.svg" alt="Buray Demiryolu" width="499" height="82" /></div>
           <header className="login-card-head">
             <span className="login-title-icon"><LockKeyhole size={22}/></span>
@@ -1630,12 +1630,26 @@ function LoginScreen({ onSubmit, onReset, error, success, connectionError }: { o
             </label>
           </> : <>
             <label className="login-field">E-POSTA VEYA KULLANICI ADI
-              <span className="input-shell"><Mail size={17}/><input name="username" autoComplete="username" required minLength={2} placeholder="ornek@buray.com"/></span>
+              <span className="input-shell"><Mail size={17}/><input ref={usernameRef} name="username" autoComplete="username" required minLength={2} placeholder="ornek@buray.com"/></span>
             </label>
             <label className="login-field">ŞİFRE
-              <span className="input-shell"><LockKeyhole size={17}/><input name="password" type={showPassword ? "text" : "password"} autoComplete="current-password" required minLength={8} placeholder="••••••••••••"/><button className="password-toggle" type="button" onClick={() => setShowPassword((value) => !value)} aria-label={showPassword ? "Şifreyi gizle" : "Şifreyi göster"}>{showPassword ? <EyeOff size={17}/> : <Eye size={17}/>}</button></span>
+              <span className="input-shell"><LockKeyhole size={17}/><input ref={passwordRef} name="password" type={showPassword ? "text" : "password"} autoComplete="current-password" required minLength={8} placeholder="••••••••••••"/><button className="password-toggle" type="button" onClick={() => setShowPassword((value) => !value)} aria-label={showPassword ? "Şifreyi gizle" : "Şifreyi göster"}>{showPassword ? <EyeOff size={17}/> : <Eye size={17}/>}</button></span>
             </label>
             <label className="remember-row"><input name="remember" type="checkbox"/><span>Beni hatırla</span></label>
+            {devHint && <div className="dev-login-hint" role="note" aria-label="Yerel test yöneticisi">
+              <span className="dev-login-hint-icon"><FlaskConical size={17}/></span>
+              <div className="dev-login-hint-body">
+                <strong>Yerel test yöneticisi</strong>
+                <small>Kullanıcı adı <code>{devHint.username}</code> · Parola <code>{devHint.password}</code></small>
+                <small>Yalnız yerel geliştirme yığınında görünür.</small>
+              </div>
+              <button type="button" className="dev-login-hint-button" onClick={loginAsDevAdmin}>Test yöneticisiyle oturum aç <ChevronRight size={16}/></button>
+              {devHint.users && devHint.users.length > 0 && <div className="dev-login-hint-users">
+                <label>Departman test kullanıcısı<select value={devUser} onChange={(event) => setDevUser(event.target.value)}><option value="">Kullanıcı seçin</option>{groupDevUsers(devHint.users).map((group) => <optgroup key={group.label} label={group.label}>{group.users.map((user) => <option key={user.username} value={user.username}>{user.username}</option>)}</optgroup>)}</select></label>
+                {devUser && <small>Parola <code>{devHint.users.find((user) => user.username === devUser)?.password}</code></small>}
+                <button type="button" className="dev-login-hint-button" disabled={!devUser} onClick={loginAsDevUser}>Seçili kullanıcıyla oturum aç <ChevronRight size={16}/></button>
+              </div>}
+            </div>}
           </>}
           {error && <div className="form-error" role="alert">{error}</div>}
           {success && <div className="form-success" role="status">{success}</div>}

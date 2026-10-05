@@ -1,2 +1,7 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Test fikstürleri ikili dosyadır; satır sonu normalizasyonu PDF ofsetlerini bozar
+*.pdf binary
+*.png binary
+*.docx binary

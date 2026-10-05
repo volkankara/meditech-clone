@@ -15,6 +15,7 @@ function cookieFrom(setCookie: string | string[] | undefined): string {
 test("sistem yöneticisi süreli tek-kullanımlık parola sıfırlama ve güvenli silme akışı", async (t) => {
   const adminPassword = process.env.SYSTEM_ADMIN_TEST_PASSWORD;
   assert.ok(adminPassword);
+  const adminUsername = process.env.SYSTEM_ADMIN_TEST_USERNAME || "admin";
   const app = await buildApp(loadConfig({ ...process.env, NODE_ENV: "test" }));
   let fixtureId = "";
   t.after(async () => {
@@ -26,7 +27,7 @@ test("sistem yöneticisi süreli tek-kullanımlık parola sıfırlama ve güvenl
     method: "POST",
     url: "/api/auth/login",
     remoteAddress: "10.60.0.1",
-    payload: { username: "admin", password: adminPassword, remember: false },
+    payload: { username: adminUsername, password: adminPassword, remember: false },
   });
   assert.equal(adminLogin.statusCode, 200, adminLogin.body);
   const adminBody = adminLogin.json<{ csrfToken: string }>();

@@ -11,6 +11,8 @@ declare module "fastify" {
       mustChangePassword: boolean;
       csrfTokenHash: string;
     } | null;
+    /** Yetki motorunun ret nedeni; onResponse denetim kaydına (REQUEST_DENIED) yazılır. */
+    accessDenial: { documentId: string; action: string; reason: string } | null;
   }
 }
 

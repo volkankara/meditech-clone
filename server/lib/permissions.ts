@@ -5,6 +5,7 @@ export const Permission = {
   EDIT: 1 << 3,
   DELETE: 1 << 4,
   SHARE: 1 << 5,
+  APPROVE: 1 << 6,
 } as const;
 
 export type PermissionName = keyof typeof Permission;
@@ -13,6 +14,7 @@ export const RolePermissions = {
   VIEWER: Permission.VIEW | Permission.DOWNLOAD,
   CONTRIBUTOR: Permission.VIEW | Permission.DOWNLOAD | Permission.UPLOAD,
   EDITOR: Permission.VIEW | Permission.DOWNLOAD | Permission.UPLOAD | Permission.EDIT | Permission.DELETE,
+  REVIEWER: Permission.VIEW | Permission.DOWNLOAD | Permission.APPROVE,
   MANAGER: Object.values(Permission).reduce((sum, value) => sum | value, 0),
   OWNER: Object.values(Permission).reduce((sum, value) => sum | value, 0),
 } as const;

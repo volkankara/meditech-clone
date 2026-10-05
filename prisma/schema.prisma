@@ -33,8 +33,15 @@ enum SpaceRole {
   VIEWER
   CONTRIBUTOR
   EDITOR
+  REVIEWER
   MANAGER
   CUSTOM
+}
+
+enum SpaceKind {
+  SHARED
+  PERSONAL
+  INTAKE
 }
 
 enum UploadStatus {
@@ -60,6 +67,90 @@ enum ArchiveStatus {
   FAILED
   EXPIRED
   CANCELLED
+}
+
+// Belge durumları: taslak → (incelemede → kontrol bekliyor → onay bekliyor) → onaylandı; iade, ret, revizyon, iptal ve arşiv.
+enum DocumentStatus {
+  DRAFT
+  REVIEW
+  CONTROL_PENDING
+  APPROVAL_PENDING
+  APPROVED
+  REJECTED
+  RETURNED
+  IN_REVISION
+  CANCELLED
+  ARCHIVED
+}
+
+// Gizlilik seviyeleri (1–5): Genel, Birim içi, Kısıtlı, Gizli, Çok gizli. Sıralama server/access/catalog.ts içinde tanımlıdır.
+enum DocumentConfidentiality {
+  PUBLIC
+  INTERNAL
+  RESTRICTED
+  CONFIDENTIAL
+  TOP_SECRET
+}
+
+enum ProcessingStatus {
+  QUEUED
+  PROCESSING
+  READY
+  FAILED
+}
+
+enum DocumentDecisionAction {
+  SUBMIT
+  FORWARD
+  ASSIGN
+  CONTROL
+  APPROVE
+  REJECT
+  RETURN
+  REVISE
+  CANCEL
+  ARCHIVE
+  RESTORE
+  TRANSFER
+}
+
+// Yetkilendirme: izin kapsamları, istisna etkisi ve belge görüşü türleri.
+enum AccessScope {
+  OWN
+  ASSIGNED
+  TEAM
+  UNIT
+  UNITS
+  ORGANIZATION
+}
+
+enum AccessEffect {
+  ALLOW
+  DENY
+}
+
+enum DocumentCommentKind {
+  NOTE
+  OPINION
+  RETURN
+  DECISION
+}
+
+enum ContractReviewStatus {
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum IntakeStatus {
+  PENDING
+  NEEDS_REVIEW
+  ROUTED
+}
+
+enum IntakeSource {
+  UPLOAD
+  GMAIL
 }
 
 model User {
@@ -88,6 +179,21 @@ model User {
   activity          ActivityLog[]
   passwordResetTokens PasswordResetToken[] @relation("PasswordResetUser")
   createdPasswordResetTokens PasswordResetToken[] @relation("PasswordResetCreator")
+  documents         Document[]        @relation("DocumentCreator")
+  documentVersions  DocumentVersion[] @relation("DocumentVersionCreator")
+  documentDecisions DocumentDecision[] @relation("DocumentDecisionActor")
+  contractReviews   ContractReview[]  @relation("ContractReviewCreator")
+  assignedDocuments Document[]        @relation("DocumentAssignee")
+  documentComments  DocumentComment[] @relation("DocumentCommentAuthor")
+  roleAssignments   UserRoleAssignment[]     @relation("UserRoleAssignments")
+  createdRoleAssignments UserRoleAssignment[] @relation("UserRoleAssignmentCreator")
+  permissionOverrides UserPermissionOverride[] @relation("UserPermissionOverrides")
+  createdPermissionOverrides UserPermissionOverride[] @relation("UserPermissionOverrideCreator")
+  delegationsGiven  AccessDelegation[] @relation("DelegationFrom")
+  delegationsReceived AccessDelegation[] @relation("DelegationTo")
+  createdDelegations AccessDelegation[] @relation("DelegationCreator")
+  documentGrants    DocumentAccessGrant[] @relation("DocumentGrants")
+  createdDocumentGrants DocumentAccessGrant[] @relation("DocumentGrantCreator")
 }
 
 model Session {
@@ -129,6 +235,9 @@ model SharedSpace {
   name                  String             @db.VarChar(120)
   description           String?            @db.VarChar(500)
   visibility            SpaceVisibility    @default(PRIVATE)
+  kind                  SpaceKind          @default(SHARED)
+  department            String?            @db.VarChar(120)
+  unitId                String?            @db.Uuid
   provisioningStatus    ProvisioningStatus @default(PROVISIONING)
   ownerId               String             @db.Uuid
   quotaBytes            BigInt
@@ -147,9 +256,18 @@ model SharedSpace {
   publicShares          PublicShare[]
   archives              ArchiveJob[]
   activity              ActivityLog[]
+  documents             Document[]
+  routingRulesAsIntake  RoutingRule[]      @relation("RoutingRuleIntake")
+  routingRulesAsTarget  RoutingRule[]      @relation("RoutingRuleTarget")
+  intakeRecordsAsSource IntakeRecord[]     @relation("IntakeRecordSource")
+  intakeRecordsAsTarget IntakeRecord[]     @relation("IntakeRecordTarget")
+  gmailCursor           GmailCursor?
+  unit                  OrganizationUnit?  @relation(fields: [unitId], references: [id], onDelete: SetNull)
 
+  @@index([unitId, kind])
   @@index([ownerId, closedAt, deletedAt])
   @@index([visibility, provisioningStatus, closedAt, deletedAt])
+  @@index([ownerId, kind, department])
 }
 
 model SpaceMember {
@@ -248,6 +366,13 @@ model ActivityLog {
   ipAddress  String?      @db.VarChar(64)
   requestId  String?      @db.VarChar(100)
   metadata   Json?
+  // Belge denetim izi alanları: işlemi yapanın rolü, belge sürümü, durum geçişi, gerekçe ve vekalet.
+  actorRole        String?  @db.VarChar(80)
+  documentVersion  Int?
+  previousStatus   String?  @db.VarChar(40)
+  nextStatus       String?  @db.VarChar(40)
+  reason           String?  @db.VarChar(1000)
+  onBehalfOfUserId String?  @db.Uuid
   createdAt  DateTime     @default(now())
   user       User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
   space      SharedSpace? @relation(fields: [spaceId], references: [id], onDelete: SetNull)
@@ -262,4 +387,368 @@ model SystemSetting {
   value     Json
   updatedAt DateTime @updatedAt
   updatedBy String?  @db.Uuid
+}
+
+// Belge Merkezi (akıllı belge yönetimi): üstveri, sürümler, sayfa metni, iş kuyruğu, onay kararları,
+// sözleşme incelemeleri ve belge kabul yönlendirmesi. Dosya baytları Nextcloud ortak alan klasöründe tutulur.
+model Document {
+  id                String                  @id @default(uuid()) @db.Uuid
+  spaceId           String                  @db.Uuid
+  number            String                  @db.VarChar(80)
+  title             String                  @db.VarChar(250)
+  type              String                  @db.VarChar(80)
+  project           String                  @default("") @db.VarChar(250)
+  company           String                  @default("") @db.VarChar(250)
+  documentDate      String                  @default("") @db.VarChar(10)
+  expiry            String                  @default("") @db.VarChar(10)
+  confidentiality   DocumentConfidentiality @default(INTERNAL)
+  tags              String                  @default("") @db.VarChar(500)
+  notes             String                  @default("") @db.VarChar(4000)
+  status            DocumentStatus          @default(DRAFT)
+  currentVersionId  String?                 @unique @db.Uuid
+  releasedVersionId String?                 @db.Uuid
+  revision          Int                     @default(1)
+  hold              Boolean                 @default(false)
+  // Yetkilendirme ve iş akışı: atanan kişi, bağlı iş akışı ve adımı, iptal ile yumuşak silme.
+  assigneeId        String?                 @db.Uuid
+  workflowId        String?                 @db.Uuid
+  workflowStep      Int                     @default(0)
+  cancelledAt       DateTime?
+  cancelReason      String                  @default("") @db.VarChar(1000)
+  deletedAt         DateTime?
+  createdById       String                  @db.Uuid
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @updatedAt
+  space             SharedSpace             @relation(fields: [spaceId], references: [id], onDelete: Restrict)
+  assignee          User?                   @relation("DocumentAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  workflow          WorkflowDefinition?     @relation(fields: [workflowId], references: [id], onDelete: SetNull)
+  comments          DocumentComment[]
+  grants            DocumentAccessGrant[]
+  createdBy         User                    @relation("DocumentCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  currentVersion    DocumentVersion?        @relation("DocumentCurrentVersion", fields: [currentVersionId], references: [id], onDelete: NoAction)
+  releasedVersion   DocumentVersion?        @relation("DocumentReleasedVersion", fields: [releasedVersionId], references: [id], onDelete: NoAction)
+  versions          DocumentVersion[]       @relation("DocumentVersions")
+  decisions         DocumentDecision[]
+  contractReviews   ContractReview[]
+  intakeRecord      IntakeRecord?
+
+  @@unique([spaceId, number])
+  @@index([spaceId, status, updatedAt])
+  @@index([status, expiry])
+  @@index([assigneeId, status])
+  @@index([createdById, deletedAt])
+}
+
+model DocumentVersion {
+  id              String             @id @default(uuid()) @db.Uuid
+  documentId      String             @db.Uuid
+  sequence        Int
+  storagePath     String             @db.VarChar(2048)
+  filename        String             @db.VarChar(255)
+  mime            String             @db.VarChar(120)
+  size            BigInt
+  sha256          String             @db.Char(64)
+  metadata        Json
+  pageCount       Int                @default(0)
+  processing      ProcessingStatus   @default(QUEUED)
+  processor       String             @default("") @db.VarChar(120)
+  error           String             @default("") @db.VarChar(400)
+  createdById     String             @db.Uuid
+  createdAt       DateTime           @default(now())
+  document        Document           @relation("DocumentVersions", fields: [documentId], references: [id], onDelete: Cascade)
+  createdBy       User               @relation("DocumentVersionCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  currentFor      Document?          @relation("DocumentCurrentVersion")
+  releasedFor     Document[]         @relation("DocumentReleasedVersion")
+  pages           DocumentPage[]
+  job             DocumentJob?
+  decisions       DocumentDecision[]
+  contractReviews ContractReview[]   @relation("ContractReviewSource")
+  contractDrafts  ContractReview[]   @relation("ContractReviewDraft")
+  comments        DocumentComment[]
+
+  @@unique([documentId, sequence])
+  @@index([processing, createdAt])
+}
+
+model DocumentPage {
+  id         String          @id @default(uuid()) @db.Uuid
+  versionId  String          @db.Uuid
+  number     Int
+  text       String
+  searchText String
+  confidence Int?
+  version    DocumentVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+
+  @@unique([versionId, number])
+}
+
+model DocumentJob {
+  id        String           @id @default(uuid()) @db.Uuid
+  versionId String           @unique @db.Uuid
+  status    ProcessingStatus @default(QUEUED)
+  attempts  Int              @default(0)
+  error     String           @default("") @db.VarChar(400)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+  version   DocumentVersion  @relation(fields: [versionId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+}
+
+model DocumentDecision {
+  id         String                 @id @default(uuid()) @db.Uuid
+  documentId String                 @db.Uuid
+  versionId  String                 @db.Uuid
+  action     DocumentDecisionAction
+  reason     String                 @default("") @db.VarChar(1000)
+  actorId    String                 @db.Uuid
+  // Havale/atama hedefi, vekaleten işlem yapan için asıl yetkili ve durum geçişi.
+  targetUserId     String?          @db.Uuid
+  onBehalfOfUserId String?          @db.Uuid
+  fromStatus       DocumentStatus?
+  toStatus         DocumentStatus?
+  createdAt  DateTime               @default(now())
+  document   Document               @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  version    DocumentVersion        @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  actor      User                   @relation("DocumentDecisionActor", fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([documentId, createdAt])
+}
+
+model ContractReview {
+  id             String               @id @default(uuid()) @db.Uuid
+  documentId     String               @db.Uuid
+  versionId      String               @db.Uuid
+  status         ContractReviewStatus @default(RUNNING)
+  profile        Json
+  model          String               @db.VarChar(80)
+  sourceHash     String               @db.Char(64)
+  result         Json?
+  error          String               @default("") @db.VarChar(500)
+  selection      Json?
+  draftVersionId String?              @db.Uuid
+  createdById    String               @db.Uuid
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+  document       Document             @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  version        DocumentVersion      @relation("ContractReviewSource", fields: [versionId], references: [id], onDelete: Cascade)
+  draftVersion   DocumentVersion?     @relation("ContractReviewDraft", fields: [draftVersionId], references: [id], onDelete: SetNull)
+  createdBy      User                 @relation("ContractReviewCreator", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([documentId, createdAt])
+  @@index([createdById, status, updatedAt])
+}
+
+model RoutingRule {
+  id            String      @id @default(uuid()) @db.Uuid
+  intakeSpaceId String      @db.Uuid
+  documentType  String      @db.VarChar(80)
+  targetSpaceId String      @db.Uuid
+  automatic     Boolean     @default(false)
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  intakeSpace   SharedSpace @relation("RoutingRuleIntake", fields: [intakeSpaceId], references: [id], onDelete: Cascade)
+  targetSpace   SharedSpace @relation("RoutingRuleTarget", fields: [targetSpaceId], references: [id], onDelete: Cascade)
+
+  @@unique([intakeSpaceId, documentType])
+}
+
+model IntakeRecord {
+  id            String       @id @default(uuid()) @db.Uuid
+  documentId    String       @unique @db.Uuid
+  sourceSpaceId String       @db.Uuid
+  source        IntakeSource @default(UPLOAD)
+  predictedType String       @default("Diğer") @db.VarChar(80)
+  confidence    Int          @default(0)
+  reason        String       @default("") @db.VarChar(500)
+  // Tahmini üreten yöntem: "ai" (model) veya "rules" (anahtar kelime kuralları).
+  classifier    String       @default("rules") @db.VarChar(16)
+  status        IntakeStatus @default(PENDING)
+  targetSpaceId String?      @db.Uuid
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  document      Document     @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  sourceSpace   SharedSpace  @relation("IntakeRecordSource", fields: [sourceSpaceId], references: [id], onDelete: Cascade)
+  targetSpace   SharedSpace? @relation("IntakeRecordTarget", fields: [targetSpaceId], references: [id], onDelete: SetNull)
+
+  @@index([sourceSpaceId, status])
+}
+
+model GmailCursor {
+  spaceId   String      @id @db.Uuid
+  cursor    String      @default("") @db.VarChar(500)
+  updatedAt DateTime    @updatedAt
+  space     SharedSpace @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+}
+
+// Yetkilendirme (RBAC/ABAC): organizasyon birimleri, izin grubu olarak roller, birim bazlı rol atamaları, kullanıcıya özel
+// istisnalar, vekalet, belge bazlı erişim, belge türüne göre dinamik iş akışları ve belge görüşleri.
+// İzin anahtarları (document.view, document.approve, ...) server/access/catalog.ts içindeki katalogdan gelir.
+model OrganizationUnit {
+  id                  String                   @id @default(uuid()) @db.Uuid
+  name                String                   @unique @db.VarChar(120)
+  code                String?                  @unique @db.VarChar(40)
+  parentId            String?                  @db.Uuid
+  createdAt           DateTime                 @default(now())
+  updatedAt           DateTime                 @updatedAt
+  parent              OrganizationUnit?        @relation("UnitHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children            OrganizationUnit[]       @relation("UnitHierarchy")
+  spaces              SharedSpace[]
+  roleAssignments     UserRoleAssignment[]
+  permissionOverrides UserPermissionOverride[]
+  delegations         AccessDelegation[]
+  workflows           WorkflowDefinition[]
+}
+
+model AccessRole {
+  id            String                 @id @default(uuid()) @db.Uuid
+  key           String                 @unique @db.VarChar(40)
+  name          String                 @db.VarChar(120)
+  description   String                 @default("") @db.VarChar(500)
+  clearance     Int                    @default(2)
+  isSystem      Boolean                @default(false)
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
+  permissions   AccessRolePermission[]
+  assignments   UserRoleAssignment[]
+  delegations   AccessDelegation[]
+  workflowSteps WorkflowStep[]
+}
+
+model AccessRolePermission {
+  id         String      @id @default(uuid()) @db.Uuid
+  roleId     String      @db.Uuid
+  permission String      @db.VarChar(80)
+  scope      AccessScope @default(UNIT)
+  role       AccessRole  @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permission])
+}
+
+model UserRoleAssignment {
+  id          String            @id @default(uuid()) @db.Uuid
+  userId      String            @db.Uuid
+  roleId      String            @db.Uuid
+  unitId      String?           @db.Uuid
+  validFrom   DateTime          @default(now())
+  validUntil  DateTime?
+  reason      String            @default("") @db.VarChar(500)
+  createdById String?           @db.Uuid
+  createdAt   DateTime          @default(now())
+  revokedAt   DateTime?
+  user        User              @relation("UserRoleAssignments", fields: [userId], references: [id], onDelete: Cascade)
+  role        AccessRole        @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  unit        OrganizationUnit? @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  createdBy   User?             @relation("UserRoleAssignmentCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([userId, revokedAt, validUntil])
+  @@index([unitId, roleId])
+}
+
+model UserPermissionOverride {
+  id          String            @id @default(uuid()) @db.Uuid
+  userId      String            @db.Uuid
+  permission  String            @db.VarChar(80)
+  scope       AccessScope       @default(UNIT)
+  effect      AccessEffect      @default(ALLOW)
+  unitId      String?           @db.Uuid
+  validFrom   DateTime          @default(now())
+  validUntil  DateTime?
+  reason      String            @default("") @db.VarChar(500)
+  createdById String?           @db.Uuid
+  createdAt   DateTime          @default(now())
+  revokedAt   DateTime?
+  user        User              @relation("UserPermissionOverrides", fields: [userId], references: [id], onDelete: Cascade)
+  unit        OrganizationUnit? @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  createdBy   User?             @relation("UserPermissionOverrideCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([userId, revokedAt, validUntil])
+}
+
+model AccessDelegation {
+  id          String            @id @default(uuid()) @db.Uuid
+  fromUserId  String            @db.Uuid
+  toUserId    String            @db.Uuid
+  roleId      String            @db.Uuid
+  permissions Json
+  unitId      String?           @db.Uuid
+  startsAt    DateTime
+  endsAt      DateTime
+  reason      String            @db.VarChar(500)
+  createdById String?           @db.Uuid
+  createdAt   DateTime          @default(now())
+  revokedAt   DateTime?
+  fromUser    User              @relation("DelegationFrom", fields: [fromUserId], references: [id], onDelete: Cascade)
+  toUser      User              @relation("DelegationTo", fields: [toUserId], references: [id], onDelete: Cascade)
+  role        AccessRole        @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  unit        OrganizationUnit? @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  createdBy   User?             @relation("DelegationCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([toUserId, startsAt, endsAt, revokedAt])
+  @@index([fromUserId, endsAt])
+}
+
+model DocumentAccessGrant {
+  id          String    @id @default(uuid()) @db.Uuid
+  documentId  String    @db.Uuid
+  userId      String    @db.Uuid
+  permissions Json
+  clearance   Int       @default(5)
+  reason      String    @default("") @db.VarChar(500)
+  grantedById String?   @db.Uuid
+  expiresAt   DateTime?
+  createdAt   DateTime  @default(now())
+  revokedAt   DateTime?
+  document    Document  @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  user        User      @relation("DocumentGrants", fields: [userId], references: [id], onDelete: Cascade)
+  grantedBy   User?     @relation("DocumentGrantCreator", fields: [grantedById], references: [id], onDelete: SetNull)
+
+  @@index([documentId, userId, revokedAt])
+  @@index([userId, revokedAt])
+}
+
+model WorkflowDefinition {
+  id           String            @id @default(uuid()) @db.Uuid
+  key          String            @unique @db.VarChar(60)
+  name         String            @db.VarChar(120)
+  description  String            @default("") @db.VarChar(500)
+  documentType String?           @db.VarChar(80)
+  unitId       String?           @db.Uuid
+  active       Boolean           @default(true)
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+  unit         OrganizationUnit? @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  steps        WorkflowStep[]
+  documents    Document[]
+
+  @@index([documentType, unitId, active])
+}
+
+model WorkflowStep {
+  id         String             @id @default(uuid()) @db.Uuid
+  workflowId String             @db.Uuid
+  order      Int
+  name       String             @db.VarChar(120)
+  status     DocumentStatus
+  permission String             @db.VarChar(80)
+  roleId     String?            @db.Uuid
+  workflow   WorkflowDefinition @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  role       AccessRole?        @relation(fields: [roleId], references: [id], onDelete: SetNull)
+
+  @@unique([workflowId, order])
+}
+
+model DocumentComment {
+  id         String              @id @default(uuid()) @db.Uuid
+  documentId String              @db.Uuid
+  versionId  String?             @db.Uuid
+  authorId   String              @db.Uuid
+  kind       DocumentCommentKind @default(NOTE)
+  body       String              @db.VarChar(4000)
+  createdAt  DateTime            @default(now())
+  document   Document            @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  version    DocumentVersion?    @relation(fields: [versionId], references: [id], onDelete: SetNull)
+  author     User                @relation("DocumentCommentAuthor", fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@index([documentId, createdAt])
 }

@@ -101,6 +101,24 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .login-mode-toggle { width: 100%; margin-top: 12px; border: 0; background: transparent; color: #d9a568; font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; }
 .login-mode-toggle:hover { color: #f0bd7d; text-decoration: underline; }
 .login-mode-toggle:focus-visible { outline: 2px solid #dd8424; outline-offset: 3px; border-radius: 4px; }
+/* Yerel geliştirme yığını: giriş ekranındaki test yöneticisi kutusu (API ipucu döndürmezse hiç çizilmez). */
+.dev-login-hint { margin: 0 0 18px; padding: 11px 12px; display: grid; grid-template-columns: 34px minmax(0,1fr); gap: 9px 10px; align-items: center; border: 1px dashed #7a5a2a; border-radius: 10px; background: #2a2118; color: #e6c79c; font-size: 10.5px; line-height: 1.45; }
+.dev-login-hint-icon { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 9px; background: #3a2c1c; color: #f0bd7d; }
+.dev-login-hint-body { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.dev-login-hint-body strong { color: #f3d9b1; font-size: 11px; }
+.dev-login-hint-body small { color: #c7ab86; font-size: 10px; word-break: break-all; }
+.dev-login-hint-body code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #ffe0b8; }
+.dev-login-hint-button { grid-column: 1 / -1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 12px; border: 1px solid #b06a1f; border-radius: 9px; background: #3b2a16; color: #ffd9a8; font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; }
+.dev-login-hint-button:hover { background: #4a3419; }
+.dev-login-hint-button:focus-visible { outline: 2px solid #dd8424; outline-offset: 3px; }
+.dev-login-hint-users { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px dashed #5a4224; }
+.dev-login-hint-users label { display: flex; flex-direction: column; gap: 4px; font-size: 10px; font-weight: 700; color: #f3d9b1; }
+.dev-login-hint-users select { padding: 7px 8px; border: 1px solid #7a5a2a; border-radius: 8px; background: #3a2c1c; color: #ffe0b8; font: inherit; font-size: 11px; }
+.dev-login-hint-users small { color: #c7ab86; font-size: 10px; }
+.dev-login-hint-users .dev-login-hint-button:disabled { opacity: 0.55; cursor: not-allowed; }
+.erp-login[data-theme="light"] .dev-login-hint-users { border-top-color: #e0b98a; }
+.erp-login[data-theme="light"] .dev-login-hint-users label { color: #6b4413; }
+.erp-login[data-theme="light"] .dev-login-hint-users select { border-color: #e0b98a; background: #fffaf3; color: #7a4f1d; }
 .login-card-footer { margin-top: 21px; padding-top: 17px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid #28323c; color: #657280; font-size: 8.5px; }
 .login-card-footer span:first-child { display: flex; align-items: center; gap: 5px; color: #738292; }
 .login-card-footer svg { color: #4eaf7c; }
@@ -117,6 +135,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .erp-login[data-theme="light"] .remember-row { color: #5e6975; }
 .erp-login[data-theme="light"] .login-card-footer { border-color: #e5e8eb; }
 .erp-login[data-theme="light"] .login-copyright { color: #7c8793; }
+.erp-login[data-theme="light"] .dev-login-hint { border-color: #e0b98a; background: #fff6ea; color: #7a4f1d; }
+.erp-login[data-theme="light"] .dev-login-hint-icon { background: #fde9cf; color: #b86a12; }
+.erp-login[data-theme="light"] .dev-login-hint-body strong { color: #6b4413; }
+.erp-login[data-theme="light"] .dev-login-hint-body small { color: #8a5f2b; }
+.erp-login[data-theme="light"] .dev-login-hint-body code { color: #5c3a0e; }
+.erp-login[data-theme="light"] .dev-login-hint-button { border-color: #dd8424; background: #fff; color: #9a5510; }
+.erp-login[data-theme="light"] .dev-login-hint-button:hover { background: #fff1e0; }
 
 .portal-shell { min-height: 100vh; display: grid; grid-template-columns: 238px minmax(0, 1fr); }
 .sidebar { position: fixed; inset: 0 auto 0 0; z-index: 40; width: 238px; display: flex; flex-direction: column; color: #aeb9c9; background: var(--sidebar); border-right: 1px solid #1a293c; }

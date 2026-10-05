@@ -10,6 +10,8 @@ const { d1, r2 } = hostingConfig;
 
 // macOS Seatbelt blocks FSEvents, so Codex previews need polling for HMR.
 const isCodexSeatbeltSandbox = process.env.CODEX_SANDBOX === "seatbelt";
+// Yerel yığın farklı bir API portu kullanabilir (scripts/local-stack.mjs FILEHUB_API_URL verir).
+const apiTarget = process.env.FILEHUB_API_URL ?? "http://127.0.0.1:4100";
 
 // The local Vinext server is the only supported runtime during development.
 // Keep its browser boundary explicit as well as the Fastify API boundary.
@@ -82,12 +84,17 @@ export default defineConfig(async () => {
 
   return {
     server: {
-      ...(isCodexSeatbeltSandbox ? { watch: { useFsEvents: false, usePolling: true } } : {}),
+      watch: {
+        // Yerel yığın günlükleri, Playwright izleri ve Wrangler durumu proje ağacına yazılır; HMR ve sayfa
+        // yenilemesini tetiklememeli (Playwright iz kaynakları HTML dosyalarıdır).
+        ignored: ["**/.local/**", "**/.wrangler/**"],
+        ...(isCodexSeatbeltSandbox ? { useFsEvents: false, usePolling: true } : {}),
+      },
       headers: localUiSecurityHeaders,
       proxy: {
-        "/api": { target: "http://127.0.0.1:4100", changeOrigin: false },
-        "/healthz": { target: "http://127.0.0.1:4100", changeOrigin: false },
-        "/readyz": { target: "http://127.0.0.1:4100", changeOrigin: false },
+        "/api": { target: apiTarget, changeOrigin: false },
+        "/healthz": { target: apiTarget, changeOrigin: false },
+        "/readyz": { target: apiTarget, changeOrigin: false },
       },
     },
     preview: { headers: localUiSecurityHeaders },

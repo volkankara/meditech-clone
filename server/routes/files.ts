@@ -1,6 +1,7 @@
 import { Readable } from "node:stream";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { assertNotReservedPath, isReservedDocumentPath } from "../dms/storage.js";
 import { Permission } from "../lib/permissions.js";
 import { assertAllowedFilename, normalizeRelativePath } from "../lib/path.js";
 import type { NextcloudClient } from "../nextcloud/client.js";
@@ -22,7 +23,9 @@ export async function fileRoutes(app: FastifyInstance, nextcloud: NextcloudClien
     const { path } = pathQuery.parse(request.query);
     const access = await requireSpacePermission(id, request.auth!.userId, Permission.VIEW);
     const normalized = normalizeRelativePath(path);
-    const entries = await nextcloud.listFiles(access.space.nextcloudMountPoint!, normalized);
+    assertNotReservedPath(normalized);
+    // Belge Merkezi sistem klasörü dosya gezgininde gösterilmez; belgeler Belge Merkezi ekranından yönetilir.
+    const entries = (await nextcloud.listFiles(access.space.nextcloudMountPoint!, normalized)).filter((entry) => normalized || !isReservedDocumentPath(entry.name));
     await writeAudit(request, { spaceId: id, action: "SPACE_FILES_VIEWED", objectType: "folder", objectName: normalized || "/", metadata: { itemCount: entries.length } });
     return entries;
   });
@@ -32,6 +35,7 @@ export async function fileRoutes(app: FastifyInstance, nextcloud: NextcloudClien
     const query = downloadQuery.parse(request.query);
     const access = await requireSpacePermission(id, request.auth!.userId, Permission.DOWNLOAD);
     const normalized = normalizeRelativePath(query.path);
+    assertNotReservedPath(normalized);
     const response = await nextcloud.downloadFile(access.space.nextcloudMountPoint!, normalized);
     const contentType = response.headers.get("content-type")?.split(";")[0] ?? "application/octet-stream";
     const disposition = query.disposition === "inline" && previewMimeTypes.has(contentType) ? "inline" : "attachment";
@@ -52,6 +56,7 @@ export async function fileRoutes(app: FastifyInstance, nextcloud: NextcloudClien
     const { path } = folderSchema.parse(request.body);
     const access = await requireSpacePermission(id, request.auth!.userId, Permission.UPLOAD);
     const normalized = normalizeRelativePath(path);
+    assertNotReservedPath(normalized);
     assertAllowedFilename(normalized.split("/").at(-1)!);
     await nextcloud.createFolder(access.space.nextcloudMountPoint!, normalized);
     await writeAudit(request, { spaceId: id, action: "FOLDER_CREATED", objectType: "folder", objectName: normalized });
@@ -64,6 +69,8 @@ export async function fileRoutes(app: FastifyInstance, nextcloud: NextcloudClien
     const access = await requireSpacePermission(id, request.auth!.userId, Permission.EDIT);
     const sourcePath = normalizeRelativePath(body.sourcePath);
     const destinationPath = normalizeRelativePath(body.destinationPath);
+    assertNotReservedPath(sourcePath);
+    assertNotReservedPath(destinationPath);
     assertAllowedFilename(destinationPath.split("/").at(-1)!);
     await nextcloud.move(access.space.nextcloudMountPoint!, sourcePath, destinationPath, false);
     await writeAudit(request, { spaceId: id, action: "FILE_RENAMED", objectType: "file", objectName: destinationPath, metadata: { sourcePath } });
@@ -75,6 +82,7 @@ export async function fileRoutes(app: FastifyInstance, nextcloud: NextcloudClien
     const { path } = deleteSchema.parse(request.body);
     const access = await requireSpacePermission(id, request.auth!.userId, Permission.DELETE);
     const normalized = normalizeRelativePath(path);
+    assertNotReservedPath(normalized);
     await nextcloud.delete(access.space.nextcloudMountPoint!, normalized);
     await writeAudit(request, { spaceId: id, action: "FILE_DELETED", objectType: "file", objectName: normalized });
     return reply.code(204).send();
