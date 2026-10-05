@@ -2,6 +2,9 @@ import { z } from "zod";
 
 const booleanString = z.enum(["true", "false"]).transform((value) => value === "true");
 const optionalSecret = z.preprocess((value) => value === "" ? undefined : value, z.string().min(1).optional());
+// Portable sockaddr_un limit: macOS permits 103 path bytes plus the terminator (Linux permits more).
+const optionalUnixSocket = z.preprocess((value) => value === "" ? undefined : value, z.string()
+  .refine((value) => value.startsWith("/") && !value.includes("\0") && Buffer.byteLength(value, "utf8") <= 103, "Mutlak, NUL içermeyen, en fazla 103 UTF-8 baytlık Unix socket yolu gerekli.").optional());
 
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -47,6 +50,7 @@ const envSchema = z.object({
   DMS_MALWARE_SCANNER_MODE: z.enum(["disabled", "clamav", "development"]).default("disabled"),
   DMS_CLAMAV_HOST: z.string().trim().min(1).default("127.0.0.1"),
   DMS_CLAMAV_PORT: z.coerce.number().int().min(1).max(65535).default(3310),
+  DMS_CLAMAV_SOCKET: optionalUnixSocket,
   DMS_CLAMAV_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120_000).default(30_000),
   DMS_SERVER_PROCESSING_ENABLED: booleanString.default(false),
   DMS_PROCESSING_TIMEOUT_MS: z.coerce.number().int().min(1000).max(1_800_000).default(300_000),

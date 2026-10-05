@@ -77,3 +77,14 @@ test("production ortamı yalnız gerçek ClamAV veya fail-closed disabled moduna
   assert.equal(loadConfig({ ...baseEnv, NODE_ENV: "production", DMS_SERVER_PROCESSING_ENABLED: "false" }).DMS_SERVER_PROCESSING_ENABLED, true);
   assert.equal(loadConfig({ ...baseEnv, NODE_ENV: "development", DMS_SERVER_PROCESSING_ENABLED: "false" }).DMS_SERVER_PROCESSING_ENABLED, false);
 });
+
+test("optional ClamAV Unix socket requires a portable absolute non-NUL byte-bounded path", () => {
+  assert.equal(loadConfig(baseEnv).DMS_CLAMAV_SOCKET, undefined);
+  assert.equal(loadConfig({ ...baseEnv, DMS_CLAMAV_SOCKET: "" }).DMS_CLAMAV_SOCKET, undefined);
+  assert.equal(loadConfig({ ...baseEnv, NODE_ENV: "production", DMS_MALWARE_SCANNER_MODE: "clamav", DMS_CLAMAV_SOCKET: "/var/run/clamav/clamd.ctl" }).DMS_CLAMAV_SOCKET, "/var/run/clamav/clamd.ctl");
+  assert.equal(loadConfig({ ...baseEnv, DMS_CLAMAV_SOCKET: `/${"a".repeat(102)}` }).DMS_CLAMAV_SOCKET?.length, 103);
+  for (const path of ["relative.sock", " ", "\0/tmp/clam.sock", "/tmp/clam\0.sock", `/${"a".repeat(103)}`, `/${"ğ".repeat(52)}`, "\\var\\clam.sock"]) {
+    assert.throws(() => loadConfig({ ...baseEnv, DMS_CLAMAV_SOCKET: path }), /DMS_CLAMAV_SOCKET/);
+  }
+  assert.throws(() => loadConfig({ ...baseEnv, NODE_ENV: "production", DMS_MALWARE_SCANNER_MODE: "development", DMS_CLAMAV_SOCKET: "/var/run/clamav/clamd.ctl" }), /production ortamında development olamaz/);
+});
