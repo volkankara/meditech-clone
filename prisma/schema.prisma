@@ -448,6 +448,8 @@ model Document {
   contractReviews   ContractReview[]
   intakeRecord      IntakeRecord?
   typeSchema        DocumentTypeSchema?      @relation("DocumentTypeSnapshot", fields: [typeSchemaId], references: [id], onDelete: Restrict)
+  outgoingRelations DocumentRelation[]      @relation("DocumentRelationSource")
+  incomingRelations DocumentRelation[]      @relation("DocumentRelationTarget")
 
   @@unique([spaceId, number])
   @@index([number])
@@ -457,6 +459,23 @@ model Document {
   @@index([publishedAt])
   @@index([assigneeId, status])
   @@index([createdById, deletedAt])
+}
+
+// Active duplicates use a partial unique index; removed links retain their history.
+model DocumentRelation {
+  id               String    @id @default(uuid()) @db.Uuid
+  sourceDocumentId String    @db.Uuid
+  targetDocumentId String    @db.Uuid
+  kind             String    @db.VarChar(20)
+  createdById      String    @db.Uuid
+  createdAt        DateTime  @default(dbgenerated("timezone('utc'::text, now())"))
+  removedAt        DateTime?
+  removedById      String?   @db.Uuid
+  source           Document  @relation("DocumentRelationSource", fields: [sourceDocumentId], references: [id], onDelete: Restrict)
+  target           Document  @relation("DocumentRelationTarget", fields: [targetDocumentId], references: [id], onDelete: Restrict)
+
+  @@index([sourceDocumentId, removedAt, id])
+  @@index([targetDocumentId, removedAt, id])
 }
 
 model DocumentVersion {

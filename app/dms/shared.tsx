@@ -50,7 +50,7 @@ type DecisionAction = "SUBMIT" | "FORWARD" | "ASSIGN" | "CONTROL" | "APPROVE" | 
 /** Sunucunun izin verdiği belge işlemleri; arayüz düğmeleri yalnız bu listeye bağlanır (server/access/catalog.ts). */
 export type DocumentActionKey =
   | "view" | "view_history" | "download" | "print" | "edit" | "delete" | "submit" | "forward" | "assign" | "comment"
-  | "review" | "control" | "return" | "approve" | "reject" | "cancel" | "revise" | "archive" | "restore" | "share" | "manage_access" | "transfer";
+  | "review" | "control" | "return" | "approve" | "reject" | "cancel" | "revise" | "archive" | "restore" | "share" | "manage_access" | "manage_relations" | "transfer";
 
 export type DocumentMetadata = {
   typeSchemaId?: string | null;
@@ -251,6 +251,7 @@ export const confidentialityOptions: Array<{ value: Confidentiality; label: stri
   { value: "TOP_SECRET", label: "Çok gizli", hint: "Yalnız özel yetki ve erişim verilenler" },
 ];
 export const actionLabels: Record<DocumentActionKey, string> = {
+  manage_relations: "Belge ilişkilerini yönet",
   view: "Görüntüle",
   view_history: "Geçmişi görüntüle",
   download: "İndir",

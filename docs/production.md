@@ -39,6 +39,12 @@ Kod migration'ı eski belge ve sürüm numaralarını değiştirmeden rezervasyo
 
 Sistem yöneticisi başlangıç alt sınırını artırabilir fakat sayaç geriye gitmez. Tür şemasını devre dışı bırakmak yeni belgeleri kurum varsayılanına geçirir; mevcut numara ve geçmiş pinler korunur. Manuel politikalar belge erişim yetkisini genişletmez. Kullanım, çakışma sınırı ve testler [geliştirme belgesinde](development.md#merkezi-belge-kodları) açıklanır.
 
+## İlişki geçmişi ve migration
+
+İlişki migration'ı mevcut belge ve sürümleri yeniden yazmaz. Bağlantı kaldırma geçmişi ve audit birlikte yedeklenmelidir. İlişki satırını elle silmek veya uçlarını/türünü değiştirmek DB trigger'ıyla reddedilir; belge FK'ları kalıcı belge silmesini de engeller. Gelecek retention/imha fazı ilişki geçmişini de kapsamalıdır; trigger veya FK devre dışı bırakmak bakım yöntemi değildir. Büyük grafik ve aday sorgusu yük bütçesi henüz kabul edilmedi; 100k performans ve gerçek veri kopyası migration/restore kapıları açıktır.
+
+İlişki yönetimi mevcut düzenleme iznini kullanır, yeni rol veya özel içerik erişimi vermez. Onaylı sürüm değişmez; hold ve kapalı alan altında ilişki ekleme/kaldırma yasaktır. Ayrıntılar [geliştirme belgesinde](development.md#belge-ilişkileri) açıklanır.
+
 ## DMS worker işletimi
 
 Worker ayarları ve yerel doğrulama [geliştirme belgesinde](development.md#kalıcı-belge-işleme) açıklanır. Production'da istemci çıkarım API'si kapalıdır. `DMS_MALWARE_SCANNER_MODE=disabled` güvenli bir kapalı durumdur; yeni dosya kabul edilmez. Gerçek ClamAV kullanılacaksa temiz belge, EICAR, timeout ve servisin kapanması ayrıca staging'de doğrulanmalıdır. İşleyen dosyalar için scanner imza güncelliği ve motorun dosya boyutu sınırı DMS sınırıyla uyumlu olmalıdır.

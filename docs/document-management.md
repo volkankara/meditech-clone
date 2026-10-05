@@ -11,6 +11,7 @@ Belge Merkezi, "Buray Belge Merkezi" pilotunun (buray-dms) File Hub mimarisine t
 - Arama: belge üstverisi ve güncel sürüm sayfa metni üzerinde Türkçe duyarlı normalize edilmiş alt dize araması; sonuçlar yalnız erişilebilir alanlarla sınırlıdır ve eşleşen sayfa/özet döner.
 - İş akışı ve yetkilendirme: birimli (departman) alanlarda belge türüne göre tanımlı adımlar (`DRAFT → REVIEW → CONTROL_PENDING → APPROVAL_PENDING → APPROVED`, iade `RETURNED`, ret `REJECTED`, revizyon `IN_REVISION`, iptal `CANCELLED`, arşiv `ARCHIVED`); birimsiz alanlarda tek adımlı `DRAFT → APPROVAL_PENDING → APPROVED | REJECTED | RETURNED`. Kararlar sürüme bağlanır (`DocumentDecision`) ve rol, sürüm, durum geçişi, gerekçe ve vekalet bilgisiyle denetim izine yazılır. Onaylı sürüm değiştirilemez; değişiklik revizyonla yeni sürüm açar. Erişim rol + birim + gizlilik seviyesi + durum + iş akışı görevi + sahiplik ile verilir; ayrıntılar [authorization.md](authorization.md). Saklama kilidi (`hold`) yalnız alan sahibince değiştirilir; kalıcı silme yoktur (taslaklar yumuşak silinir, diğerleri iptal edilir).
 - Kayıt arşivi, iş kuyruğu, belge etkinliği ve JSON envanter dışa aktarma (`GET /api/dms/export`, depolama yolları hariç).
+- Belge ilişkileri: içerir, atıfta bulunur, yerine geçer ve çift yönlü ilgili-belge bağları; iki uç yetkisi, döngü/duplicate koruması, gizli hedef süzme ve saklanan kaldırma geçmişi. İlişkiler sürüm içeriğinden bağımsızdır; kullanım [geliştirme belgesinde](development.md#belge-ilişkileri) açıklanır.
 - AI sözleşme incelemesi: OpenAI Responses API, katı JSON şeması, `store:false`; alıntılar kaynak sayfa metniyle birebir/tekil doğrulanır; seçilen değişikliklerden düz Word taslağı üretilir.
 - Belge kabul: departman ortak alanları + belge kabul alanı, kural tabanlı sınıflandırma, otomatik/elle yönlendirme, kişisel alanlar ve Gmail ek alımı.
 
@@ -86,6 +87,8 @@ Tüm uçlar `/api/dms` altındadır, oturum ve (değiştirici isteklerde) CSRF t
 | `POST /documents/:id/transfer` · `GET /documents/:id/transfer-targets` | Departmanlar arası yönlendirme (`revision`, `targetSpaceId`, zorunlu `reason`; uzman ve müdür): dosyalar hedef alanın klasörüne taşınır, kota aktarılır, belge hedefte taslak olarak yeniden başlar; karar ve iki denetim izi kaydı yazılır |
 | `GET/POST /documents/:id/comments` | Görüş ve notlar |
 | `GET/POST/DELETE /documents/:id/grants` | Belge bazlı özel erişim (`document.manage_access`) |
+| `GET /documents/:id/relations?after` · `POST /documents/:id/relations` · `DELETE /documents/:id/relations/:relationId` | Görünür ilişki sayfası, `{ targetDocumentId, kind, sourceRevision, targetRevision }` ile ilişki kurma ve yalnız bağlantıyı kaldırma |
+| `GET /documents/:id/relation-candidates?q&after` | İki uçta ilişki yönetimi için yetkili hedefler; en az iki karakter arama, cursor sayfalama |
 | `DELETE /documents/:id` | Taslağı yumuşak silme (yalnız hazırlayan, iş akışına girmemiş) |
 | `GET /documents/:id/access` · `GET /upload-targets` · `GET /users` | Yetki özeti, belge oluşturulabilecek alanlar, kullanıcı dizini |
 | `GET/POST /documents/:id/contract-reviews` · `POST /documents/:id/contract-draft` | AI sözleşme incelemesi ve Word taslağı |

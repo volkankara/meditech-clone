@@ -93,6 +93,8 @@ export const documentActions = {
   print: { permission: "document.print", statuses: [] },
   // Onaylı belge: birimsiz (eski tek adımlı) alanda düzenleme yeni taslak açar; iş akışına bağlı belgede yalnız revizyon.
   edit: { permission: "document.edit", statuses: [...editableStatuses, "APPROVED"] },
+  // Links are independently audited records, not a mutation of the approved file/metadata snapshot.
+  manage_relations: { permission: "document.edit", statuses: [...editableStatuses, "APPROVED"] },
   delete: { permission: "document.delete_draft", statuses: ["DRAFT"] },
   submit: { permission: "document.submit", statuses: ["DRAFT", "RETURNED", "REJECTED", "IN_REVISION"] },
   forward: { permission: "document.forward", statuses: ["REVIEW", "CONTROL_PENDING"] },

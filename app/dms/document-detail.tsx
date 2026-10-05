@@ -5,6 +5,7 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import { EmptyPanel, errorMessage, formatBytes, formatDate, formatDateTime, useModalFocus, type ApiClient, type NoticeKind } from "../portal-ui";
 import { ContractReviewPanel } from "./contract-review";
 import { DocumentPreview } from "./document-preview";
+import { DocumentRelationsPanel } from "./document-relations";
 import {
   actionLabels,
   applySuggestions,
@@ -35,7 +36,7 @@ import {
   type TransferTarget,
 } from "./shared";
 
-type DetailTab = "preview" | "metadata" | "versions" | "history" | "comments" | "contract" | "activity" | "access";
+type DetailTab = "preview" | "metadata" | "relations" | "versions" | "history" | "comments" | "contract" | "activity" | "access";
 type ReasonMode = "reject" | "return" | "cancel" | "revise" | null;
 type PickerMode = "assign" | "forward" | null;
 type CandidateGroup = { label: string | null; items: AssigneeCandidate[] };
@@ -63,6 +64,8 @@ export const activityLabels: Record<string, string> = {
   DOCUMENT_CREATED: "Belge yüklendi",
   DOCUMENT_VERSION_ADDED: "Yeni sürüm yüklendi",
   DOCUMENT_METADATA_UPDATED: "Belge bilgileri güncellendi",
+  DOCUMENT_RELATION_ADDED: "Belge ilişkisi eklendi",
+  DOCUMENT_RELATION_REMOVED: "Belge ilişkisi kaldırıldı",
   DOCUMENT_ROLLED_BACK: "Önceki sürümden taslak oluşturuldu",
   DOCUMENT_REVISION_STARTED: "Revizyon başlatıldı",
   DOCUMENT_PROCESSED: "Belge işlendi",
@@ -111,13 +114,14 @@ const grantablePermissions: Array<{ key: string; label: string }> = [
   { key: "document.approve", label: "Onay" },
 ];
 
-export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose, onChanged, notify, processFile }: {
+export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose, onChanged, onOpenDocument, notify, processFile }: {
   api: ApiClient;
   id: string;
   settings: DmsSettings | null;
   startPage?: number;
   onClose: () => void;
   onChanged: () => Promise<void>;
+  onOpenDocument: (id: string) => void;
   notify: (kind: NoticeKind, message: string) => void;
   processFile: (documentId: string, versionId: string, file: File) => Promise<RoutingResult | null>;
 }) {
@@ -449,6 +453,7 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
         <div className="space-tabs dms-detail-tabs" role="tablist" aria-label="Belge detayları">
           <button type="button" role="tab" aria-selected={tab === "preview"} className={tab === "preview" ? "active" : ""} onClick={() => setTab("preview")}>Önizleme</button>
           <button type="button" role="tab" aria-selected={tab === "metadata"} className={tab === "metadata" ? "active" : ""} onClick={() => setTab("metadata")}>Belge bilgileri</button>
+          <button type="button" role="tab" aria-selected={tab === "relations"} className={tab === "relations" ? "active" : ""} onClick={() => setTab("relations")}>İlişkiler</button>
           <button type="button" role="tab" aria-selected={tab === "versions"} className={tab === "versions" ? "active" : ""} onClick={() => setTab("versions")}>Sürümler ({detail.versions.length})</button>
           <button type="button" role="tab" aria-selected={tab === "history"} className={tab === "history" ? "active" : ""} onClick={() => setTab("history")}>Onay geçmişi</button>
           <button type="button" role="tab" aria-selected={tab === "comments"} className={tab === "comments" ? "active" : ""} onClick={() => setTab("comments")}><MessageSquare size={14} />Görüşler{detail.comments.length ? ` (${detail.comments.length})` : ""}</button>
@@ -471,6 +476,7 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
             <p className="dms-muted">{canEdit ? "Bilgi değişiklikleri sürümlenir." : document.status === "APPROVED" && governed ? "Onaylı belge değiştirilemez; değişiklik için revizyon oluşturun." : "Bu belgeyi düzenleme yetkiniz yok veya belge kilitli."} Gizlilik seviyesi kimlerin görebileceğini belirler: rol yetkisi seviyeyi karşılamayan kullanıcılar belgeyi listede göremez.</p>
             {detail.isOwner && <button type="button" className="secondary-button" disabled={busy} onClick={() => void transition("hold", { hold: !document.hold }, "Saklama kilidi güncellendi.")}><LockKeyhole size={15} />{document.hold ? "Saklama kilidini kaldır" : "Saklama kilidi koy"}</button>}
           </form>}
+          {tab === "relations" && <DocumentRelationsPanel key={id} api={api} document={document} canManage={can("manage_relations")} onChanged={refreshAll} onOpen={onOpenDocument} />}
           {tab === "versions" && <div className="dms-version-list">{detail.versions.map((item) => <article className="dms-version-card" key={item.id}>
             <div className="dms-version-head"><div><h3>Sürüm {item.sequence}{item.id === document.releasedVersionId && <span className="status-badge approved">Onaylı sürüm</span>}{item.id === document.currentVersionId && <span className="status-badge">Güncel</span>}</h3><p className="dms-muted">{item.filename} · {formatBytes(Number(item.size))} · {formatDateTime(item.createdAt)} · {item.createdBy?.displayName ?? "—"}</p><p className="dms-muted">{processingLabels[item.processing]}{item.pageCount ? ` · ${item.pageCount} sayfa` : ""}{item.processor ? ` · ${item.processor}` : ""}{item.error ? ` · ${item.error}` : ""}</p></div><History size={20} /></div>
             <details className="dms-version-details"><summary>Sürüm bilgileri ve dosya doğrulama</summary><p className="dms-muted">SHA-256: {item.sha256}</p><pre className="dms-json">{JSON.stringify(item.metadata, null, 2)}</pre></details>

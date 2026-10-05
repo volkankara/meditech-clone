@@ -1,7 +1,7 @@
 // Kullanıcının etkin yetkilerini (Subject) veritabanından derler: birim bazlı rol atamaları, kullanıcıya özel
 // istisnalar, aktif vekaletler, belge bazlı erişim kayıtları ve eski ortak alan üyeliği bitleri. Süresi dolmuş,
 // iptal edilmiş veya henüz başlamamış kayıtlar dikkate alınmaz; vekalet süresi bitince yetki kendiliğinden düşer.
-import type { AccessEffect, AccessScope, SharedSpace, SpaceVisibility, UserRole } from "@prisma/client";
+import type { AccessEffect, AccessScope, Prisma, SharedSpace, SpaceVisibility, UserRole } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 import { effectivePermissions } from "../services/access.js";
 import { isPermissionKey, legacyClearance, legacyPermissionMap, type PermissionKey, type Scope } from "./catalog.js";
@@ -13,11 +13,12 @@ let unitCache: { loadedAt: number; units: UnitMap } | null = null;
 const unitCacheTtlMs = 5_000;
 
 /** Birim hiyerarşisi küçük ve seyrek değişir; istek başına tek sorgu yerine kısa süreli önbellek kullanılır. */
-export async function loadUnits(): Promise<UnitMap> {
-  if (unitCache && Date.now() - unitCache.loadedAt < unitCacheTtlMs) return unitCache.units;
-  const rows = await prisma.organizationUnit.findMany({ select: { id: true, name: true, parentId: true } });
+export async function loadUnits(db: Prisma.TransactionClient = prisma): Promise<UnitMap> {
+  if (db === prisma && unitCache && Date.now() - unitCache.loadedAt < unitCacheTtlMs) return unitCache.units;
+  const rows = await db.organizationUnit.findMany({ select: { id: true, name: true, parentId: true } });
   const units: UnitMap = new Map(rows.map((row) => [row.id, row]));
-  unitCache = { loadedAt: Date.now(), units };
+  // Never publish an interactive transaction's uncommitted view to the shared cache.
+  if (db === prisma) unitCache = { loadedAt: Date.now(), units };
   return units;
 }
 
@@ -98,23 +99,23 @@ export type SubjectDetails = Subject & {
 };
 
 /** Kullanıcının etkin yetkilerini derler. Sistem yöneticisi belge içeriğine örtük erişim kazanmaz (görev ayrılığı). */
-export async function loadSubject(userId: string, options: SubjectOptions = {}): Promise<SubjectDetails> {
+export async function loadSubject(userId: string, options: SubjectOptions = {}, db: Prisma.TransactionClient = prisma): Promise<SubjectDetails> {
   const now = options.now ?? new Date();
   const [user, assignments, overrides, delegations, documentGrants, units] = await Promise.all([
-    prisma.user.findUnique({ where: { id: userId }, select: { role: true } }),
-    prisma.userRoleAssignment.findMany({
+    db.user.findUnique({ where: { id: userId }, select: { role: true } }),
+    db.userRoleAssignment.findMany({
       where: { userId, ...activeWindow(now) },
       include: { role: { include: { permissions: true } }, unit: { select: { id: true, name: true } } },
     }),
-    prisma.userPermissionOverride.findMany({ where: { userId, ...activeWindow(now) } }),
-    prisma.accessDelegation.findMany({
+    db.userPermissionOverride.findMany({ where: { userId, ...activeWindow(now) } }),
+    db.accessDelegation.findMany({
       where: { toUserId: userId, revokedAt: null, startsAt: { lte: now }, endsAt: { gt: now }, fromUser: { status: "ACTIVE" } },
       include: { role: { include: { permissions: true } }, unit: { select: { id: true, name: true } }, fromUser: { select: { id: true, displayName: true } } },
     }),
     options.documentId
-      ? prisma.documentAccessGrant.findMany({ where: { documentId: options.documentId, userId, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] } })
+      ? db.documentAccessGrant.findMany({ where: { documentId: options.documentId, userId, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] } })
       : Promise.resolve([]),
-    loadUnits(),
+    loadUnits(db),
   ]);
   return assembleSubject(userId, { role: user?.role ?? null, assignments, overrides, delegations, documentGrants, units }, options.spaces);
 }
@@ -198,9 +199,9 @@ export function assembleSubject(userId: string, rows: SubjectRows, spaces?: Iter
 }
 
 /** Belge detayı için alan + üyelik yükler ve eski bitleri Subject'e ekler. */
-export async function subjectForSpace(userId: string, space: Pick<SharedSpace, "id" | "ownerId" | "visibility">, documentId?: string): Promise<SubjectDetails & { memberPermissions: number | null }> {
-  const membership = await prisma.spaceMember.findUnique({ where: { spaceId_userId: { spaceId: space.id, userId } }, select: { permissions: true } });
-  const subject = await loadSubject(userId, { spaces: [{ id: space.id, ownerId: space.ownerId, visibility: space.visibility, memberPermissions: membership?.permissions ?? null }], documentId });
+export async function subjectForSpace(userId: string, space: Pick<SharedSpace, "id" | "ownerId" | "visibility">, documentId?: string, db: Prisma.TransactionClient = prisma): Promise<SubjectDetails & { memberPermissions: number | null }> {
+  const membership = await db.spaceMember.findUnique({ where: { spaceId_userId: { spaceId: space.id, userId } }, select: { permissions: true } });
+  const subject = await loadSubject(userId, { spaces: [{ id: space.id, ownerId: space.ownerId, visibility: space.visibility, memberPermissions: membership?.permissions ?? null }], documentId }, db);
   return { ...subject, memberPermissions: membership?.permissions ?? null };
 }
 

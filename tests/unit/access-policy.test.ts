@@ -134,6 +134,18 @@ test("kapalı alan ve saklama kilidi: yalnız okuma işlemleri kalır", () => {
   const held = doc({ hold: true, status: "APPROVED", createdById: "uzman" });
   assert.equal(evaluate(mudur, held, "archive").allowed, false);
   assert.equal(evaluate(mudur, held, "revise").allowed, true);
+  assert.equal(evaluate(mudur, held, "manage_relations").allowed, false);
+});
+
+test("relation management reuses edit permission without rewriting approved content; deny and state gates remain", () => {
+  const editor = subject("uzman", roleGrants("UZMAN", hukuk));
+  const approved = doc({ status: "APPROVED", createdById: "other" });
+  assert.equal(evaluate(editor, approved, "edit").allowed, false);
+  assert.equal(evaluate(editor, approved, "manage_relations").allowed, true);
+  for (const state of ["REVIEW", "APPROVAL_PENDING", "ARCHIVED", "CANCELLED"] as const) assert.equal(evaluate(editor, doc({ status: state }), "manage_relations").allowed, false);
+  assert.equal(evaluate(editor, doc({ closedSpace: true }), "manage_relations").allowed, false);
+  const denied = subject("uzman", roleGrants("UZMAN", hukuk), [{ permission: "document.edit", scope: "UNIT", unitIds: [hukuk] }]);
+  assert.equal(evaluate(denied, approved, "manage_relations").allowed, false);
 });
 
 test("eski alan izinleri belge izinlerine eşlenir: onaylayan üye onaylar ama düzenleyemez", () => {

@@ -214,6 +214,6 @@ export function IntakeCenter({ api, spaces, settings, search, notify, onSpacesCh
       if (!created.replayed) await processFile(created.id, created.versionId, input.file, input.prepared);
       refresh();
     }} />}
-    {detailId && <DocumentDetailModal key={detailId} api={api} id={detailId} settings={settings} onClose={() => setDetailId(null)} onChanged={async () => refresh()} notify={notify} processFile={processFile} />}
+    {detailId && <DocumentDetailModal key={detailId} api={api} id={detailId} settings={settings} onClose={() => setDetailId(null)} onChanged={async () => refresh()} onOpenDocument={setDetailId} notify={notify} processFile={processFile} />}
   </section>;
 }

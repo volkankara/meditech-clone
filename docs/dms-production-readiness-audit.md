@@ -31,7 +31,7 @@ Production-ready kararı ancak aşağıdaki kapıların tamamı kapandığında 
 
 ### Kod ve veri modeli
 
-- `prisma/schema.prisma` ve 19 migration
+- `prisma/schema.prisma` ve 20 migration
 - `server/routes/documents.ts`, `server/routes/intake.ts`, `server/routes/contract-reviews.ts`
 - `server/services/documents.ts`, `server/services/intake.ts`, `server/services/transfer.ts`
 - `server/access/*`, `server/dms/*`, `server/services/audit.ts`
@@ -55,11 +55,13 @@ E2E sonucu uygulama davranışı hakkında bir başarısızlık kanıtı değild
 
 ### İyileştirme sonrası güncel kanıtlar
 
-5 Ekim 2026 tarihli son `npm run check:local` doğrulamasında 81 unit testi, production build ve SSR testi; 10 üst seviye entegrasyon senaryosu; 17 tarayıcı regresyonu ve ayrı sunucu işleme modunda iki E2E senaryosu geçti. Production dependency audit sıfır açık döndürdü. TypeScript, lint ve Prisma validate geçti. Prisma kontrolüne gerekli yerel `DATABASE_URL` açıkça sağlandı. Legacy paketteki iki worker testi bilerek atlanır ve hemen ardından ayrı worker modunda çalıştırılır; toplam 19 tarayıcı senaryosu doğrulanmıştır.
+5 Ekim 2026 tarihli son `npm run check:local` doğrulamasında 83 unit testi, production build ve SSR testi; 12 üst seviye entegrasyon senaryosu; 19 tarayıcı regresyonu ve ayrı sunucu işleme modunda iki E2E senaryosu geçti. Production dependency audit sıfır açık döndürdü. TypeScript, lint ve Prisma validate geçti. Prisma kontrolüne gerekli yerel `DATABASE_URL` açıkça sağlandı. Legacy paketteki iki worker testi bilerek atlanır ve hemen ardından ayrı worker modunda çalıştırılır; toplam 21 tarayıcı senaryosu doğrulanmıştır.
 
 Yeni senaryolar belge yükleyen sayfa kapandıktan sonra içerik aramasını ve Belge Kabul'den departmana otomatik yönlendirmeyi gerçek ayrı worker process ile kanıtlar. Entegrasyon paketi farklı süreçlerde claim, SIGKILL sonrası lease kurtarma, stale token reddi, UTC dışı PostgreSQL saat dilimi, geçici hata/backoff, kilitlenen indirme timeout'u, checksum/EICAR reddi ve kalıcı yönlendirme teslimatını kapsar. Karantinaya dönen sürümün daha önce çıkarılmış metni arama sonucuna sızmaz; geliştirme scanner kanıtı production içerik erişiminde kabul edilmez.
 
-Katalog senaryoları sistem yöneticisi yönetimini, yedi dinamik alan türünün validasyonunu, immutable şema sürümlerini, eşzamanlı revision yarışını, stale/kapalı tür reddini, eski belge pinlerini, açık şema yükseltmesini, rollback ve hassas audit redaksiyonunu kapsar. İzole eski-veri migration testi özel belge/snapshot tür adlarının korunduğunu ve geçmiş JSON'un yeniden yazılmadığını doğrular. Belge Kabul'de zorunlu metadata olmadan otomatik/elle yönlendirme engellenir; tamamlanan alanlar taşımada korunur. API kapanışı son erişim reddinin audit kaydını tamamlar. Yerel başlatıcı dolu portu veritabanı resetinden önce reddeder; doğrudan Node süreçleri aracı CLI orphan sorununu giderir.
+Katalog senaryoları sistem yöneticisi yönetimini, yedi dinamik alan türünün validasyonunu, immutable şema sürümlerini, eşzamanlı revision yarışını, stale/kapalı tür reddini, eski belge pinlerini, açık şema yükseltmesini, rollback ve hassas audit redaksiyonunu kapsar. İzole eski-veri migration testi özel belge/snapshot tür adlarının korunduğunu ve geçmiş JSON'un yeniden yazılmadığını doğrular. Belge Kabul'de zorunlu metadata olmadan otomatik/elle yönlendirme engellenir; tamamlanan alanlar taşımada korunur. API kapanışı son erişim reddinin audit kaydını tamamlar. Yerel başlatıcı dolu portu veritabanı resetinden önce reddeder ve normal test kapanışı alt süreçleri durdurur. Ancak kök başlatıcıya dışarıdan SIGTERM gönderilen bir denemede sahte Nextcloud alt süreci orphan olarak kaldı; süreç kimliği doğrulanarak durduruldu. Bütün kapanış sinyallerinde süreç ağacı temizliği ve tam yeniden başlatma kanıtı açık kalır.
+
+İlişki senaryoları her iki uçta merkezi yetki kontrolünü, DENY/hold/kapalı alan davranışını, yönlü ve yönsüz bağlantıları, eşzamanlı duplicate/döngü yarışını, silinmiş veya görünmeyen hedeflerin sonuç ve cursor'larda gizlenmesini ve soft-remove geçmişinin DB düzeyinde korunmasını kapsar. İki bağlantıyla sınırlandırılmış PostgreSQL havuzunda 20 paralel ilişki yazımı geçti; transaction içindeki yetki sorguları aynı bağlantıyı kullanır. Onaylı belgenin mevcut/yayınlanan sürüm pointer'ları ve snapshot'ı bağlantı eklenirken değişmez. İzole migration eski belge/sürüm verisini korur; iki E2E ilişki oluşturma, ters yönden gezinme/kaldırma ve viewer için gizli hedef/audit redaksiyonunu doğrular.
 
 Tarayıcı doğrulaması açıkça seçilmiş Chromium tabanlı Opera executable'ı ile yapıldı. `.github/workflows/validation.yml`, npm lockfile kurulumu ve Playwright'ın kendi Chromium bootstrap'ından sonra `npm run check:local` komutunu kullanır; uzak CI çalıştırılmadı. Gerçek ClamAV/Nextcloud, responsive/erişilebilirlik, yük ve kurtarma kabul kapıları halen açık olduğundan **production-ready kararı verilmez**.
 
@@ -218,7 +220,7 @@ Kabul ölçütü:
 
 #### DMS-P0-04 — Dayanıklı sunucu işleme worker'ı yok
 
-**Durum (2026-10-05): Büyük ölçüde tamamlandı.** Ayrı `start:dms-worker` süreci, PostgreSQL `SKIP LOCKED` claim, 60 saniyelik lease/15 saniyelik yenileme, fencing token, bounded retry/dead-letter ve checksum doğrulaması uygulandı. Sayfalar/sürüm/audit/kabul outbox'ı atomik yazılır. Gerçek ayrı claim sürecinin SIGKILL edilmesi, eşzamanlı iki süreç, stale token reddi, indirme timeout'u ve kapanan yükleme sayfasından bağımsız belge/kabul E2E testleri geçti. Toplam job deadline ve 512 MiB V8 child heap sınırı vardır; child OS sandbox değildir. Tam API process restart tatbikatı ve uzun süren yönlendirmede lease/harici taşıma telafisi kanıtı açık kalır.
+**Durum (2026-10-05): Büyük ölçüde tamamlandı.** Ayrı `start:dms-worker` süreci, PostgreSQL `SKIP LOCKED` claim, 60 saniyelik lease/15 saniyelik yenileme, fencing token, bounded retry/dead-letter ve checksum doğrulaması uygulandı. Sayfalar/sürüm/audit/kabul outbox'ı atomik yazılır. Gerçek ayrı claim sürecinin SIGKILL edilmesi, eşzamanlı iki süreç, stale token reddi, indirme timeout'u ve kapanan yükleme sayfasından bağımsız belge/kabul E2E testleri geçti. Toplam job deadline ve 512 MiB V8 child heap sınırı vardır; child OS sandbox değildir. Tam API process restart tatbikatı, kök yerel başlatıcının tüm kapanış sinyallerinde alt süreçlerini temizlemesi ve uzun süren yönlendirmede lease/harici taşıma telafisi kanıtı açık kalır.
 
 OCR/metin çıkarımı tarayıcıya bağlıdır. `DocumentJob` kalıcı görünse de lease alan, retry yapan ve kapanan tarayıcıdan bağımsız worker yoktur. Bu model otomatik Gmail alımı ve üretim SLA'sı için yeterli değildir.
 
@@ -230,7 +232,7 @@ Kabul ölçütü:
 
 #### DMS-P0-05 — Gerçek tarayıcı release kapısı bu ortamda çalıştırılmadı
 
-**Durum (2026-10-05): Kısmen tamamlandı.** Yapılandırılabilir yerel Chromium executable desteği eklendi; mevcut 13 Playwright senaryosu, iki katalog/metadata, iki belge kodu ve ayrı moddaki iki worker senaryosu gerçek Chromium tabanlı Opera motorunda geçti. Kilitli CI Chromium bootstrap workflow'u tanımlandı fakat CI sonucu alınmadı. Mobile/tablet ve erişilebilirlik kapsamı halen açık.
+**Durum (2026-10-05): Kısmen tamamlandı.** Yapılandırılabilir yerel Chromium executable desteği eklendi; mevcut 13 Playwright senaryosu, iki katalog/metadata, iki belge kodu, iki belge ilişkisi ve ayrı moddaki iki worker senaryosu gerçek Chromium tabanlı Opera motorunda geçti. Kilitli CI Chromium bootstrap workflow'u tanımlandı fakat CI sonucu alınmadı. Mobile/tablet ve erişilebilirlik kapsamı halen açık.
 
 13 Playwright testinden hiçbiri Chromium eksikliği nedeniyle davranış aşamasına geçemedi.
 
@@ -260,7 +262,9 @@ Kabul ölçütü: Yönetilebilir segmentler, PostgreSQL transaction/advisory loc
 
 #### DMS-P1-03 — Belge ilişkileri yok
 
-Prosedür–talimat–form gibi ilişkileri tutan model/API/UI bulunmuyor.
+**Durum (2026-10-05): Tamamlandı.** `DocumentRelation` modeli ve API/UI; yönlü `CONTAINS`, `REFERENCES`, `SUPERSEDES` ve kanonik yönsüz `RELATED` bağlantıları uygulandı. Yazım ve kaldırma iki uçta mevcut `document.edit` iznine bağlı merkezi `manage_relations` kontrolünü kullanır; onaylı belge içeriğini/sürümünü değiştirmez. Hold, kapalı alan ve işlem dışı durumlar engellenir. Aktif duplicate DB kısmi unique indeksiyle, birleşik CONTAINS/SUPERSEDES döngüleri advisory lock ve recursive sorguyla engellenir; REFERENCES/RELATED döngülerine izin verilir. Transaction içi yetki sorguları aynı bağlantıyı kullanır; belge/alan kilitleri ve iki uç revision kontrolü eşzamanlı değişiklikleri korur. Liste/aday cursor'ları görünür sonuçlara bağlıdır; görünmeyen/silinmiş hedefler, gizli toplamlar ve hedef bilgileri audit'e sızmaz. Kaldırma geçmişi immutable soft-remove kaydıyla korunur; yeniden ekleme yeni kayıt üretir. Unit, eski-veri migration, iki bağlantılı havuzda 20 paralel yazım dahil entegrasyon ve iki E2E tam pakette geçti. Aday aramasının SQL yetki daraltması ve 100k ölçek kabulü DMS-P1-04; fiziksel imha ile ilişki geçmişi uyumu DMS-P1-14 kapsamında açık kalır.
+
+İlk baseline'da prosedür–talimat–form gibi ilişkileri tutan model/API/UI bulunmuyordu.
 
 Kabul ölçütü: Türlü, yönlü/yönsüz ilişki; iki uçta yetki kontrolü; silinmiş/görünmeyen hedefin ifşa edilmemesi; döngü ve duplicate kuralları.
 
@@ -434,7 +438,7 @@ Uygulanmış migration dosyaları değiştirilmeyecektir.
 
 ### Faz 3 — Kurumsal yaşam döngüsü
 
-- [ ] Document relations.
+- [x] Türlü/yönlü belge ilişkileri, iki uçta yetki, döngü/duplicate kontrolü, gizlilik ve immutable kaldırma geçmişi.
 - [x] RECEIVED/PUBLISHED semantiği ve yayınlanan sürüm politikası.
 - [ ] Notification + outbox.
 - [ ] Retention/legal hold/imha politika modeli.
@@ -448,7 +452,7 @@ Uygulanmış migration dosyaları değiştirilmeyecektir.
 
 ### Faz 5 — Production kanıtı
 
-- [x] Temiz yerel veritabanında 19 migration; tür ve kod katalogları için izole eski-veri backfill testleri (gerçek production veri kopyasında tatbikat açık).
+- [x] Temiz yerel veritabanında 20 migration; tür/kod katalogları ve belge ilişkileri için izole eski-veri migration testleri (gerçek production veri kopyasında tatbikat açık).
 - [ ] Gerçek Nextcloud staging kabul paketi.
 - [ ] Kullanılacaksa gerçek Gmail/OpenAI opt-in smoke.
 - [ ] Backup/restore ve storage reconciliation tatbikatı.

@@ -244,7 +244,7 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
     </div>}
     <ProcessingBanner progress={progress} />
     {uploadOpen && <UploadDocumentModal api={api} spaces={uploadTargets} defaultSpaceId={spaceId ?? spaceFilter} settings={settings} onClose={() => setUploadOpen(false)} onSubmit={submitUpload} />}
-    {detail && <DocumentDetailModal key={detail.id} api={api} id={detail.id} startPage={detail.page} settings={settings} onClose={() => setDetail(null)} onChanged={refresh} notify={notify} processFile={processFile} />}
+    {detail && <DocumentDetailModal key={detail.id} api={api} id={detail.id} startPage={detail.page} settings={settings} onClose={() => setDetail(null)} onChanged={refresh} onOpenDocument={(id) => setDetail({ id, page: 1 })} notify={notify} processFile={processFile} />}
   </>;
 
   return embedded ? <div className="space-panel-section dms-embedded">{body}</div> : <section className="content dms-content">{body}</section>;

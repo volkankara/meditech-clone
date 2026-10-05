@@ -1,6 +1,6 @@
 // Backend yetki kontrolü: her belge isteği burada değerlendirilir; arayüzde gizlenen düğme güvenlik sağlamaz.
 // Görünürlüğü olmayan kullanıcıya belgenin varlığı ifşa edilmez (404), yetkisiz işlem 403, durum uyuşmazlığı 409 döner.
-import type { Document, DocumentVersion, SharedSpace } from "@prisma/client";
+import type { Document, DocumentVersion, Prisma, SharedSpace } from "@prisma/client";
 import type { FastifyRequest } from "fastify";
 import { AppError, notFound } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
@@ -69,12 +69,12 @@ export function denialError(reason: DenialReason, action: DocumentAction): AppEr
  * Belgeyi ve kullanıcının etkin yetkilerini yükler. `action` verilirse işlem izni de denetlenir; ret nedeni denetim izine
  * (REQUEST_DENIED) yazılabilsin diye isteğe iliştirilir.
  */
-export async function loadDocumentAccess(documentId: string, userId: string, action?: DocumentAction, request?: FastifyRequest): Promise<DocumentAccess> {
-  const document = await prisma.document.findUnique({ where: { id: documentId }, include: { currentVersion: true, space: true } });
+export async function loadDocumentAccess(documentId: string, userId: string, action?: DocumentAction, request?: FastifyRequest, db: Prisma.TransactionClient = prisma): Promise<DocumentAccess> {
+  const document = await db.document.findUnique({ where: { id: documentId }, include: { currentVersion: true, space: true } });
   if (!document || document.deletedAt) throw notFound("Belge bulunamadı.");
   const { space, ...rest } = document;
   if (space.deletedAt || space.provisioningStatus !== "ACTIVE") throw notFound("Belge bulunamadı.");
-  const subject = await subjectForSpace(userId, space, documentId);
+  const subject = await subjectForSpace(userId, space, documentId, db);
   const context = documentContext(document, space, subject.units);
   const visible = canSee(subject, context);
   if (!visible.allowed) {

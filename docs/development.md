@@ -49,6 +49,20 @@ Manuel kod politikası `ALLOW`, `ADMIN_ONLY` veya `DISALLOW` olabilir; ayrıca g
 
 Kod unit testleri segment sınırlarını ve manuel politikayı; izole migration testi eski yinelenen numaraları; entegrasyon testi iki alanda 20 eşzamanlı yüklemeyi, idempotency/kota rollback'ini, immutable kayıtları, revision yarışını, manuel gerekçeyi, geçmişe dönüşü ve sayaç devamlılığını kapsar. İki E2E senaryosu yönetim, tür bazlı kabul yüklemesi ve zorunlu manuel gerekçeyi doğrular.
 
+## Belge ilişkileri
+
+Belge Merkezi ve Belge Kabul aynı detay modalındaki **İlişkiler** sekmesini kullanır. `CONTAINS` (İçerir / Üst belgesi), `REFERENCES` (Atıfta bulunur / Atıf yapan belge), `SUPERSEDES` (Yerine geçer / Yerini alan belge) yönlüdür; `RELATED` (İlgili belge) çift yönlüdür. İlgili belge düğmesi hedefin aynı detay ekranını açar. İlişki başka belgeye erişim yetkisi kazandırmaz.
+
+Ekleme ve kaldırma iki uçta da mevcut `document.edit` iznine bağlı `manage_relations` işleminden geçer. Taslak, iade, ret, revizyon ve onaylı durumlar uygundur; bekleyen iş akışı, iptal, arşiv, kapalı alan veya saklama kilidi değişikliği engeller. Onaylı belgede ilişki kurmak dosyayı, metadata snapshot'ını, yayınlanan sürümü veya belge revision'ını değiştirmez. Oluşturma isteğindeki kaynak/hedef belge revision'ları eskimişse `409 DOCUMENT_CHANGED` döner. Sistem yöneticiliği özel belgeye erişim yerine geçmez; DENY, gizlilik, kapsam, vekalet ve belge grant'i aynı merkezi motordan değerlendirilir.
+
+Hiyerarşi ve yerine-geçme bağlantıları birlikte döngüsüz bir grafik oluşturur. Kendine bağlantı reddedilir; aynı uçlar ve aynı tür için yalnız bir aktif ilişki vardır. Çift yönlü bağlantıda uçlar UUID sırasıyla normalize edilir; ters taraftan aynı bağlantıyı eklemek duplicate sayılır. Atıf ve ilgili-belge bağlarında döngü yasak değildir. Yazımlar transaction advisory lock'u ve sabit sıradaki belge/alan kilitleriyle korunur. Yetki sorguları aynı transaction bağlantısını kullanır; küçük havuzda kilit tutarken ek bağlantı beklemez.
+
+Liste 30, aday araması 20 görünür kayıtlık cursor sayfaları döndürür; arama en az iki karakter ister. Gizli/silinmiş hedef için satır, placeholder, toplam sayı veya cursor üretilmez. Liste cursor'ı görünür bir ilişkiyi; aday cursor'ı yetkili bir belgeyi göstermelidir, aksi halde `404` döner. Büyük aday evreninde ABAC henüz kayıt bazında çalışır; 100k ölçek kabulü ve SQL aday daraltması arama fazında açıktır.
+
+Kaldırma yalnız `removedAt`/`removedById` yazar. Uçlar, tür ve oluşturma kaydı sonradan değiştirilemez; DB trigger'ı fiziksel ilişki silmesini ve kaldırılmış kaydı yeniden açmayı reddeder. Aynı bağlantıyı yeniden kurmak yeni satır açar. İki belgenin audit olayı aynı transaction'da yazılır; diğer ucun kimliği, başlığı, numarası veya ilişki kimliği metadata'ya otomatik eklenmez. Sonradan hedefe erişimini kaybeden kişi görünür belgenin etkinliğinden hedef bilgilerini okuyamaz.
+
+`20261005170000_document_relations` yalnız boş ilişki tablosunu, indeksleri, FK/constraint ve history/cycle trigger'larını ekler; eski belge veya sürüm snapshot'ını değiştirmez. İzole eski-veri migration testi bunu doğrular. Entegrasyon paketi iki uç yetkisini, DENY/CSRF/state/hold engellerini, ters yönde duplicate ve döngü yarışlarını, gizli cursor/sayfalama, audit minimizasyonu, kaldırma/yeniden ekleme ve iki bağlantılı havuzda 20 paralel yazımı kapsar. İki E2E senaryosu hiyerarşi yönetimini, ters bağlantıdan gezinmeyi ve salt okunur/gizli hedef davranışını kanıtlar.
+
 ## Kalıcı belge işleme
 
 `npm run stack:local` API'den ayrı DMS worker'ını da açar. Tarayıcı yalnız dosyayı yükler; sunucu dosyanın SHA-256 ve boyutunu doğrular, yeniden zararlı içerik taraması yapar ve temiz içerikten metin çıkarır. Belge Merkezi ve Belge Kabul sonuçları beş saniyede bir yeniler. Kabul sınıflandırma/yönlendirme olayı metinle aynı transaction'da `DmsOutbox`'a yazılır; sekme veya API kapansa da worker teslimata devam eder. Gmail'den yeni iletileri alma zamanlayıcısı henüz bu worker'a taşınmamıştır.
