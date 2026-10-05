@@ -12,6 +12,7 @@
     "build:api": "tsc --noEmit",
     "start": "node scripts/vinext.mjs start",
     "start:api": "tsx server/index.ts",
+    "start:dms-worker": "tsx server/scripts/document-worker.ts",
     "test": "tsx --test tests/unit/*.test.ts && npm run build && node --test tests/rendered-html.test.mjs",
     "test:integration": "tsx --test --test-concurrency=1 tests/integration/*.test.ts",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next",
@@ -25,6 +26,7 @@
     "processors:prepare": "node scripts/prepare-processors.mjs",
     "stack:local": "node scripts/local-stack.mjs",
     "test:local": "node scripts/run-local-tests.mjs",
+    "check:local": "node scripts/check-local.mjs",
     "test:e2e": "playwright test"
   },
   "dependencies": {

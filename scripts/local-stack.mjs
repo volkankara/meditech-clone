@@ -9,6 +9,8 @@ import { spawn } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { assertPortsAvailable } from "./local-ports.mjs";
+import { stopOwnedProcess } from "./local-processes.mjs";
 
 export const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // Paket "exports" alanları bu iç dosyaları dışa açmadığından doğrudan dosya yolu kullanılır.
@@ -78,6 +80,8 @@ export function stackEnvironment(options = {}) {
     PUBLIC_APP_URL: `http://localhost:${settings.webPort}`,
     TRUST_PROXY: "false",
     ARCHIVE_ENABLED: "true",
+    DMS_MALWARE_SCANNER_MODE: "development",
+    DMS_SERVER_PROCESSING_ENABLED: options.dmsWorker ? "true" : "false",
     SESSION_COOKIE_NAME: "fh_session",
     SYSTEM_ADMIN_TEST_USERNAME: settings.adminUsername,
     SYSTEM_ADMIN_TEST_PASSWORD: settings.adminPassword,
@@ -132,7 +136,7 @@ export function runStep(label, args, env, options = {}) {
 }
 
 function startProcess(label, args, env) {
-  const child = spawn(process.execPath, args, { cwd: projectRoot, env, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(process.execPath, args, { cwd: projectRoot, env, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
   child.label = label;
   const stream = logStream(label);
   child.stdout.pipe(stream, { end: false });
@@ -154,7 +158,10 @@ function waitForProcessHttp(child, url, timeoutMs) {
     };
     child.once("exit", onExit);
     waitForHttp(url, { timeoutMs, signal: controller.signal })
-      .then(resolve, reject)
+      .then((response) => {
+        if (child.exitCode !== null) reject(new Error(`${child.label} hazır olma sırasında sonlandı.`));
+        else resolve(response);
+      }, reject)
       .finally(() => child.off("exit", onExit));
   });
 }
@@ -186,14 +193,15 @@ async function clearStaleWebLock(say) {
 }
 
 function stopProcess(child) {
-  if (!child || child.exitCode !== null) return Promise.resolve();
+  if (!child || child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
   child.stopping = true;
-  return new Promise((resolve) => {
-    child.once("exit", () => resolve());
-    if (process.platform === "win32") spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
-    else child.kill("SIGTERM");
-    setTimeout(resolve, 8000).unref();
-  });
+  if (process.platform === "win32") {
+    return new Promise((resolve) => {
+      child.once("exit", resolve);
+      spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+    });
+  }
+  return stopOwnedProcess(child, { group: true });
 }
 
 export async function waitForHttp(url, { timeoutMs = 60_000, accept = (response) => response.ok, signal } = {}) {
@@ -223,10 +231,16 @@ export function integrationTestFiles() {
  * @param {{ web?: boolean; reset?: boolean; echo?: boolean; seed?: boolean } & Partial<typeof defaults>} options
  */
 export async function startStack(options = {}) {
-  const settings = { web: true, reset: false, echo: false, seed: true, ...defaults, ...options };
+  const settings = { web: true, reset: false, echo: false, seed: true, dmsWorker: true, ...defaults, ...options };
   const env = stackEnvironment(settings);
   const databaseDir = dataDirectory();
   const say = (message) => console.log(`[yığın] ${message}`);
+  // Check before any database reset: an unrelated listener must never impersonate this stack.
+  await assertPortsAvailable([
+    { label: "PostgreSQL", port: settings.pgPort }, { label: "API", port: settings.apiPort },
+    { label: "Nextcloud test çifti", port: settings.nextcloudPort },
+    ...(settings.web ? [{ label: "Portal", port: settings.webPort }] : []),
+  ]);
   const postgres = new EmbeddedPostgres({
     databaseDir,
     user: "filehub",
@@ -268,6 +282,7 @@ export async function startStack(options = {}) {
     // yalnız bu proje ve bu yığının web portu için yazılmış kilit silinir.
     const lock = startedWeb ? readWebLock() : null;
     if (lock && lock.port === settings.webPort && path.resolve(String(lock.cwd)) === path.resolve(projectRoot)) rmSync(webLockPath, { force: true });
+    await stopProcess(processes.dmsWorker);
     await stopProcess(processes.api);
     await stopProcess(processes.nextcloud);
     await postgres.stop().catch(() => undefined);
@@ -278,7 +293,7 @@ export async function startStack(options = {}) {
     await runStep("prisma-migrate", [cli.prisma, "migrate", "deploy"], env, { echo: settings.echo });
     say("Migration'lar uygulandı");
 
-    processes.nextcloud = startProcess("nextcloud", [cli.tsx, "tests/support/fake-nextcloud.ts", "--port", String(settings.nextcloudPort), "--state", nextcloudStatePath], env);
+    processes.nextcloud = startProcess("nextcloud", ["--import", "tsx", "tests/support/fake-nextcloud.ts", "--port", String(settings.nextcloudPort), "--state", nextcloudStatePath], env);
     await waitForProcessHttp(processes.nextcloud, `${env.NEXTCLOUD_URL}/status.php`, 30_000);
     say(`Nextcloud test çifti ${env.NEXTCLOUD_URL} üzerinde`);
 
@@ -292,9 +307,13 @@ export async function startStack(options = {}) {
     // Departman test kullanıcılarının kimlikleri giriş ekranındaki yerel test kutusunda listelenir (yalnız yerel yığın).
     env.DEV_LOGIN_HINT_USERS = departmentLoginHints();
 
-    processes.api = startProcess("api", [cli.tsx, "server/index.ts"], env);
+    processes.api = startProcess("api", ["--import", "tsx", "server/index.ts"], env);
     await waitForProcessHttp(processes.api, `http://127.0.0.1:${settings.apiPort}/readyz`, 60_000);
     say(`API http://127.0.0.1:${settings.apiPort} hazır`);
+    if (settings.dmsWorker) {
+      processes.dmsWorker = startProcess("dms-worker", ["--import", "tsx", "server/scripts/document-worker.ts"], env);
+      say("Kalıcı DMS işleme worker'ı başlatıldı");
+    }
 
     if (settings.web) {
       await clearStaleWebLock(say);
@@ -323,6 +342,7 @@ function parseArguments(argv) {
     else if (argument === "--reset") options.reset = true;
     else if (argument === "--echo") options.echo = true;
     else if (argument === "--no-seed") options.seed = false;
+    else if (argument === "--browser-processing") options.dmsWorker = false;
     else if (argument === "--web-port") options.webPort = Number(argv[++index]);
     else if (argument === "--api-port") options.apiPort = Number(argv[++index]);
   }

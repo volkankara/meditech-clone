@@ -11,7 +11,8 @@ const echo = args.includes("--echo");
 // Testler deterministik olsun diye yığın her koşuda sıfırdan başlar (--keep ile mevcut veri korunur).
 const reset = !args.includes("--keep");
 
-const stack = await startStack({ web: !skipE2E, reset, echo });
+const serverProcessing = args.includes("--server-processing");
+const stack = await startStack({ web: !skipE2E, reset, echo, dmsWorker: serverProcessing });
 let failed = false;
 try {
   if (!skipIntegration) {
@@ -20,7 +21,7 @@ try {
   }
   if (!skipE2E) {
     console.log("[test] E2E testleri çalışıyor");
-    await runStep("e2e", [cli.playwright, "test", ...args.filter((argument) => argument.startsWith("--grep") || argument.startsWith("tests/e2e"))], {
+    await runStep("e2e", [cli.playwright, "test", ...(serverProcessing ? ["tests/e2e/server-worker.spec.ts"] : []), ...args.filter((argument) => argument.startsWith("--grep") || argument.startsWith("tests/e2e"))], {
       ...stack.env,
       PLAYWRIGHT_BASE_URL: stack.urls.web,
       E2E_ADMIN_USERNAME: stack.settings.adminUsername,

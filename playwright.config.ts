@@ -1,5 +1,7 @@
 import { defineConfig } from "@playwright/test";
 
+const chromiumExecutablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
+
 // Uçtan uca testler yerel yığına (scripts/local-stack.mjs) karşı koşar. `npm run test:local` yığını kendisi
 // başlatır ve PLAYWRIGHT_BASE_URL verir; `npx playwright test` tek başına çalıştırılırsa yığın otomatik açılır.
 export default defineConfig({
@@ -21,6 +23,8 @@ export default defineConfig({
   },
   webServer: process.env.PLAYWRIGHT_BASE_URL
     ? undefined
-    : { command: "node scripts/local-stack.mjs", url: "http://localhost:3002/healthz", reuseExistingServer: true, timeout: 300_000 },
-  projects: [{ name: "chromium", use: { browserName: "chromium" } }],
+    : { command: "node scripts/local-stack.mjs --browser-processing", url: "http://localhost:3002/healthz", reuseExistingServer: true, timeout: 300_000 },
+  // CI normalde Playwright'ın kilitli Chromium ikilisini kullanır. İndirme yapılamayan kontrollü yerel
+  // ortamlarda aynı testler, açıkça verilen Chromium tabanlı sistem tarayıcısıyla da çalıştırılabilir.
+  projects: [{ name: "chromium", use: { browserName: "chromium", ...(chromiumExecutablePath ? { launchOptions: { executablePath: chromiumExecutablePath } } : {}) } }],
 });
