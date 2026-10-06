@@ -2,10 +2,11 @@ module.exports = {
   apps: [
     {
       name: "dosya-merkezi-portal",
-      script: "scripts/start-portal.mjs",
-      args: "--hostname 127.0.0.1 --port 4200",
-      interpreter: "node",
-      node_args: "--env-file=/etc/filehub/filehub.env",
+      // Run Node directly: PM2's JS wrapper changes argv[1] and bypasses
+      // the portal's import-safe entrypoint guard.
+      script: process.execPath,
+      args: "--env-file=/etc/filehub/filehub.env scripts/start-portal.mjs --hostname 127.0.0.1 --port 4200",
+      interpreter: "none",
       cwd: "/opt/filehub/current",
       instances: 1,
       exec_mode: "fork",
@@ -17,9 +18,9 @@ module.exports = {
     },
     {
       name: "dosya-merkezi-api",
-      script: "server/index.ts",
-      interpreter: "node",
-      node_args: "--env-file=/etc/filehub/filehub.env --import tsx",
+      script: process.execPath,
+      args: "--env-file=/etc/filehub/filehub.env --import tsx server/index.ts",
+      interpreter: "none",
       cwd: "/opt/filehub/current",
       instances: 1,
       exec_mode: "fork",
@@ -30,9 +31,9 @@ module.exports = {
     },
     {
       name: "dosya-merkezi-dms-worker",
-      script: "server/scripts/document-worker.ts",
-      interpreter: "node",
-      node_args: "--env-file=/etc/filehub/filehub.env --import tsx",
+      script: process.execPath,
+      args: "--env-file=/etc/filehub/filehub.env --import tsx server/scripts/document-worker.ts",
+      interpreter: "none",
       cwd: "/opt/filehub/current",
       instances: 1,
       kill_timeout: 310000,
