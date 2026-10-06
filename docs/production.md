@@ -2,32 +2,36 @@
 
 ## Güncel yayın durumu
 
-6 Ekim 2026 itibarıyla yerel geliştirme ve test kabulü tamamlandı; canlıya geçiş onayı verilmiş değildir. Canlı uygulama kodu, environment dosyası ve veritabanı değiştirilmedi; deploy, migration veya servis restart yapılmadı.
+6 Ekim 2026 tarihinde kullanıcının açık deploy talebiyle yeni uygulama yayına alındı. Yayındaki uygulama kaynağı `86db259a479684d4c9cb5f98efd959196ef070b0`, adresi https://filehub.burayrailway.com/ ve son dış erişim kontrolü 03:18 Europe/Istanbul'dur. Eski checkout ve ayarlar korunarak ayrı release kullanıldı. Gerçek kullanıcıyla ERP kısayolu girişi için kullanıcı yayın sonrası teyit verecektir; bu adım henüz tamamlanmış kabul edilmez.
 
 | Kabul alanı | Güncel sonuç |
 |---|---|
-| Yerel release kapısı | `a8a1f33` uygulama kaynağında gerçek Node v22.23.2 ile tam `npm run check:local` geçti. Sonraki değişiklikler dokümantasyon/sunumdur; sunum kaynakları eklendikten sonra repo lint yeniden geçti. |
-| Migration ve eski core politikaları | Sentetik legacy16 başlangıcında güncel 35 migration kataloğu gerçek Prisma CLI ile uygulandı; eski kayıtlar, ledger/checksum ve özel hesap politikaları korundu. İkinci deploy idempotent geçti. Canlı veriyle prova değildir. |
+| Release kapısı | Önceki tam yerel kapı ve son erişim regresyonları başarılıdır. Yayın SHA'sında Linux Node 22.23.2 ile lint, TypeScript, 164 unit, native build ve iki SSR testi geçti. Gerçek PostgreSQL 16'da dokuz sentetik migration/uyumluluk testi geçti. |
+| Canlı migration ve veri korunumu | 35 aktif migration kataloğu uygulandı; dokuz tarihsel ek migration ile ledger 44 kayıttır. İkinci canlı deploy yeni migration bulmadı. Yazımlar durdurulmuşken on core tablonun bütün eski sütun değerleri, 16 eski ledger satırı ve özel hesap SQL politikaları önce/sonra eşleşti. |
 | Gerçek servisler | Nextcloud 34.0.2/ClamAV kabulü ve gerçek provider üzerinde PUT rollback, commit makbuzu, sınırlı observer ve cross-mount MOVE telafisi geçti. Yalnız ayrılmış sentetik klasörler kullanıldı. |
-| Arşiv kapasitesi | İlk yayın planı toplam 20 GiB'dir (`ARCHIVE_SERVICE_CAPACITY_BYTES=21474836480`); canlı ayarlar değiştirilmedi. |
+| Dosya ve kota envanteri | Dokuz alanın yedisi bağlı, ikisi önceden kapalı/DELETING ve mount'suzdur. Bağlı alanlarda 122 dosyanın ad/boyut/ETag ve provider kota envanteri değişmedi. Dosya içeriği indirilmedi; bu bütün dosyaların içerik checksum taraması değildir. |
+| HTTPS ve PM2 | Aynı uygulama SHA'sındaki izole HTTPS/PM2 kabulü geçti. 20 MiB multipart PDF gerçek ClamAV ile tarandı, ayrı worker ile işlendi, indirme SHA-256 eşleşti; bu koşuda Nextcloud protokol test çifti kullanıldı. Canlı üç servis online, dış `/healthz` ve `/readyz` 200, gerçek tarayıcı hydration/CSP kontrolü başarılıdır. |
+| Arşiv kapasitesi | Production release ayarında toplam 20 GiB etkin (`ARCHIVE_SERVICE_CAPACITY_BYTES=21474836480`); sağlayıcı kota ayarı değiştirilmedi. |
 | Koşullu bağımlılık riski | Yedi high kayıt açık; 14 günlük koşullu kabul en geç 20 Ekim 2026 00:00 Europe/Istanbul tarihinde sona erer. |
-| Kalan yayın kabulü | Aynı release SHA ile gerçek ERP, HTTPS/proxy, üç süreçli PM2 kurulumu ve uygulanabilir bakım/rollback planının ayrı ortamda kabulü tamamlanmalıdır. |
+| ERP kabulü | Gerçek ERP üretici sözleşmesi, imzalama anahtarı ve public URL uyumu sunucu üzerinde doğrulandı; secret dışarı taşınmadı. Gerçek kullanıcının ERP üzerinden FileHub kısayoluyla giriş teyidi bekleniyor. |
 
-Kullanıcı canlı verinin kopyalanmasını reddetti: dump/clone/export veya canlı veri içeren test kopyası alınmaz. Sağlayıcının gerçek imajından restore tatbikatı ayrıca kapsam dışıdır; bu iki karar diğer yayın kabul koşullarını kaldırmaz. Ayrıntılı sonuçlar [DMS audit](dms-production-readiness-audit.md#14-nihai-yerel-teslim-ve-yayın-kararı) ve [gerçek servis kabulünde](real-services-acceptance.md) kayıtlıdır.
+Canlı verinin dump/clone/export kopyası alınmadı; sunucu üzerinde yalnız karşılaştırma hash'leri, sayılar ve şema metadata'sı tutuldu. Kullanıcı sağlayıcı imajından restore tatbikatını ve son imaj tarih/saatinin ayrıca doğrulanmasını istemedi. Güncel imaj ve geri yüklenebilirlik doğrulanmış değildir; sıfır veri kaybı garantisi verilmez. Ayrıntılı sonuçlar [DMS audit](dms-production-readiness-audit.md#14-nihai-yerel-teslim-ve-yayın-kararı) ve [gerçek servis kabulünde](real-services-acceptance.md) kayıtlıdır.
+
+Mevcut canlı kurulum `/home/filehub/releases/current` üzerinden yayın SHA'sına işaret eder. PM2'nin kalıcı listesinde yalnız `filehub-web-v2`, `filehub-api-v2` ve `filehub-dms-worker` vardır; ana ve yedek dump aynı üç yeni servisi içerir. Eski iki süreç tanımı sunucudaki erişimi kısıtlı rollback kaydında, eski kod `/home/filehub/apps/file-hub-buray` altında korunur. Environment yalnız sunucuda, release'in `.local/production.env` dosyasında 0600 izinle tutulur; eski `.env` üzerine yazılmaz. Sonraki yerel işletim dokümanı/PM2 şablonu commit'leri uygulama kaynağını değiştirmez; yayın sürümü runtime release SHA'sıyla izlenir.
 
 ## Servis ve port planı
 
 | Bileşen | Kullanıcı | Dinleme |
 |---|---|---|
 | Nginx | `www-data` | `0.0.0.0:80/443` |
-| Portal API | `filehub` | `127.0.0.1:4100` |
-| Portal frontend (SSR) | `filehub` | `127.0.0.1:4200` |
+| Portal API | `filehub` | `127.0.0.1:5021` |
+| Portal frontend (SSR) | `filehub` | `127.0.0.1:5020` |
 | Nextcloud PHP-FPM | `nextcloud`/`www-data` | Unix socket |
 | Portal PostgreSQL | `postgres` | Unix socket / localhost |
 | DMS worker | `filehub` | Ağ portu açmaz; PostgreSQL job/outbox kuyruğu |
 | Nextcloud PostgreSQL | `postgres` | Unix socket / localhost |
 
-`filehub` kullanıcısının shell erişimi deployment ihtiyacına göre sınırlanır. `/opt/filehub`, `/etc/filehub/filehub.env` ve log dizinleri bu kullanıcı/gruba aittir. Nextcloud kodu ve data dizini ayrı servis kullanıcısına aittir; `filehub` bu dizinlerde izin sahibi değildir.
+Yukarıdaki portlar mevcut canlı kurulumdur. Aşağıdaki yeni kurulum şablonu `/opt/filehub`, `/etc/filehub/filehub.env` ve 4100/4200 portlarını kullanır; mevcut sunucunun dizinleri veya portları bu örneğe dönüştürülmez. Nextcloud kodu ve data dizini uygulama release'inden ayrıdır.
 
 ## Dağıtım sırası
 
@@ -38,24 +42,24 @@ Bu bölüm yeni kurulum şablonudur. Mevcut canlı sunucuda yeni veritabanı/Nex
 3. Group Folders ve gerekli çekirdek uygulamaları etkinleştirin.
 4. Portal release'ini `/opt/filehub/releases/<sha>` altına alın, env dosyasını symlink ile bağlayın.
 5. `npm ci`, `npm run processors:prepare` (sunucu/tarayıcı OCR dil verileri için tek seferlik dış erişim veya önceden hazırlanmış `public/processors` kopyası), `npm run db:generate`, `npm run db:deploy`, `npm run build:api` ve `npm run build` çalıştırın. Bu release'in API/worker'ı `tsx`, SSR başlatıcısı `vinext` kullanır; `npm ci --omit=dev` veya sonradan prune bu runtime'ları kaldırır ve kullanılmamalıdır. Tam dependency envanterini audit edin; yalnız `npm audit --omit=dev` bu kurulumun bütün runtime riskini kapsamaz.
-6. PM2 ecosystem dosyasıyla SSR portalı, API'yi ve ayrı DMS worker'ını `filehub` kullanıcısı altında başlatın. Üç süreç Node `--env-file` ile `/etc/filehub/filehub.env` ayarlarını okur; environment dosyasında `NODE_ENV=production` ve gerçek ClamAV bağlantısı olmalıdır. Portal statik export varsayılmaz; `node scripts/start-portal.mjs --hostname 127.0.0.1 --port 4200` ile yalnız build çıktısından çalışır ve Nginx bu porta bağlanır. Başlatıcı `.env` dosyalarını kendiliğinden okumaz; ayarlar PM2'nin `--env-file` seçeneği veya process environment ile verilmelidir. `/opt/filehub/logs` servis kullanıcısına ait olmalıdır. Bu doküman dağıtım talimatıdır; mevcut geliştirme çalışmasında deploy yapılmaz.
+6. PM2 ecosystem dosyasıyla SSR portalı, API'yi ve ayrı DMS worker'ını `filehub` kullanıcısı altında başlatın. Şablon `script: process.execPath`, `interpreter: "none"` ve Node argümanları kullanır: PM2'nin JS wrapper'ı portalın import-safe giriş kontrolünü atlatmamalıdır. Üç süreç Node `--env-file` ile `/etc/filehub/filehub.env` ayarlarını okur; environment dosyasında `NODE_ENV=production` ve gerçek ClamAV bağlantısı olmalıdır. Portal statik export değildir; `scripts/start-portal.mjs` yalnız build çıktısını sunar. Başlatıcı `.env` dosyalarını kendiliğinden okumaz. `/opt/filehub/logs` servis kullanıcısına ait olmalıdır.
 7. Nginx konfigürasyonunu test edip reload edin.
 8. `/healthz`, `/readyz`, login, 10 MiB test upload ve download smoke testlerini çalıştırın.
 
-Rollback kod release symlink'ini önceki SHA'ya döndürür. Veritabanı migration rollback'i otomatik varsayılmaz; expand/contract migration uygulanır.
+Yalnız symlink çevirmek rollback değildir: PM2 komutları belirli release yoluna pinlidir. Veritabanı migration rollback'i otomatik varsayılmaz; expand/contract uyumluluğu ve ilgili süreç tanımları birlikte yönetilir.
 
 ## Mevcut canlı sürümü veri koruyarak güncelleme
 
-Bu çalışma kapsamında canlı deploy, migration veya restart yapılmaz. Güncellemeden önce aynı commit SHA'sı ayrı test ortamında kabul edilmelidir; yerel QA bu adımı ikame etmez.
+6 Ekim kullanıcı yayın talebiyle aşağıdaki kontrollü geçiş uygulandı. Sonraki yayınlar da ayrı release ve sentetik test ortamı kullanmalıdır; canlı veri test ortamına taşınmaz.
 
 1. Çalışan PM2 komutları, environment dosyasının konumu, portal/API artefact türü, aktif migration ledger'ı ve commitlenmemiş canlı kaynak değişikliklerini salt okunur olarak envanterleyin. Mevcut ERP bağlantısı ve secret yerinde korunur; kör `git pull`, reset veya env örneğiyle overwrite uygulanmaz.
-2. Mevcut sağlayıcı tam sunucu imajını ve geri dönüş yöntemini koruyun. Kullanıcı 6 Ekim 2026 tarihinde ayrı ortamda gerçek imajdan restore tatbikatını kapsamdan çıkarmıştır; yalnız bu test için ortam beklenmez. Geri yüklenebilirlik, snapshot tutarlılığı, RPO ve RTO doğrulanmamış ve kabul edilmiş operasyon riskidir. Bu karar migration provası veya gerçek servis kabulünü kaldırmaz.
+2. Mevcut sağlayıcı tam sunucu imajını ve geri dönüş yöntemini koruyun. Kullanıcı 6 Ekim 2026 tarihinde restore tatbikatını ve son imaj tarih/saat teyidini istemedi. Güncel yedek, geri yüklenebilirlik, snapshot tutarlılığı, RPO ve RTO doğrulanmamış operasyon riskidir. Bu karar migration veya gerçek servis kabulünü kaldırmaz.
 3. Aynı release SHA, lockfile checksum'u ve migration dosyalarının checksum'larıyla bağımlılık kurulumu, Prisma generate, production build ve yalnız sentetik verili eski şema üzerinde forward migration provası yapın. Kullanıcı kararı gereği canlı veriyi kopyalamayın. Eski uygulanmış ledger satırları/checksum'ları değiştirilmez; geçmiş özel hesap trigger/function/constraint'leri korunur. Ayrı yayın onayı alındığında canlı geçişin kullanıcı, rol, ERP eşlemesi, kota, oturum ve dosya envanterlerini salt okunur önce/sonra kontrolleriyle karşılaştıracak planı hazırlayın. Seed, hesap/quota sync ve log purge script'leri yayın adımı değildir.
 4. Gerçek Nextcloud ve ClamAV ile sentetik dosyalarda CLEAN/EICAR/servis-hatası, yükleme/indirme/taşıma/ZIP, güçlü ETag/koşullu istek, kota ve crash/recovery kabulünü çalıştırın. ERP/step-up, HTTPS/origin/cookie, merkezi DMS yetkileri ve özel hesap uyumluluğunu aynı SHA üzerinde doğrulayın. Eski kanıtsız ZIP'lerin yeniden oluşturma gereğini duyurun.
 5. Yeni üç süreçli runtime'ı ve Nginx/PM2 grace sürelerini izole ortamda doğrulayın. Eski standalone portal veya `dist-api` dosyaları yeni SSR/tsx release'iyle aynı artefact değildir; yalnız kaynak eşitliğine bakarak hazır sayılmaz.
 6. Ayrı yayın onayından sonra bakım/kesim planı uygulanabilir. Eski release artefact'ları, PM2/Nginx tanımları ve mevcut tam imaj geri dönüş ihtiyacı için korunmalıdır; imajın geri yüklenebilirliği test edilmiş değildir. Şema rollback'i otomatik değildir; eski kodun expand şemasıyla kabulü yoksa yalnız symlink çevirmek güvenli rollback sayılmaz. Kesim sonrası yeni yazımları eski imajın üstüne geri döndürmenin veri kaybı penceresi ayrıca yönetilmelidir.
 
-Bu kontrol listesi yayın veya restore yapıldığına kanıt değildir. Açık bağımlılık riskinin yetkili kabulü ve gerçek servis kanıtları olmadan production-ready kararı verilmez. Ayrı ortamda gerçek imajdan restore tatbikatı ise 6 Ekim kullanıcı kararıyla zorunlu değildir; bu istisna başka açık riskleri kabul edilmiş saymaz.
+Bu kontrol listesi tek başına kanıt değildir; uygulanmış yayın sonuçları üstte kayıtlıdır. Eski portal ve API artefact'ları genişletilmiş sentetik PostgreSQL 16 şemasında normal ve özel hesap girişiyle çalıştı. Bu eski sürüme dönüş kabulü, bakım bariyeri kaldırılmadan ve canlıda yeni DMS belge yazımları başlamadan önceki kesim için geçerlidir. Yeni DMS dosyaları yazıldıktan sonra eski FileHub'ın belge bazlı erişim sınırlarını uyguladığı varsayılamaz; eski kodu doğrudan tekrar açmayın. Bakım altında roll-forward veya DMS erişimini koruyan ayrıca kabul edilmiş rollback gerekir. İmaj dönüşü yeni yazımları kaybettirebilir; otomatik uygulanmaz.
 
 ## Node üretim derlemesi ve tarayıcı güvenliği
 
@@ -69,11 +73,11 @@ Bu kontrol listesi yayın veya restore yapıldığına kanıt değildir. Açık 
 
 Kullanıcı 6 Ekim 2026 tarihinde `GHSA-vfj7-8cjw-p6xm` için 14 günlük koşullu risk kabulünü onayladı. Kabul en geç **20 Ekim 2026 00:00 Europe/Istanbul** tarihinde sona erer; kendiliğinden uzamaz. Tam dependency audit'indeki yedi high zincir kaydı açık kalır. Yalnız güvenilir kaynak ve kilitli bağımlılıklarla build/lint yapılabilir; güvenilmeyen glob kalıbı veya kullanıcı girdisi derleme zincirine verilemez. Ayrılmış production başlatıcısı ve API/worker/portal sınır testleri korunur. Düzeltme yayımlandığında kontrollü güncelleme ve tam test kapısı gerekir; süre sonunda yeni yayın için düzeltme veya yeniden açık yetkili kabul alınır. Bu karar gerçek servis, migration ve veri korunumu kapılarını kaldırmaz. Kabul sahibi çalışmayı talep eden kullanıcıdır; ayrıntılı kayıt [audit içindedir](dms-production-readiness-audit.md#dms-p0-01--production-bağımlılık-açıkları).
 
-5 Ekim salt okunur kontrolde Ubuntu 22.04.3 LTS, Node 22.23.2, PM2 7.0.3, PostgreSQL 16.14 UTF8, Nextcloud 34.0.2 ve aktif ClamAV servisi görüldü. `pg_trgm` ve `und-x-icu` mevcut. Canlı iki servis `/home/filehub/apps/file-hub-buray` altında eski standalone portal ve derlenmiş API kullanıyor; hazırlanmış üç süreçli şablon bu kurulumla aynı değildir. Bunlar servis envanteridir; gerçek DMS tarama/yükleme/kurtarma kabulünün yerine geçmez.
+5 Ekim başlangıç envanterinde Ubuntu 22.04.3 LTS, Node 22.23.2, PM2 7.0.3, PostgreSQL 16.14 UTF8, Nextcloud 34.0.2 ve aktif ClamAV servisi görüldü. `pg_trgm` ve `und-x-icu` mevcuttur. İki eski servis 6 Ekim yayınında ayrı release'in üç yeni servisiyle değiştirildi; eski artefact'lar silinmedi.
 
-Canlı checkout'un salt okunur envanteri `b3e116f6d5898b5ace6e7e2836f8c610a3a3a628` üzerinde commitlenmemiş ERP/core değişiklikleri ve ilk yerel zincirde bulunmayan dokuz uygulanmış migration gösterdi. Yerel geliştirme bu değişiklikleri ezerek dağıtılamaz. Secret içermeyen kaynak kopyası ayrı yerel alana alındı; tarihsel SQL/checksum dosyaları `deploy/legacy-migrations` altında korundu. Structure-only ERP köprüsü ve bütün güncel DMS kataloğunun sentetik legacy16 başlangıcına gerçek Prisma CLI ile uygulanması geçti. Eski kullanıcı, kota, oturum, core kayıtları, migration ledger'ı ve korumalı hesap policy tanımları değişmedi; ikinci deploy idempotentti. Canlı veri kopyalanmadı ve bu test gerçek canlı veriyle geçiş provası değildir. Canlı veritabanı/env değiştirilmedi, servis yeniden başlatılmadı. Kullanıcı, kota ve audit politikalarını değiştiren eski bakım/sync script'leri bir yayın adımı değildir.
+Eski checkout `b3e116f6d5898b5ace6e7e2836f8c610a3a3a628` üzerindeki commitlenmemiş ERP/core değişiklikleriyle korunur; kör pull/reset yapılmadı. Secret içermeyen kaynak merge'inde tarihsel dokuz SQL/checksum `deploy/legacy-migrations` altında korundu. Sentetik legacy16 provasından sonra gerçek canlı forward migration ve önce/sonra hash karşılaştırması da geçti. Kullanıcı, kota ve audit politikalarını değiştiren eski bakım/sync/seed/purge script'leri çalıştırılmadı.
 
-Kullanıcı iki özel hesabın kendisine ait olduğunu bildirdi ve bu hesapların mevcut tam ortak-alan erişimi/log muafiyetinin korunmasını istedi. İstisnalar silinmez veya gizlice genel kurala dönüştürülmez. Ortak audit yardımcısı legacy DB INSERT engeline uyumlu hale getirildi; iki hesapla giriş, ERP SSO ve yeniden doğrulama gerçek DB engeli altında yerel testlerden geçti. Teknik storage commit makbuzu aktör kimliği içermez; normal kullanıcıda audit hatası domain transaction'ını geri alır. Core sanal sahiplik gerçek alan sahibini değiştirmez ve DMS merkezi erişimine genel bypass sağlamaz. Canlı ERP/proxy/PM2 kabulü ayrıca gerekir; diğer kullanıcıların rol/alan/DMS erişimi korunmalıdır.
+Kullanıcı iki özel hesabın kendisine ait olduğunu bildirdi ve mevcut tam ortak-alan erişimi/log muafiyetinin korunmasını istedi. Ortak audit yardımcısı legacy DB INSERT engeline uyumludur; iki hesapla giriş, ERP SSO ve yeniden doğrulama yerel testlerde geçti. Teknik storage commit makbuzu aktör kimliği içermez; normal kullanıcıda audit hatası domain transaction'ını geri alır. Core sanal sahiplik gerçek alan sahibini değiştirmez ve DMS merkezi erişimine genel bypass sağlamaz. Canlı kesimde eski özel hesap trigger/function/constraint hash'leri korundu. HTTPS/PM2 kabulü tamamlandı; gerçek ERP kullanıcısının giriş teyidi üstte ayrı kayıtlıdır.
 
 ## ERP girişinin güvenli işletimi
 
