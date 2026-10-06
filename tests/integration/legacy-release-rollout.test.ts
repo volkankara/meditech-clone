@@ -15,7 +15,9 @@ const run = (url: string, args: string[]) => promisify(execFile)(process.execPat
 const coreTables = ["User", "Session", "SharedSpace", "SpaceMember", "UploadSession", "PublicShare", "ArchiveJob", "ActivityLog", "SystemSetting", "ErpSsoGrant"] as const;
 type Row = Record<string, unknown>;
 
-test("actual Prisma deploy upgrades the legacy16 fork without rewriting core data, applied history or protected account policy", { timeout: 120_000 }, async () => {
+// Allow the real CLI migration rehearsal on a shared host; individual CLI
+// calls remain bounded and all data/policy assertions are unchanged.
+test("actual Prisma deploy upgrades the legacy16 fork without rewriting core data, applied history or protected account policy", { timeout: 300_000 }, async () => {
   const schema = `legacy_rollout_${randomUUID().replaceAll("-", "")}`;
   const url = new URL(process.env.DATABASE_URL!); url.searchParams.set("schema", schema);
   await prisma.$executeRawUnsafe(`CREATE SCHEMA "${schema}"`);

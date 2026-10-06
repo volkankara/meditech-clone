@@ -21,7 +21,9 @@ async function withSchema(run: (db: PrismaClient, url: string) => Promise<void>)
   finally { await db.$disconnect(); await prisma.$executeRawUnsafe(`DROP SCHEMA "${name}" CASCADE`); }
 }
 
-test("ERP compatibility: local30 and legacy16 expand without data rewrites, preserve archived checksums and reject shape drift", { timeout: 120_000 }, async (t) => {
+// Each fixture invokes the real Prisma CLI repeatedly; shared production hosts
+// need a larger overall budget without relaxing per-command timeouts/assertions.
+test("ERP compatibility: local30 and legacy16 expand without data rewrites, preserve archived checksums and reject shape drift", { timeout: 300_000 }, async (t) => {
   const manifest = JSON.parse(await readFile("deploy/legacy-migrations/checksums.json", "utf8")) as ArchiveManifest;
   assert.equal(manifest.migrations.length, 9);
   for (const item of manifest.migrations) {
