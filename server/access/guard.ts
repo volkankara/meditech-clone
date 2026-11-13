@@ -31,7 +31,7 @@ export function isGoverned(space: Pick<SharedSpace, "kind" | "unitId">): boolean
   return space.kind === "SHARED" && Boolean(space.unitId);
 }
 
-export function documentContext(document: Document, space: SharedSpace, units: UnitMap): DocumentContext {
+export function documentContext(document: Pick<Document, "id" | "spaceId" | "createdById" | "assigneeId" | "status" | "confidentiality" | "hold" | "deletedAt">, space: SharedSpace, units: UnitMap): DocumentContext {
   return {
     id: document.id,
     spaceId: document.spaceId,

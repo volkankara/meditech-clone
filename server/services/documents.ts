@@ -139,6 +139,7 @@ function documentFields(metadata: DocumentMetadata, number: string) {
     dynamicMetadata: metadata.dynamicMetadata ?? {},
     project: metadata.project,
     company: metadata.company,
+    companySnapshot: metadata.companySnapshot ?? Prisma.JsonNull,
     documentDate: metadata.documentDate,
     expiry: metadata.expiry,
     confidentiality: metadata.confidentiality,
@@ -410,6 +411,7 @@ export async function appendVersion(storage: DocumentStorage, input: AppendVersi
         },
       });
       if (!updated.count) throw new AppError(409, "DOCUMENT_CHANGED", "Belge başka bir işlemle değişti.");
+      await tx.documentTaskBatch.updateMany({ where: { documentId: document.id, status: "OPEN" }, data: { status: "CANCELLED", completedAt: new Date() } });
       const latest = await tx.documentVersion.aggregate({ where: { documentId: document.id }, _max: { sequence: true } });
       const nextSequence = (latest._max.sequence ?? 0) + 1;
       const source = content.kind === "copy" ? content.source : null;

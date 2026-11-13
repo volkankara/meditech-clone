@@ -9,6 +9,7 @@ import { AppError } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
 import { createActivityAudit, auditEntry } from "../services/audit.js";
 import { enqueueDocumentNotification } from "../services/notifications.js";
+import { assertTasksCompleted, lockTaskDocument } from "../services/document-tasks.js";
 import { workflowTaskNotification } from "../dms/notifications.js";
 import { documentStatusLabels, isPermissionKey, type DocumentStatusValue } from "./catalog.js";
 import type { DocumentAccess } from "./guard.js";
@@ -216,6 +217,9 @@ export async function applyWorkflowTransition(input: TransitionInput): Promise<T
   const actorRole = describeGrant(access.grant);
   const onBehalfOfUserId = access.grant?.onBehalfOf?.userId ?? null;
   await prisma.$transaction(async (tx) => {
+    await lockTaskDocument(tx, access, expectedRevision);
+    if (["submit", "forward", "control", "approve"].includes(action)) await assertTasksCompleted(tx, document);
+    await tx.documentTaskBatch.updateMany({ where: { documentId: document.id, status: "OPEN" }, data: { status: "CANCELLED", completedAt: new Date() } });
     const updated = await tx.document.updateMany({
       where: { id: document.id, revision: expectedRevision },
       data: {

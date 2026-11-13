@@ -132,7 +132,7 @@ export async function failDocumentJob(job: ClaimedDocumentJob, maxAttempts: numb
 }
 
 /** Parser is isolated with a wall-clock limit and V8 heap budget; it cannot access DB credentials. */
-function extractInChild(bytes: Buffer, mime: string, config: AppConfig, signal: AbortSignal): Promise<{ pages: ValidatedPage[]; processor: string }> {
+export function extractInChild(bytes: Buffer, mime: string, config: AppConfig, signal: AbortSignal): Promise<{ pages: ValidatedPage[]; processor: string }> {
   return new Promise((resolve, reject) => {
     const child = fork(new URL("../dms/processing-child.ts", import.meta.url), [], {
       execArgv: ["--import", "tsx", "--max-old-space-size=512"], serialization: "advanced",

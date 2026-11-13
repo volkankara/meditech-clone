@@ -5,6 +5,8 @@ import type { FieldDefinition, DynamicValues } from "../../server/dms/dynamic-me
 import type { CodeConfiguration, CodeSegment } from "../../server/dms/document-codes";
 import { commonFieldLabels, commonFieldRule, type FormRules, type CommonField } from "../../server/dms/form-rules";
 import { DocumentTypePicker } from "./document-type-picker";
+import { ErpCompanyPicker } from "./erp-company-picker";
+import type { CompanySnapshot } from "../../server/dms/company-snapshot";
 export type { CodeConfiguration, CodeSegment };
 export type { FieldDefinition, DynamicValues };
 export type TypeSchema = { id: string; version: number; fields: FieldDefinition[]; formRules?: FormRules };
@@ -70,6 +72,7 @@ export type DocumentMetadata = {
   type: string;
   project: string;
   company: string;
+  companySnapshot?: CompanySnapshot | null;
   documentDate: string;
   expiry: string;
   confidentiality: Confidentiality;
@@ -295,7 +298,7 @@ export const fallbackAccept = ".pdf,.docx,.txt,.csv,.png,.jpg,.jpeg,.webp";
 
 export const emptyMetadata: DocumentMetadata = { title: "", number: "", externalNumber: "", externalIssuer: "", type: "Diğer", project: "", company: "", documentDate: "", expiry: "", confidentiality: "INTERNAL", tags: "", notes: "" };
 
-export type MetadataField = keyof Omit<DocumentMetadata, "typeSchemaId" | "dynamicMetadata" | "numberSchemaId">;
+export type MetadataField = keyof Omit<DocumentMetadata, "typeSchemaId" | "dynamicMetadata" | "numberSchemaId" | "companySnapshot">;
 /** Sunucudaki kural tabanlı belge bilgisi önerisi (`POST /api/dms/suggestions`, `GET /api/dms/documents/:id/suggestions`). */
 export type MetadataSuggestions = { fields: Partial<DocumentMetadata>; reasons: Partial<Record<MetadataField, string>>; typeConfidence: number; method: string };
 
@@ -341,6 +344,7 @@ export function metadataOf(document: DocumentMetadata): DocumentMetadata {
     type: document.type,
     project: document.project,
     company: document.company,
+    companySnapshot: document.companySnapshot ?? null,
     documentDate: document.documentDate,
     expiry: document.expiry,
     confidentiality: document.confidentiality,
@@ -375,13 +379,13 @@ export function DocumentStatusPill({ status }: { status: DocumentStatus }) {
   return <span className={`dms-pill ${status.toLowerCase()}`}><i />{statusLabels[status] ?? status}</span>;
 }
 
-export function MetadataFields({ data, onChange, types, definitions = [], codeDefinitions = [], systemAdmin = false, originalNumber = "", pinnedSchema, disabled, showProject = true, searchableType = false }: { data: DocumentMetadata; onChange: (next: DocumentMetadata, field: MetadataField) => void; types: string[]; definitions?: DocumentTypeDefinition[]; codeDefinitions?: DocumentCodeDefinition[]; systemAdmin?: boolean; originalNumber?: string; pinnedSchema?: TypeSchema | null; disabled?: boolean; showProject?: boolean; searchableType?: boolean }) {
+export function MetadataFields({ api, data, onChange, types, definitions = [], codeDefinitions = [], systemAdmin = false, originalNumber = "", pinnedSchema, disabled, showProject = true, searchableType = false }: { api?: ApiClient; data: DocumentMetadata; onChange: (next: DocumentMetadata, field: MetadataField) => void; types: string[]; definitions?: DocumentTypeDefinition[]; codeDefinitions?: DocumentCodeDefinition[]; systemAdmin?: boolean; originalNumber?: string; pinnedSchema?: TypeSchema | null; disabled?: boolean; showProject?: boolean; searchableType?: boolean }) {
   const codeDefinition = selectedCodeDefinition(codeDefinitions, data.type);
   const configuration = codeDefinition?.schema.configuration;
   const codeDepartment = configuration?.segments.find((segment) => segment.kind === "DEPARTMENT");
   const manualAllowed = !configuration || configuration.manualPolicy === "ALLOW" || (configuration.manualPolicy === "ADMIN_ONLY" && systemAdmin);
   const manualOverride = Boolean(data.number && data.number !== originalNumber);
-  const change = (key: MetadataField, value: string) => onChange({ ...data, [key]: value, ...(key === "number" ? { numberSchemaId: codeDefinition?.schema.id } : {}) }, key);
+  const change = (key: MetadataField, value: string) => onChange({ ...data, [key]: value, ...(key === "company" ? { companySnapshot: null } : {}), ...(key === "number" ? { numberSchemaId: codeDefinition?.schema.id } : {}) }, key);
   const current = definitions.find((definition) => definition.name === data.type);
   const schema = pinnedSchema && data.typeSchemaId === pinnedSchema.id ? pinnedSchema : current?.schema;
   const values = data.dynamicMetadata ?? {};
@@ -408,6 +412,7 @@ export function MetadataFields({ data, onChange, types, definitions = [], codeDe
     <label>Gizlilik seviyesi<select className="dms-select" name="confidentiality" disabled={disabled} value={data.confidentiality} onChange={(event) => change("confidentiality", event.target.value)}>{confidentialityOptions.map((option) => <option key={option.value} value={option.value}>{option.label} · {option.hint}</option>)}</select></label>
     {schema && <p className="span-two dms-muted">{data.type} alan şeması · sürüm {schema.version}{schema.id !== current?.schema.id ? " · Bu belgenin korunmuş şeması" : ""}</p>}
     {current && data.typeSchemaId && current.schema.id !== data.typeSchemaId && <button type="button" className="secondary-button span-two" disabled={disabled} onClick={() => onChange({ ...data, typeSchemaId: current.schema.id, dynamicMetadata: Object.fromEntries(Object.entries(values).filter(([key]) => current.schema.fields.some((field) => field.key === key))) }, "type")}>Güncel alan şemasına geç</button>}
+    {api && commonFieldRule(schema?.formRules, "company").visible && <ErpCompanyPicker api={api} snapshot={data.companySnapshot} disabled={disabled} onSelect={(snapshot) => onChange({ ...data, company: snapshot?.name ?? data.company, companySnapshot: snapshot }, "company")} />}
     <DynamicMetadataFields fields={schema?.fields ?? []} values={values} onChange={setDynamic} disabled={disabled} />
   </div>;
 }

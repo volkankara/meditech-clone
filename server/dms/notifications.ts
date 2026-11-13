@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { DocumentStatusValue } from "../access/catalog.js";
 
-export const notificationKind = z.enum(["ASSIGNED", "REVIEW_REQUESTED", "CONTROL_REQUESTED", "APPROVAL_REQUESTED", "APPROVED", "RETURNED", "REJECTED", "PROCESSING_FAILED", "EXPIRY_APPROACHING"]);
+export const notificationKind = z.enum(["ASSIGNED", "TASK_ASSIGNED", "REVIEW_REQUESTED", "CONTROL_REQUESTED", "APPROVAL_REQUESTED", "APPROVED", "RETURNED", "REJECTED", "PROCESSING_FAILED", "EXPIRY_APPROACHING"]);
 export const notificationPayload = z.object({
   documentId: z.string().uuid(), kind: notificationKind,
   recipientIds: z.array(z.string().uuid()).max(3).optional(),
@@ -9,6 +9,7 @@ export const notificationPayload = z.object({
   taskAction: z.enum(["review", "control", "approve"]).optional(),
   expectedExpiry: z.iso.date().optional(),
   expectedVersionId: z.string().uuid().optional(),
+  expectedTaskBatchId: z.string().uuid().optional(),
 }).strict();
 export type NotificationPayload = z.infer<typeof notificationPayload>;
 export type NotificationKind = z.infer<typeof notificationKind>;
@@ -31,6 +32,7 @@ export function workflowTaskNotification(status: DocumentStatusValue) {
   return null;
 }
 export const notificationLabels: Record<NotificationKind, string> = {
+  TASK_ASSIGNED: "Çoklu belge görevi size atandı",
   ASSIGNED: "Belge görevi size atandı", REVIEW_REQUESTED: "Belge inceleme bekliyor", CONTROL_REQUESTED: "Belge kontrol bekliyor",
   APPROVAL_REQUESTED: "Belge onay bekliyor", APPROVED: "Belge onaylandı", RETURNED: "Belge iade edildi", REJECTED: "Belge reddedildi",
   PROCESSING_FAILED: "Belge işlenemedi", EXPIRY_APPROACHING: "Belgenin geçerlilik süresi yaklaşıyor",

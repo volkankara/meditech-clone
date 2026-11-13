@@ -7,7 +7,7 @@ import type { DocumentMetadata } from "./domain.js";
 import type { FieldDefinition } from "./dynamic-metadata.js";
 
 const placeholder = /^[a-z][a-z0-9_]{0,59}$/;
-export const templateBindingsSchema = z.record(z.string().regex(placeholder).refine((key) => !["constructor", "prototype", "__proto__"].includes(key)), z.string().regex(/^(title|number|externalNumber|externalIssuer|company|project|documentDate|expiry|tags|notes|dynamic\.[a-z][a-z0-9_]{0,59})$/))
+export const templateBindingsSchema = z.record(z.string().regex(placeholder).refine((key) => !["constructor", "prototype", "__proto__"].includes(key)), z.string().regex(/^(title|number|externalNumber|externalIssuer|company|project|documentDate|expiry|tags|notes|companySnapshot\.(name|taxNumber|taxOffice|address|phone|email)|dynamic\.[a-z][a-z0-9_]{0,59})$/))
   .refine((bindings) => Object.keys(bindings).length <= 100, "En fazla 100 şablon alanı kullanılabilir.");
 export type TemplateBindings = z.infer<typeof templateBindingsSchema>;
 const tokenPattern = () => /\{\{\s*([a-z][a-z0-9_]{0,59})\s*\}\}/g;
@@ -77,7 +77,7 @@ export function renderTemplate(bytes: Buffer, bindings: TemplateBindings, metada
   const value = (key: string) => {
     if (!Object.hasOwn(parsed, key)) throw invalid(`Şablon değişkeni eşleştirilmedi: ${key}`);
     const path = parsed[key];
-    const result = path.startsWith("dynamic.") ? metadata.dynamicMetadata?.[path.slice(8)] : metadata[path as keyof DocumentMetadata];
+    const result = path.startsWith("dynamic.") ? metadata.dynamicMetadata?.[path.slice(8)] : path.startsWith("companySnapshot.") ? metadata.companySnapshot?.[path.slice(16) as "name" | "taxNumber" | "taxOffice" | "address" | "phone" | "email"] : metadata[path as keyof DocumentMetadata];
     const text = result === undefined || result === null ? "" : Array.isArray(result) ? result.join(", ") : String(result);
     remainingBytes -= Buffer.byteLength(xmlEscape(text), "utf8");
     if (--remainingReplacements < 0 || remainingBytes < 0) throw invalid("Şablon çok fazla tekrar veya çok büyük alan içeriği üretiyor. Şablonu küçültün.");

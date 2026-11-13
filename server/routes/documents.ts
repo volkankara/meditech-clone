@@ -52,6 +52,8 @@ import { queueQuery } from "../dms/queue-query.js";
 import { documentUploadAdmission } from "../dms/upload-admission.js";
 import { externalServicePolicy } from "../dms/external-services.js";
 import { assertNoActiveStorageOperation } from "../services/storage-operations.js";
+import { extractInChild } from "../services/document-worker.js";
+import { resolveErpCompanyMetadata } from "../services/erp-companies.js";
 
 const documentParams = z.object({ id: z.string().uuid() });
 const grantParams = z.object({ id: z.string().uuid(), grantId: z.string().uuid() });
@@ -294,7 +296,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     if (!grant) throw space.ownerId === auth.userId || subject.memberPermissions !== null || subject.roles.length ? forbidden("Bu alanda belge oluşturma yetkiniz yok.") : notFound("Ortak alan bulunamadı.");
     if (space.closedAt) throw new AppError(409, "SPACE_CLOSED", "Bu ortak alan kapalıdır. Belge işlemleri yeniden açılana kadar kullanılamaz.");
     requireMountPoint(space);
-    const metadata = parseDocumentMetadata(parseJsonField(body.metadata));
+    const metadata = await resolveErpCompanyMetadata(config, auth.userId, parseDocumentMetadata(parseJsonField(body.metadata)));
     const validated = requireFile(file, config);
     const result = await createDocument(storage, { request, userId: auth.userId, space, file: validated, metadata, documentId: body.uploadId, source: "UPLOAD", actorRole: describeGrant(grant), scanner: malwareScanner });
     reply.code(result.replayed ? 200 : 201);
@@ -373,6 +375,27 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     const pages = validateExtractedPages(body.pages);
     return suggestDocumentMetadata({ filename: body.filename, text: pages.map((page) => page.text).join("\n") });
   });
+
+  // Same-form preflight: no persistent document or number is created.
+  app.post("/api/dms/inspect-file", { ...uploadHooks, preHandler: [requireAuth, requireCsrf], config: { rateLimit: { max: 60, timeWindow: "1 hour" } } }, uploads.run(async (request, reply) => {
+    const { fields, file } = await readMultipart(request);
+    const spaceId = z.string().uuid().parse(fields.spaceId);
+    const space = await prisma.sharedSpace.findFirst({ where: { id: spaceId, deletedAt: null, provisioningStatus: "ACTIVE", closedAt: null } });
+    if (!space) throw notFound();
+    const subject = await subjectForSpace(request.auth!.userId, space);
+    if (!findGrant(subject, spaceCreateContext(space, subject, request.auth!.userId), "document.create")) throw forbidden();
+    const validated = requireFile(file, config);
+    await malwareScanner.assertClean(validated.bytes);
+    const controller = new AbortController();
+    const abort = () => controller.abort(); reply.raw.once("close", abort);
+    try {
+      const result = await extractInChild(validated.bytes, validated.mime, { ...config, DMS_PROCESSING_TIMEOUT_MS: Math.min(config.DMS_PROCESSING_TIMEOUT_MS, 60_000) }, controller.signal);
+      const pages = validateExtractedPages(result.pages);
+      return suggestDocumentMetadata({ filename: validated.filename, text: pages.slice(0, 10).map((page) => page.text).join("\n").slice(0, 100_000) });
+    } catch {
+      throw new AppError(422, "DOCUMENT_INSPECTION_FAILED", "Belge içeriği okunamadı. Bilgileri elle girerek yüklemeye devam edebilirsiniz.");
+    } finally { reply.raw.off("close", abort); }
+  }));
 
   app.get("/api/dms/documents/:id/suggestions", { preHandler: [requireAuth] }, async (request) => {
     const { id } = documentParams.parse(request.params);
@@ -465,7 +488,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     const auth = request.auth!;
     const access = await loadDocumentAccess(id, auth.userId, "edit", request);
     if (!access.document.currentVersion) throw new AppError(409, "DOCUMENT_VERSION_MISSING", "Belgenin güncel sürümü bulunamadı.");
-    const metadata = parseDocumentMetadata(body.metadata);
+    const metadata = await resolveErpCompanyMetadata(config, auth.userId, parseDocumentMetadata(body.metadata), metadataFromDocument(access.document));
     const previousMetadata = metadataFromDocument(access.document);
     const effectiveMetadata = { ...metadata, number: metadata.number || access.document.number };
     const result = await appendVersion(storage, {

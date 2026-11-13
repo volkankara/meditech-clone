@@ -248,3 +248,9 @@ a.dms-link { color: var(--blue-600); text-decoration: underline; text-underline-
 .top-actions button.notification { display: inline-flex; }
 
 .dms-template-preview { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; max-height: 320px; overflow: auto; padding: 16px; border: 1px solid var(--ink-200); border-radius: 8px; }
+.dms-saved-views { padding: 16px; border-bottom: 1px solid var(--border-color, #e5e7eb); }
+.dms-task-choice { display: flex; align-items: center; gap: 8px; padding: 6px; }
+.dms-task-choice input { width: auto; }
+.dms-task-panel fieldset { min-width: 0; max-height: 280px; overflow: auto; border: 1px solid #dce3ed; border-radius: 8px; }
+.dms-task-panel li { margin: 8px 0; overflow-wrap: anywhere; }
+.dms-erp-company .dms-notice { display: block; overflow-wrap: anywhere; }

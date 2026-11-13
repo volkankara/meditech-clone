@@ -32,7 +32,7 @@ type Bucket = {
   labels: Set<string>;
 };
 
-export async function assigneeCandidates(access: DocumentAccess, requesterId: string): Promise<AssigneeCandidate[]> {
+export async function assigneeCandidates(access: DocumentAccess, requesterId: string, existingAccessOnly = false): Promise<AssigneeCandidate[]> {
   const { document, space } = access;
   const now = new Date();
   const [units, assignments, delegations, overrides, documentGrants, members, owner, publicUsers] = await Promise.all([
@@ -105,7 +105,7 @@ export async function assigneeCandidates(access: DocumentAccess, requesterId: st
       { role: entry.user.role, assignments: entry.assignments, overrides: entry.overrides, delegations: entry.delegations, documentGrants: entry.documentGrants, units },
       [{ id: space.id, ownerId: space.ownerId, visibility: space.visibility, memberPermissions: entry.membership }],
     );
-    const context = documentContext({ ...document, assigneeId: entry.user.id }, space, units);
+    const context = documentContext(existingAccessOnly ? document : { ...document, assigneeId: entry.user.id }, space, units);
     if (!canSee(subject, context).allowed) continue;
     const roleUnitIds = [...entry.assignments, ...entry.delegations].map((row) => row.unitId);
     const ownUnit = roleUnitIds.find((unitId) => unitId !== null && documentUnits.includes(unitId)) ?? null;

@@ -214,6 +214,9 @@ model User {
   notifications       Notification[]
   notificationPreference NotificationPreference?
   erpSsoGrants       ErpSsoGrant[]
+  documentTasks     DocumentTask[]
+  taskBatchesCreated DocumentTaskBatch[]
+  savedDocumentViews SavedDocumentView[]
 
   @@index([deletedAt])
 }
@@ -346,6 +349,7 @@ model SharedSpace {
   intakeRecordsAsSource IntakeRecord[]     @relation("IntakeRecordSource")
   intakeRecordsAsTarget IntakeRecord[]     @relation("IntakeRecordTarget")
   gmailCursor           GmailCursor?
+  savedDocumentViews    SavedDocumentView[]
   unit                  OrganizationUnit?  @relation(fields: [unitId], references: [id], onDelete: SetNull)
 
   @@index([unitId, kind])
@@ -543,6 +547,7 @@ model Document {
   dynamicMetadata   Json                    @default("{}")
   project           String                  @default("") @db.VarChar(250)
   company           String                  @default("") @db.VarChar(250)
+  companySnapshot   Json?
   documentDate      String                  @default("") @db.VarChar(10)
   expiry            String                  @default("") @db.VarChar(10)
   confidentiality   DocumentConfidentiality @default(INTERNAL)
@@ -582,6 +587,7 @@ model Document {
   outgoingRelations DocumentRelation[]      @relation("DocumentRelationSource")
   incomingRelations DocumentRelation[]      @relation("DocumentRelationTarget")
   notifications     Notification[]
+  taskBatches       DocumentTaskBatch[]
 
   // Explicit policy pin, not a destructive job; legacy documents remain unassigned.
   retentionSchemaId String?                 @db.Uuid
@@ -599,6 +605,54 @@ model Document {
 }
 
 // Active duplicates use a partial unique index; removed links retain their history.
+model SavedDocumentView {
+  id        String @id @default(uuid()) @db.Uuid
+  ownerId   String @db.Uuid
+  spaceId   String? @db.Uuid
+  name      String @db.VarChar(160)
+  filters   Json
+  revision  Int @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  owner     User @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  space     SharedSpace? @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  @@index([ownerId, updatedAt])
+  @@index([spaceId, updatedAt])
+}
+
+model DocumentTaskBatch {
+  id             String @id @default(uuid()) @db.Uuid
+  documentId     String @db.Uuid
+  versionId      String @db.Uuid
+  documentStatus DocumentStatus
+  workflowStep   Int
+  policy         String @db.VarChar(3)
+  status         String @default("OPEN") @db.VarChar(12)
+  note           String @default("") @db.VarChar(1000)
+  createdById    String @db.Uuid
+  createdAt      DateTime @default(now())
+  completedAt    DateTime?
+  document       Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  version        DocumentVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  createdBy      User @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  tasks          DocumentTask[]
+  @@index([documentId, status])
+}
+
+model DocumentTask {
+  id          String @id @default(uuid()) @db.Uuid
+  batchId     String @db.Uuid
+  userId      String @db.Uuid
+  sourceGroup String @default("") @db.VarChar(250)
+  status      String @default("OPEN") @db.VarChar(12)
+  response    String @default("") @db.VarChar(1000)
+  completedAt DateTime?
+  batch       DocumentTaskBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  user        User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  @@unique([batchId, userId])
+  @@index([userId, status, batchId])
+}
+
 model DocumentRelation {
   id               String    @id @default(uuid()) @db.Uuid
   sourceDocumentId String    @db.Uuid
@@ -652,6 +706,7 @@ model DocumentVersion {
   contractReviews ContractReview[]   @relation("ContractReviewSource")
   contractDrafts  ContractReview[]   @relation("ContractReviewDraft")
   comments        DocumentComment[]
+  taskBatches     DocumentTaskBatch[]
 
   @@unique([documentId, sequence])
   @@index([processing, createdAt])

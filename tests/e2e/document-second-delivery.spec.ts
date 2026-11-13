@@ -1,0 +1,100 @@
+import { adminCredentials, apiClient, createReadyUser, createSpace, expect, expectLoggedIn, loginViaUi, test, textFile, uniqueSuffix } from "./support";
+
+test("multiple task recipients complete their own work and a shared virtual folder includes new matching documents", async ({ page, playwright, browser }) => {
+  const baseURL = String(test.info().project.use.baseURL), suffix = uniqueSuffix();
+  const admin = await apiClient(playwright, baseURL, adminCredentials.username, adminCredentials.password);
+  const recipients = await Promise.all(["A", "B"].map((name) => createReadyUser(playwright, baseURL, admin, { username: `multi.${name.toLowerCase()}.${suffix}`, displayName: `Görevli ${name} ${suffix}` })));
+  const space = await createSpace(admin, { name: `Çoklu görev alanı ${suffix}` });
+  for (const recipient of recipients) expect((await admin.post(`/api/spaces/${space.id}/members`, { userId: recipient.id, role: "VIEWER" })).ok()).toBeTruthy();
+  const title = `Görevli belge ${suffix}`;
+  const upload = await admin.upload("/api/dms/documents", { spaceId: space.id, metadata: JSON.stringify({ title, type: "Diğer", documentDate: "2026-02-13" }) }, textFile("task.txt", "İnceleme belgesi"));
+  expect(upload.status(), await upload.text()).toBe(201); const document = await upload.json() as { id: string };
+  await loginViaUi(page, adminCredentials.username, adminCredentials.password); await expectLoggedIn(page);
+  await page.getByRole("button", { name: "Belge Merkezi", exact: true }).click();
+  await page.locator(".dms-doc-link").filter({ hasText: title }).click();
+  const detail = page.getByRole("dialog", { name: title, exact: true });
+  await detail.getByRole("tab", { name: "Görevler", exact: true }).click();
+  await detail.getByRole("button", { name: "Çoklu görev ata", exact: true }).click();
+  for (const name of ["A", "B"]) await detail.getByRole("checkbox", { name: `Görevli ${name} ${suffix}`, exact: false }).check();
+  await detail.getByLabel("Görev açıklaması", { exact: true }).fill("İki incelemeyi de tamamlayın");
+  await detail.getByRole("button", { name: "Görevleri oluştur", exact: true }).click();
+  await expect(detail.getByRole("heading", { name: /Herkes tamamlamalı/ })).toBeVisible();
+  const recipientContext = await browser.newContext({ baseURL }); const recipientPage = await recipientContext.newPage();
+  try {
+    await loginViaUi(recipientPage, recipients[0].username, recipients[0].password); await expectLoggedIn(recipientPage);
+    await recipientPage.getByRole("button", { name: "Belge Merkezi", exact: true }).click();
+    await recipientPage.getByRole("button", { name: /^Bana atananlar/ }).click();
+    await recipientPage.locator(".dms-doc-link").filter({ hasText: title }).click();
+    const recipientDetail = recipientPage.getByRole("dialog", { name: title, exact: true });
+    await recipientDetail.getByRole("tab", { name: "Görevler", exact: true }).click();
+    await recipientDetail.getByLabel("Görev yanıtı", { exact: true }).fill("İnceledim");
+    await recipientDetail.getByRole("button", { name: "Görevimi tamamla", exact: true }).click();
+    await expect(recipientDetail.getByRole("button", { name: "Görevimi tamamla", exact: true })).toHaveCount(0);
+    const tasks = await (await admin.get(`/api/dms/documents/${document.id}/tasks`)).json();
+    expect(tasks.batches[0].status).toBe("OPEN");
+    const second = await apiClient(playwright, baseURL, recipients[1].username, recipients[1].password);
+    const current = await (await admin.get(`/api/dms/documents/${document.id}`)).json();
+    expect((await second.post(`/api/dms/documents/${document.id}/tasks/${tasks.batches[0].id}/complete`, { revision: current.document.revision })).ok()).toBeTruthy();
+    await second.dispose();
+  } finally { await recipientContext.close(); }
+  await detail.getByRole("button", { name: "Kapat", exact: true }).click();
+  await page.getByRole("combobox", { name: "Ortak alan", exact: true }).selectOption(space.id);
+  await page.getByText("Gelişmiş arama filtreleri", { exact: false }).click();
+  await page.locator('input[name="filter.dateFrom"]').fill("2026-02-01"); await page.locator('input[name="filter.dateTo"]').fill("2026-02-28");
+  await page.getByRole("button", { name: "Filtreleri uygula", exact: true }).click();
+  await page.getByRole("button", { name: "Bu filtreleri sanal klasör olarak kaydet", exact: true }).click();
+  const folderName = `Ofis / 2026 / Şubat ${suffix}`;
+  await page.getByRole("textbox", { name: "Sanal klasör adı", exact: true }).fill(folderName);
+  await page.getByRole("combobox", { name: "Görünürlük", exact: true }).selectOption(space.id);
+  await page.getByRole("button", { name: "Sanal klasörü kaydet", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: folderName })).toBeVisible();
+  const nextTitle = `Yeni Şubat belgesi ${suffix}`;
+  expect((await admin.upload("/api/dms/documents", { spaceId: space.id, metadata: JSON.stringify({ title: nextTitle, type: "Diğer", documentDate: "2026-02-21" }) }, textFile("new-task.txt", "Yeni belge"))).ok()).toBeTruthy();
+  await page.getByRole("button", { name: "Yenile", exact: true }).click();
+  await expect(page.locator(".dms-doc-link").filter({ hasText: nextTitle })).toBeVisible();
+  for (const width of [390, 1280]) { await page.setViewportSize({ width, height: 900 }); expect(await page.locator(".dms-saved-views").evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1); }
+  await page.getByRole("button", { name: "Sanal klasörü kaldır", exact: true }).click();
+  await expect(page.getByRole("combobox", { name: "Sanal klasör", exact: true })).toHaveValue("");
+  await admin.dispose();
+});
+
+test("safe server preflight fills the same form, preserves manual edits and keeps manual upload available after extraction failure", async ({ page, playwright }) => {
+  const baseURL = String(test.info().project.use.baseURL), suffix = uniqueSuffix();
+  const admin = await apiClient(playwright, baseURL, adminCredentials.username, adminCredentials.password);
+  const settings = await (await admin.get("/api/dms/settings")).json(); test.skip(!settings.serverProcessing, "Requires native server extraction");
+  const space = await createSpace(admin, { name: `Güvenli form ${suffix}` });
+  await loginViaUi(page, adminCredentials.username, adminCredentials.password); await expectLoggedIn(page);
+  await page.getByRole("button", { name: "Belge Merkezi", exact: true }).click(); await page.getByRole("button", { name: "Belge Yükle", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Belge yükle", exact: true });
+  await dialog.locator("select[name=spaceId]").selectOption(space.id);
+  let release!: () => void; const gate = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/dms/inspect-file", async (route) => { const response = await route.fetch(); await gate; await route.fulfill({ response }); }, { times: 1 });
+  await dialog.locator("input[name=file]").setInputFiles(textFile("fatura.txt", "FATURA\nFatura No: FTR2026000123\nFatura Tarihi: 12.03.2026\nSatıcı: Örnek Ray Sistemleri San. ve Tic. A.Ş."));
+  const title = `Elle girilen başlık ${suffix}`;
+  await dialog.locator("input[name=title]").fill(title); await dialog.locator("input[name=company]").fill("Elle firma"); release();
+  await expect(dialog.locator("input[name=externalNumber]")).toHaveValue("FTR2026000123"); await expect(dialog.locator("input[name=documentDate]")).toHaveValue("2026-03-12");
+  await expect(dialog.locator("input[name=title]")).toHaveValue(title); await expect(dialog.locator("input[name=company]")).toHaveValue("Elle firma"); await expect(dialog.locator("input[name=number]")).toHaveValue("");
+  await page.route("**/api/dms/inspect-file", (route) => route.fulfill({ status: 422, contentType: "application/json", body: JSON.stringify({ error: { code: "DOCUMENT_INSPECTION_FAILED", message: "İçerik okunamadı" } }) }), { times: 1 });
+  await dialog.locator("input[name=file]").setInputFiles(textFile("manual.txt", "Manuel yükleme fixture"));
+  await expect(dialog.getByRole("status")).toContainText("bilgileri elle girin");
+  await dialog.getByRole("button", { name: "Yükle ve işle", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: title, exact: true })).toBeVisible();
+  await admin.dispose();
+});
+
+test("ERP picker fills and persists trusted tax/address data in the uploaded document", async ({ page, playwright }) => {
+  test.skip(process.env.E2E_ERP_COMPANIES !== "true", "Dedicated local ERP contract fixture required");
+  const baseURL = String(test.info().project.use.baseURL), suffix = uniqueSuffix();
+  const admin = await apiClient(playwright, baseURL, adminCredentials.username, adminCredentials.password);
+  const space = await createSpace(admin, { name: `ERP form ${suffix}` });
+  await loginViaUi(page, adminCredentials.username, adminCredentials.password); await expectLoggedIn(page);
+  await page.getByRole("button", { name: "Belge Merkezi", exact: true }).click(); await page.getByRole("button", { name: "Belge Yükle", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Belge yükle", exact: true });
+  await dialog.locator("select[name=spaceId]").selectOption(space.id); await dialog.locator("input[name=file]").setInputFiles(textFile("erp.txt", "ERP firma bilgileri"));
+  await dialog.getByRole("button", { name: "ERP’den firma seç", exact: true }).click(); await dialog.getByLabel("ERP firma araması", { exact: true }).fill("Ray");
+  await dialog.getByRole("button", { name: "ERP’de ara", exact: true }).click(); await dialog.getByRole("button", { name: "ERP Ray Fixture · 1234567890", exact: true }).click();
+  await expect(dialog.locator("input[name=company]")).toHaveValue("ERP Ray Fixture"); await expect(dialog).toContainText("Fixture Ankara adresi");
+  const title = `ERP kaydı ${suffix}`; await dialog.locator("input[name=title]").fill(title); await dialog.getByRole("button", { name: "Yükle ve işle", exact: true }).click();
+  const detail = page.getByRole("dialog", { name: title, exact: true }); await detail.getByRole("tab", { name: "Belge bilgileri", exact: true }).click();
+  await expect(detail).toContainText("Vergi no: 1234567890"); await expect(detail).toContainText("Fixture Ankara adresi"); await admin.dispose();
+});

@@ -150,7 +150,42 @@ Alan sahibi uygun aday için gerekçeli inceleme talebi açabilir. Talep eden ke
 
 Kullanıcının kabul ettiği bu sürümde **fiziksel belge imhası kapalıdır ve açılabilecek bir silme yürütücüsü yoktur**. Saklama incelemesi belge dosyasını, metadata'yı, sürümleri, ilişkileri, audit'i, ZIP arşivini veya sağlayıcı yedeğini silmez. Çok kişi inceleme onayı tamamlanmıştır; aktif belge imhası, imha tutanağı ve yedek kopyaların silme yaşam döngüsü bu sürümün özelliği değildir. Sağlayıcı günlük tam sunucu imajı kullanılır; gerçek imajdan ayrı ortamda restore tatbikatı kullanıcı kararıyla yayın kabulü dışındadır ve geri yüklenebilirlik doğrulanmış sayılmaz.
 
-## Tarayıcı işleme motorları
+## İkinci teslimat: ERP, çoklu görevler, sanal klasörler ve yükleme formu
+
+`20261113000200_company_tasks_saved_views` migration'ı mevcut belgelere nullable firma snapshot alanı ve yeni görev/görünüm tabloları ekler. Eski belge numaraları, sürüm içerikleri, rol izinleri ve tek sorumlu kişi alanı korunur. Migration ve `prisma generate` uygulama sürümüyle birlikte çalıştırılır; üretim veritabanına bu geliştirme sırasında uygulanmaz.
+
+### ERP firma bilgileri
+
+Yükleme, belge bilgileri ve şablondan oluşturma formlarında **ERP’den firma seç** bulunur. Firma, müşteri ve tedarikçi ayrı aranır. Seçim; unvan, vergi numarası/dairesi, adres, telefon, e-posta, kaynak türü/kimliği, kurum ve yakalama zamanını belge metadata snapshot'ına kaydeder. Yeni bağlantı sunucuda ERP'den yeniden okunur; istemcinin gönderdiği firma ayrıntıları kaynak kabul edilmez. Mevcut bağlantı değiştirilmeden başka alanlar düzenlenirse snapshot yeniden okunmaz; ERP kesintileri ve ana veri değişiklikleri eski bilgileri değiştirmez. Firma metnini elle düzenlemek bağlantıyı kaldırır. Sürümler eski snapshot'larını korur. DOCX alan eşleştirmelerinde `companySnapshot.name`, `.taxNumber`, `.taxOffice`, `.address`, `.phone` ve `.email` kullanılabilir.
+
+Bağlantı varsayılan kapalıdır. Operatör `ERP_COMPANY_LOOKUP_ENABLED=true`, `ERP_API_URL` (ör. `https://erp.example/api`), `ERP_COMPANY_READ_TOKEN`, `ERP_COMPANY_TENANT_ID` tanımlar. Token yalnız sunucudadır; ERP'de firma/müşteri/tedarikçi okuma izinleri olan ayrı bir hesap kullanılmalıdır. Buray ERP sözleşmeleri: `GET iam/me`, `projects/companies`, `sales/customers`, `purchasing/suppliers` ve kaynakların `/:id` uçları. Dosya içeriği bu bağlantıya gönderilmez. İstekler GET ile sınırlıdır; yönlendirme izlenmez, yanıt boyutu ve süre sınırlıdır. Her yeni arama/seçimde ERP hesabının kurumu `iam/me` ile doğrulanır. Yerel sistem yöneticisi kurulum için kullanabilir; diğer kullanıcıların `erpTenantId` değeri yapılandırılan kurumla eşleşmelidir. Kullanıcının belge oluşturma/düzenleme yetkisi ayrıca mevcut DMS motorunda kontrol edilir. Token süresi dolunca operatör yeniler; kesintide elle firma girişi kullanılabilir. Gerçek ERP hesabı/servis tokenı olmadan canlı kurum verisi kabulü yapılmış sayılmaz.
+
+### Çoklu kişi ve departman görevleri
+
+Belge detayı → **Görevler** → **Çoklu görev ata**. Kişiler veya mevcut organizasyon birimlerinin departman grupları seçilir. Yalnız belgeyi mevcut izinleriyle görebilen etkin kullanıcılar adaydır; bu atama gizlilik seviyesini yükseltmez veya erişim izni vermez. Departman grubu, atama anındaki uygun rol üyelerine açılır; kişi/grup tekrarları tekilleştirilir ve alıcı listesi sabitlenir. Grup üyeliğinin sonradan değişmesi geçmiş alıcı listesini değiştirmez. En fazla 100 alıcı ve belge başına bir açık görev listesi vardır.
+
+- **Herkes tamamlamalı (ALL):** tüm alıcılar kendi görevini tamamlar.
+- **Bir kişi yeterli (ANY):** ilk tamamlayan listeyi kapatır; diğer açık görevler kapanır.
+
+Alıcılar **Bana atananlar**, bildirim merkezi veya belge detayı üzerinden kendi görevlerini tamamlayabilir. Başkası adına tamamlama yoktur. Görev listesi bitmeden gönder/havale/kontrol/onay ilerlemez; tamamlanması kurumsal onay üretmez. Mevcut rol kontrolü, görev ayrılığı ve nihai onay adımı çalışmaya devam eder. Atama yetkilisi açık listeyi iptal edebilir; erişimi kaldırılan veya pasifleştirilen alıcı varsa iptal ve yeni liste kullanılabilir. Yeni belge sürümü, ret/iade/iptal veya aşama değişimi eski açık listeyi kapatır. Görevler, cevapları ve kaynak grup adları geçmişte kalır. Eski tek sorumlu ataması ve havale ekranları da çalışır.
+
+### Sanal klasörler
+
+Belge Merkezi'nde filtreleri uygulayın → **Bu filtreleri sanal klasör olarak kaydet**. Örneğin belge tarihi Şubat 2026 ve departman/tür filtresi, `Teknik Ofis / 2026 / Şubat` adıyla saklanabilir. İsim içindeki `/` görsel bir adlandırmadır; fiziksel dizin ağacı oluşturulmaz. Klasör yalnız sorgu saklar; yeni eşleşen belgeler otomatik görünür, dosyalar kopyalanmaz veya taşınmaz.
+
+Kişisel görünümü yalnız sahibi görür/yönetir. Departman ortak görünümü alan düzeyinde `document.manage_access` yetkisi olan kullanıcı oluşturur/yönetir; okumak için alan düzeyinde `document.view` gerekir. Ortak filtre her zaman kendi alanına sabitlenir. Tüm sonuçlar her açılışta mevcut SQL belge yetkilerinden geçer; paylaşım belge erişimi vermez. Görünüm güncelleme/silme revision kontrolü taşır; kapsam başına 100 görünüm sınırı vardır. Sayfalama cursor'ları veya belge kimlik listeleri saklanmaz. İptal edilen alan/rol/üyelik erişimi sonraki okumada uygulanır.
+
+### Aynı formda güvenli otomatik doldurma
+
+Sunucu işleme profilinde dosya seçimi `POST /api/dms/inspect-file` ile seçilen alanın belge oluşturma yetkisini kontrol eder, dosya biçimini doğrular, zararlı yazılım taraması yapar ve ardından sınırlı child process içinde metin/Türkçe OCR çıkarır. İlk on sayfadan tür, başlık, dış evrak numarası, tarihler, firma, etiket ve açıklama önerilir. Süre sınırı 60 saniye; mevcut upload boyutu/kuyruk/eşzamanlılık sınırları paylaşılır. Bu ön inceleme belge/sürüm, sıra numarası veya kalıcı dosya oluşturmaz. Nihai kayıtta mevcut tarama, depolama, numaralama ve worker hattı yeniden çalışır.
+
+Elle dokunulan alanlar, bilinçli boş bırakma dahil, geç gelen önerilerle değiştirilmez. Dosya değişince eski istek iptal edilir ve eski öneriler uygulanmaz. Okuma başarısızsa aynı formda elle giriş ve yükleme devam eder; nihai yükleme kendi güvenlik kontrolünü uygular. Öneriler kaynak belgeyle kullanıcı tarafından doğrulanır. Geliştirme legacy tarayıcı işleme yolu regresyon için korunur.
+
+`tests/integration/document-second-delivery.test.ts` ERP'nin gerçek yanıt sözleşmelerini yerel sağlayıcı testiyle, snapshot değişmezliğini, kurum/izin reddini, ALL/ANY/grup tekilleştirmeyi, görev bildirimlerini, onay kapısını, canlı sanal klasör sonuçlarını, erişim iptalini ve tarama kapısını doğrular. `tests/e2e/document-second-delivery.spec.ts` ekran akışlarını; `tests/unit/dms-second-delivery.test.ts` alan sınırlarını ve firma şablon alanlarını kapsar.
+
+`npm run test:delivery2`, canlı ERP kimlik bilgilerini kullanmadan yerel ERP sözleşme sağlayıcısı ve ayrı OCR worker'ıyla 7 Chromium senaryosunu çalıştırır; yerel test verisini sıfırlar. Genel entegrasyon paketi `npm run test:local -- --skip-e2e`, genel tarayıcı regresyonu `npm run test:local -- --skip-integration` ile çalışır.
+
+## Tarayıcı işleme motorlarının hazırlanması
 
 `npm run processors:prepare`, `pdfjs-dist` worker'ını, `tesseract.js` worker/çekirdeğini ve `tur`/`eng` dil verilerini `public/processors` altına kopyalar (dil verileri yalnız eksikse jsDelivr'den indirilir). Klasör Git'e eklenmez. Geliştirme legacy modu `unsafe-eval` kullanabilir; native production portalı istek başına nonce ve `strict-dynamic` CSP uygular, `unsafe-eval` içermez. Production'da OCR/metin çıkarımı ayrı sunucu worker'ındadır. Nginx, nonce politikasını genişleten geliştirme CSP'si eklememelidir; [production](production.md) işletim koşulları izlenir.
 

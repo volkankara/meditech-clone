@@ -8,6 +8,7 @@ import { extractDocumentText, isAbortError, type ExtractionResult } from "./proc
 import { DocumentTypeManager } from "./document-type-manager";
 import { DocumentCodeManager } from "./document-code-manager";
 import { CreateFromTemplateModal, DocumentTemplateManager } from "./document-templates";
+import { DocumentViews, type SavedDocumentView } from "./document-views";
 import { RetentionPolicyManager, RetentionReport } from "./retention";
 import {
   applySuggestions,
@@ -96,6 +97,7 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
 }) {
   const embedded = Boolean(spaceId);
   const [tab, setTab] = useState<CenterTab>("all");
+  const [activeView, setActiveView] = useState<SavedDocumentView | null>(null);
   const [spaceFilter, setSpaceFilter] = useState(spaceId ?? "");
   const [typeFilter, setTypeFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
@@ -125,7 +127,7 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
     return base.filter((space) => !spaceId || space.id === spaceId);
   }, [roleTargets, spaces, spaceId]);
   const effectiveSpace = spaceId ?? spaceFilter;
-  const loadKey = JSON.stringify({ tab, effectiveSpace, typeFilter, statusFilter, extraFilters, page, after, query, tick });
+  const loadKey = JSON.stringify({ activeView, tab, effectiveSpace, typeFilter, statusFilter, extraFilters, page, after, query, tick });
   const filterSchema = settings?.typeDefinitions?.find((definition) => definition.name === typeFilter)?.schema;
   useEffect(() => {
     if (!settings?.serverProcessing) return;
@@ -148,6 +150,7 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
   useEffect(() => {
     if (search.trim() === query) return;
     const timer = window.setTimeout(() => {
+      setActiveView(null);
       setQuery(search.trim());
       setPage(1);
       setCursorPages({});
@@ -174,7 +177,7 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
     if (effectiveSpace) jobParams.set("space", effectiveSpace);
     if (after) jobParams.set("after", after);
     Promise.all([
-      tab === "jobs" ? Promise.resolve(emptyList) : api<DocumentList>(`/api/dms/documents?${params}`),
+      tab === "jobs" ? Promise.resolve(emptyList) : api<DocumentList>(activeView ? `/api/dms/views/${activeView.id}/documents?${new URLSearchParams({ page: String(page), ...(after ? { after } : {}) })}` : `/api/dms/documents?${params}`),
       api<DocumentStats>("/api/dms/stats"),
       tab === "jobs" ? api<JobList>(`/api/dms/jobs?${jobParams}`) : Promise.resolve(emptyJobs),
     ]).then(([list, stats, jobs]) => {
@@ -187,7 +190,7 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
     return () => {
       ignore = true;
     };
-  }, [api, notify, loadKey, effectiveSpace, query, typeFilter, statusFilter, extraFilters, tab, page, after, spaceId]);
+  }, [api, notify, loadKey, activeView, effectiveSpace, query, typeFilter, statusFilter, extraFilters, tab, page, after, spaceId]);
 
   const loading = loaded?.key !== loadKey;
   const list = loaded?.list ?? emptyList;
@@ -197,6 +200,7 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
   const refresh = useCallback(async () => setTick((value) => value + 1), []);
 
   const changeTab = (next: CenterTab) => {
+    setActiveView(null);
     setTab(next);
     setPage(1);
     setCursorPages({});
@@ -265,7 +269,8 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
       {jobs.length ? jobs.map((job) => <div className="dms-job-row" key={job.id}><ScanText size={20} /><div><button type="button" className="dms-link" onClick={() => setDetail({ id: job.documentId, page: 1 })}>{job.title}</button><p className="dms-muted">{job.filename} · Sürüm {job.sequence} · {processingLabels[job.status]}{job.attempts ? ` · ${job.attempts} deneme` : ""}{job.deadLetterAt ? " · Hata kuyruğu" : ""}{!job.isCurrent ? " · Geçmiş sürüm" : ""}</p>{job.error && <p className="dms-danger">{job.error}</p>}</div><button type="button" className="secondary-button" disabled={Boolean(progress) || !job.canProcess || loading} onClick={() => void retryJob(job)}><RefreshCw size={15} />İşle</button></div>) : <EmptyPanel icon={<CheckCircle2 size={28} />} title={loading ? "İşler alınıyor" : query ? "Aramanıza uygun iş bulunamadı" : "Tüm işler tamamlandı"} text={loading ? "Bekleyen işler listeleniyor." : "Bekleyen veya hatalı metin çıkarımı işi yok."} />}
       <div className="management-pagination"><span>{jobList.total} iş · Sayfa {jobList.page} / {jobList.pages}</span><div><button type="button" className="secondary-button" disabled={loading || jobList.page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}><ChevronLeft size={15} />Önceki</button><button type="button" className="secondary-button" disabled={loading || !jobList.nextCursor} onClick={() => { if (jobList.nextCursor) { setCursorPages((values) => ({ ...values, [page + 1]: jobList.nextCursor! })); setPage((value) => value + 1); } }}>Sonraki<ChevronRight size={15} /></button></div></div>
     </div> : <div className="management-card">
-      <div className="management-filters dms-filters">
+      <DocumentViews api={api} spaceId={spaceId} active={activeView} filters={{ ...extraFilters, ...(effectiveSpace ? { space: effectiveSpace } : {}), ...(query ? { q: query } : {}), ...(typeFilter ? { type: typeFilter } : {}), ...(tab === "archive" ? { status: "ARCHIVED,CANCELLED" } : tab === "review" ? { queue: "pending" } : tab === "mine" ? { queue: "mine" } : statusFilter ? { status: statusFilter } : {}) }} onSelect={(view) => { setActiveView(view); setPage(1); setCursorPages({}); }} />
+      {!activeView && <><div className="management-filters dms-filters">
         {!embedded && <label>Ortak alan<select value={spaceFilter} onChange={(event) => { setSpaceFilter(event.target.value); setPage(1); }}><option value="">Tüm alanlar</option>{spaces.map((space) => <option key={space.id} value={space.id}>{space.name}</option>)}</select></label>}
         <label>Belge türü<select value={typeFilter} onChange={(event) => { setTypeFilter(event.target.value); setPage(1); setCursorPages({}); setMetadataDraft({}); setExtraFilters((values) => Object.fromEntries(Object.entries(values).filter(([key]) => key !== "metadata" && key !== "typeSchema"))); }}><option value="">Tüm türler</option>{types.map((type) => <option key={type} value={type}>{type}</option>)}</select></label>
         {tab === "all" && <label>Durum<select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setPage(1); }}><option value="">Arşiv ve iptal dışı tüm durumlar</option>{Object.entries(statusLabels).filter(([key]) => key !== "ARCHIVED").map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>}
@@ -281,7 +286,7 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
           </div>
           <div className="dms-inline-actions start"><button className="primary-button" type="submit">Filtreleri uygula</button><button className="secondary-button" type="button" onClick={() => { setFilterDraft({}); setMetadataDraft({}); setExtraFilters({}); setCursorPages({}); setPage(1); }}>Gelişmiş filtreleri temizle</button></div>
         </form>
-      </details>
+      </details></>}
       <div className="management-table-scroll"><table className="management-table dms-table"><thead><tr><th>Belge</th><th>Tür / Proje</th><th>Durum</th><th>Güncelleme</th><th>Sayfa / Boyut</th></tr></thead><tbody>{list.documents.map((row) => <tr key={row.id}><td><button type="button" className="dms-doc-link" onClick={() => setDetail({ id: row.id, page: row.matchPage ?? 1 })}><span className={`file-icon ${row.currentVersion?.mime.startsWith("image/") ? "image" : ""}`}><FileText size={19} /></span><span><strong>{row.title}</strong><small>{row.number}{embedded ? "" : ` · ${row.space.name}`}{row.mine ? " · size atandı" : row.assignee ? ` · ${row.assignee.displayName}` : ""}</small>{row.excerpt && <small className="dms-search-excerpt">Sayfa {row.matchPage}: {row.excerpt}</small>}</span></button></td><td><div>{row.type}</div><small className="dms-muted">{row.project || "—"}</small></td><td><DocumentStatusPill status={row.status} />{row.currentVersion && <small className="dms-muted block">{processingLabels[row.currentVersion.processing]}</small>}</td><td>{formatDate(row.updatedAt)}{row.expiry && <small className="dms-muted block">Geçerlilik: {formatDate(row.expiry)}</small>}</td><td>{row.currentVersion?.pageCount || "—"}<small className="dms-muted block">{row.currentVersion ? formatBytes(Number(row.currentVersion.size)) : ""}</small></td></tr>)}</tbody></table></div>
       {!list.documents.length && !loading && <EmptyPanel icon={tab === "review" || tab === "mine" ? <CheckCircle2 size={28} /> : <FileText size={28} />} title={query || typeFilter || statusFilter || Object.keys(extraFilters).length ? "Aramanıza uygun belge bulunamadı" : tab === "review" ? "İş akışında bekleyen belge yok" : tab === "mine" ? "Size atanmış belge yok" : tab === "archive" ? "Arşivde henüz belge yok" : "İlk belgenizle başlayın"} text={query || Object.keys(extraFilters).length ? "Farklı bir kelime veya filtre deneyin." : uploadTargets.length ? "PDF, Word, metin ve görsel belgelerinizi yükleyin; metin çıkarımı tarayıcınızda çalışır." : "Belge yüklemek için yükleme yetkiniz veya belge oluşturma rolünüz olan bir ortak alan gerekir."} />}
       <div className="management-pagination"><span>{list.total ? `${list.total} belge · Sayfa ${list.page} / ${list.pages}` : "0 sonuç"}</span><div><button type="button" className="secondary-button" disabled={list.page <= 1 || loading} onClick={() => setPage((value) => Math.max(1, value - 1))}><ChevronLeft size={15} />Önceki</button><b>{list.page} / {list.pages}</b><button type="button" className="secondary-button" disabled={!list.nextCursor || loading} onClick={() => { if (list.nextCursor) { setCursorPages((values) => ({ ...values, [page + 1]: list.nextCursor! })); setPage((value) => value + 1); } }}>Sonraki<ChevronRight size={15} /></button></div></div>
@@ -345,16 +350,22 @@ export function UploadDocumentModal({ api, spaces, defaultSpaceId, settings, onC
     const live = () => analysisRun.current.token === token;
     setAnalysis({ status: "running", message: "Belge inceleniyor…", applied: [] });
     try {
-      const extracted = await extractDocumentText(next, (message) => {
-        if (live()) setAnalysis({ status: "running", message, applied: [] });
-      }, { maxPages: analysisLimits.pages, signal: controller.signal });
+      let suggestions: MetadataSuggestions;
+      if (settings?.serverProcessing !== false) {
+        setAnalysis({ status: "running", message: "Dosya güvenlik taramasından geçiriliyor ve sunucuda okunuyor…", applied: [] });
+        const form = new FormData(); form.set("spaceId", spaceId); form.set("file", next);
+        suggestions = await api<MetadataSuggestions>("/api/dms/inspect-file", { method: "POST", body: form, signal: controller.signal });
+      } else {
+        const extracted = await extractDocumentText(next, (message) => {
+          if (live()) setAnalysis({ status: "running", message, applied: [] });
+        }, { maxPages: analysisLimits.pages, signal: controller.signal });
+        if (!live()) return;
+        suggestions = await postJson<MetadataSuggestions>(api, "/api/dms/suggestions", {
+          filename: next.name, pages: extracted.pages.map((page) => ({ text: page.text.slice(0, analysisLimits.charactersPerPage) })),
+        });
+        prepared.current = extracted.complete ? extracted : null;
+      }
       if (!live()) return;
-      const suggestions = await postJson<MetadataSuggestions>(api, "/api/dms/suggestions", {
-        filename: next.name,
-        pages: extracted.pages.map((page) => ({ text: page.text.slice(0, analysisLimits.charactersPerPage) })),
-      });
-      if (!live()) return;
-      prepared.current = extracted.complete ? extracted : null;
       const result = applySuggestions(metadataRef.current, suggestions, touched.current, types);
       metadataRef.current = result.next;
       setMetadata(result.next);
@@ -394,10 +405,6 @@ export function UploadDocumentModal({ api, spaces, defaultSpaceId, settings, onC
       setAnalysis(idleAnalysis);
       return;
     }
-    if (settings?.serverProcessing !== false) {
-      setAnalysis({ status: "idle", message: "İçerik, yükleme ve güvenlik taramasından sonra sunucuda okunur. Belge bilgilerini şimdi elle girebilirsiniz.", applied: [] });
-      return;
-    }
     void analyze(next);
   };
 
@@ -432,7 +439,7 @@ export function UploadDocumentModal({ api, spaces, defaultSpaceId, settings, onC
 
   return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && !busy && onClose()}>
     <form ref={dialogRef} className="modal dms-upload-modal" role="dialog" aria-modal="true" aria-label="Belge yükle" onSubmit={submit}>
-      <div className="modal-head"><div><span className="eyebrow">BELGE MERKEZİ</span><h2>Belge Yükle</h2><p>Orijinal dosya korunur ve ortak alanın Nextcloud klasörüne yazılır. {settings?.serverProcessing !== false ? "İçerik güvenlik taramasından sonra sunucuda okunur; belge bilgilerini elle girin." : "Dosya seçildiğinde belge bilgileri içerikten önerilir; kaydetmeden önce kontrol edin."}</p></div><button type="button" className="icon-button" onClick={onClose} aria-label="Pencereyi kapat" disabled={busy}><X size={19} /></button></div>
+      <div className="modal-head"><div><span className="eyebrow">BELGE MERKEZİ</span><h2>Belge Yükle</h2><p>Dosya seçildiğinde belge bilgileri içerikten önerilir; kaydetmeden önce kontrol edin. Elle değiştirdiğiniz alanlar korunur.</p></div><button type="button" className="icon-button" onClick={onClose} aria-label="Pencereyi kapat" disabled={busy}><X size={19} /></button></div>
       <div className="modal-body">
         <label>Ortak alan<select className="dms-select" name="spaceId" required value={spaceId} onChange={(event) => setSpaceId(event.target.value)}>{spaces.map((space) => <option key={space.id} value={space.id}>{space.name}{space.kind === "INTAKE" ? " · Belge kabul" : space.kind === "PERSONAL" ? " · Kişisel" : space.department ? ` · ${space.department}` : ""}</option>)}</select></label>
         <label className={`dms-dropzone ${file ? "has-file" : ""}`} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); chooseFile(event.dataTransfer.files[0] ?? null); }}>
@@ -440,7 +447,7 @@ export function UploadDocumentModal({ api, spaces, defaultSpaceId, settings, onC
           <Upload size={26} /><strong>{file ? file.name : "Dosyanızı bırakın veya seçin"}</strong><span>{file ? formatBytes(file.size) : `PDF, DOCX, TXT, CSV, PNG, JPG, WEBP · En fazla ${formatBytes(maxBytes)}`}</span>
         </label>
         {analysis.message && <div className={`dms-notice dms-analysis ${analysis.status === "done" && analysis.applied.length ? "success" : ""}`} role="status">{analysis.status === "running" ? <LoaderCircle className="spin" size={15} /> : <Sparkles size={15} />}<span>{analysis.message}</span></div>}
-        <MetadataFields data={metadata} onChange={changeMetadata} types={types} definitions={settings?.typeDefinitions} codeDefinitions={settings?.codeDefinitions} systemAdmin={settings?.canManageDocumentTypes} showProject={false} searchableType disabled={busy} />
+        <MetadataFields api={api} data={metadata} onChange={changeMetadata} types={types} definitions={settings?.typeDefinitions} codeDefinitions={settings?.codeDefinitions} systemAdmin={settings?.canManageDocumentTypes} showProject={false} searchableType disabled={busy} />
         {error && <div className="dms-notice error" role="alert">{error}</div>}
         <div className="role-warning"><ScanText size={17} /><p>{settings?.serverProcessing !== false ? "Yükleme tamamlanınca metin çıkarımı ve Türkçe OCR sunucuda devam eder. Bu sekmeyi kapatabilirsiniz; metin çıkarımı üçüncü taraf servise içerik göndermez." : "Dosya seçildiğinde ilk sayfalar tarayıcınızda okunur ve belge bilgileri önerilir; yükleme sonrası tam metin çıkarımı ve Türkçe OCR yine tarayıcınızda çalışır. İçerik üçüncü taraf servise gönderilmez; işlem sırasında sekmeyi açık tutun."}</p></div>
       </div>

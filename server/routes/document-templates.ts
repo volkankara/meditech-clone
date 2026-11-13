@@ -7,6 +7,7 @@ import { loadDocumentAccess, requireSystemAdmin } from "../access/guard.js";
 import { subjectForSpace } from "../access/subject.js";
 import { findGrant } from "../access/policy.js";
 import { parseDocumentMetadata } from "../dms/domain.js";
+import { resolveErpCompanyMetadata } from "../services/erp-companies.js";
 import { fieldDefinitionsSchema } from "../dms/dynamic-metadata.js";
 import { inspectTemplate, renderTemplate, templateBindingsSchema, validateTemplateBindings } from "../dms/templates.js";
 import { validateDocumentFile } from "../dms/files.js";
@@ -126,7 +127,7 @@ export async function documentTemplateRoutes(app: FastifyInstance, config: AppCo
     const subject = await subjectForSpace(request.auth!.userId, space);
     if (!findGrant(subject, spaceCreateContext(space, subject, request.auth!.userId), "document.create")) throw forbidden();
     if (space.closedAt) throw new AppError(409, "SPACE_CLOSED", "Ortak alan kapalıdır.");
-    const metadata = parseDocumentMetadata(body.metadata);
+    const metadata = await resolveErpCompanyMetadata(config, request.auth!.userId, parseDocumentMetadata(body.metadata));
     if (metadata.type !== version.typeSchema.definition.name || (metadata.typeSchemaId && metadata.typeSchemaId !== version.typeSchemaId)) throw new AppError(400, "TEMPLATE_TYPE_MISMATCH", "Belge türü şablonla eşleşmiyor.");
     metadata.typeSchemaId = version.typeSchemaId;
     await resolveDocumentMetadata(metadata);
@@ -137,7 +138,8 @@ export async function documentTemplateRoutes(app: FastifyInstance, config: AppCo
       const text = await mammoth.extractRawText({ buffer: file.bytes });
       return { text: text.value, filename: file.filename, content: file.bytes.toString("base64") };
     }
-    const fingerprint = storageCommitFingerprint({ templateVersionId: version.id, spaceId: space.id, metadata });
+    // Request identity remains stable across fresh ERP capture timestamps and provider master-data changes.
+    const fingerprint = storageCommitFingerprint({ templateVersionId: version.id, spaceId: space.id, metadata: { ...parseDocumentMetadata(body.metadata), typeSchemaId: version.typeSchemaId } });
     const result = await createDocument(storage, { request, userId: request.auth!.userId, space, file: render(metadata.number || ""), metadata, documentId: body.requestId, scanner,
       generation: { templateVersionId: version.id, fingerprint, render } });
     return reply.code(result.replayed ? 200 : 201).send(result);

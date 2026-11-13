@@ -81,6 +81,10 @@ export async function deliverDocumentNotificationsOnce(eventId?: string, maxAtte
       return true;
     }
     const payload = parsed.data;
+    if (payload.kind === "TASK_ASSIGNED" && (!payload.expectedTaskBatchId || !await tx.documentTaskBatch.count({ where: { id: payload.expectedTaskBatchId, documentId: payload.documentId, status: "OPEN", tasks: { some: { status: "OPEN", userId: { in: payload.recipientIds ?? [] } } }, document: { currentVersionId: { not: null } } } }))) {
+      await tx.dmsOutbox.update({ where: { id: event.id }, data: { status: "READY", completedAt: new Date() } });
+      return true;
+    }
     const document = await tx.document.findUnique({ where: { id: payload.documentId }, include: { space: true, currentVersion: true } });
     if (!document || document.deletedAt || document.space.deletedAt ||
       (payload.expectedExpiry && (payload.expectedExpiry !== document.expiry || document.expiry < expiryReminderWindow(new Date()).today || ["ARCHIVED", "CANCELLED", "REJECTED"].includes(document.status))) ||

@@ -6,6 +6,7 @@ import { EmptyPanel, errorMessage, formatBytes, formatDate, formatDateTime, useM
 import { ContractReviewPanel } from "./contract-review";
 import { DocumentPreview } from "./document-preview";
 import { DocumentRelationsPanel } from "./document-relations";
+import { DocumentTasksPanel } from "./document-tasks";
 import { DocumentRetentionPanel } from "./retention";
 import {
   actionLabels,
@@ -37,7 +38,7 @@ import {
   type TransferTarget,
 } from "./shared";
 
-type DetailTab = "preview" | "metadata" | "relations" | "versions" | "history" | "comments" | "contract" | "activity" | "access" | "retention";
+type DetailTab = "tasks" | "preview" | "metadata" | "relations" | "versions" | "history" | "comments" | "contract" | "activity" | "access" | "retention";
 type ReasonMode = "reject" | "return" | "cancel" | "revise" | null;
 type PickerMode = "assign" | "forward" | null;
 type CandidateGroup = { label: string | null; items: AssigneeCandidate[] };
@@ -74,6 +75,9 @@ export const activityLabels: Record<string, string> = {
   DOCUMENT_SUBMITTED: "İş akışına gönderildi",
   DOCUMENT_FORWARDED: "Havale edildi",
   DOCUMENT_ASSIGNED: "Görev atandı",
+  DOCUMENT_TASKS_ASSIGNED: "Çoklu görevler atandı",
+  DOCUMENT_TASK_COMPLETED: "Kişisel görev tamamlandı",
+  DOCUMENT_TASKS_CANCELLED: "Çoklu görev listesi iptal edildi",
   DOCUMENT_CONTROLLED: "Kontrol edildi",
   DOCUMENT_APPROVED: "Kurumsal olarak onaylandı",
   DOCUMENT_REJECTED: "Reddedildi",
@@ -478,6 +482,7 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
         }}>
           <button type="button" {...tabAttributes("preview")} className={tab === "preview" ? "active" : ""}>Önizleme</button>
           <button type="button" {...tabAttributes("metadata")} className={tab === "metadata" ? "active" : ""}>Belge bilgileri</button>
+          <button type="button" {...tabAttributes("tasks")} className={tab === "tasks" ? "active" : ""}>Görevler</button>
           <button type="button" {...tabAttributes("relations")} className={tab === "relations" ? "active" : ""}>İlişkiler</button>
           <button type="button" {...tabAttributes("retention")} className={tab === "retention" ? "active" : ""}>Saklama</button>
           <button type="button" {...tabAttributes("versions")} className={tab === "versions" ? "active" : ""}>Sürümler ({detail.versions.length})</button>
@@ -488,7 +493,7 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
           {can("manage_access") && <button type="button" {...tabAttributes("access", openAccess)} className={tab === "access" ? "active" : ""}><KeyRound size={14} />Erişim{detail.grants.length ? ` (${detail.grants.length})` : ""}</button>}
         </div>
 
-        {(["preview", "metadata", "relations", "retention", "versions", "history", "comments", "contract", ...(can("view_history") ? ["activity"] : []), ...(can("manage_access") ? ["access"] : [])] as DetailTab[]).filter((key) => key !== tab).map((key) => <div key={key} id={`${tabId}-${key}-panel`} role="tabpanel" aria-labelledby={`${tabId}-${key}-tab`} hidden />)}
+        {(["preview", "metadata", "tasks", "relations", "retention", "versions", "history", "comments", "contract", ...(can("view_history") ? ["activity"] : []), ...(can("manage_access") ? ["access"] : [])] as DetailTab[]).filter((key) => key !== tab).map((key) => <div key={key} id={`${tabId}-${key}-panel`} role="tabpanel" aria-labelledby={`${tabId}-${key}-tab`} hidden />)}
         <div className="dms-tab-panel" role="tabpanel" id={`${tabId}-${tab}-panel`} aria-labelledby={`${tabId}-${tab}-tab`} tabIndex={0}>
           {tab === "preview" && <>
             {version && version.id !== document.currentVersionId && <InlineNotice kind="info">Sürüm {version.sequence} görüntüleniyor. Güncel sürüm için Sürümler sekmesinden seçim yapın.</InlineNotice>}
@@ -501,12 +506,13 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, onClose,
               <p className="dms-muted">Son yayın tarihi: {document.publishedAt ? <time dateTime={document.publishedAt}>{formatDateTime(document.publishedAt)}</time> : "Henüz yayımlanmadı"}</p>
             </div>
             <fieldset disabled={!canEdit || busy} className="dms-fieldset">
-              <MetadataFields data={edit} onChange={setEdit} types={types} definitions={settings?.typeDefinitions} codeDefinitions={settings?.codeDefinitions} systemAdmin={settings?.canManageDocumentTypes} originalNumber={document.number} pinnedSchema={document.typeSchema} disabled={!canEdit || busy} />
+              <MetadataFields api={api} data={edit} onChange={setEdit} types={types} definitions={settings?.typeDefinitions} codeDefinitions={settings?.codeDefinitions} systemAdmin={settings?.canManageDocumentTypes} originalNumber={document.number} pinnedSchema={document.typeSchema} disabled={!canEdit || busy} />
               <div className="dms-inline-actions start"><button type="submit" className="primary-button" disabled={!canEdit || busy}>Bilgileri kaydet</button><button type="button" className="secondary-button" disabled={!canEdit || busy} onClick={() => void suggest()}><Sparkles size={15} />Metinden öner</button></div>
             </fieldset>
             <p className="dms-muted">{canEdit ? "Bilgi değişiklikleri sürümlenir." : document.status === "APPROVED" && governed ? "Onaylı belge değiştirilemez; değişiklik için revizyon oluşturun." : "Bu belgeyi düzenleme yetkiniz yok veya belge kilitli."} Gizlilik seviyesi kimlerin görebileceğini belirler: rol yetkisi seviyeyi karşılamayan kullanıcılar belgeyi listede göremez.</p>
             {detail.isOwner && <button type="button" className="secondary-button" disabled={busy} onClick={() => void transition("hold", { hold: !document.hold }, "Saklama kilidi güncellendi.")}><LockKeyhole size={15} />{document.hold ? "Saklama kilidini kaldır" : "Saklama kilidi koy"}</button>}
           </form>}
+          {tab === "tasks" && <DocumentTasksPanel api={api} document={document} canAssign={can("assign")} onChanged={refreshAll} />}
           {tab === "relations" && <DocumentRelationsPanel key={id} api={api} document={document} canManage={can("manage_relations")} onChanged={refreshAll} onOpen={onOpenDocument} />}
           {tab === "retention" && <DocumentRetentionPanel key={`${id}:${document.revision}`} api={api} document={document} onChanged={refreshAll} />}
           {tab === "versions" && <div className="dms-version-list">{detail.versions.map((item) => <article className="dms-version-card" key={item.id}>

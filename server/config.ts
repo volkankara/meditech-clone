@@ -41,6 +41,9 @@ const envSchema = z.object({
   ERP_AUTH_ENABLED: booleanString.default(false),
   ERP_API_URL: z.preprocess((value) => value === "" ? undefined : value, z.string().url().optional()),
   ERP_SSO_SECRET: optionalSecret,
+  ERP_COMPANY_LOOKUP_ENABLED: booleanString.default(false),
+  ERP_COMPANY_READ_TOKEN: optionalSecret,
+  ERP_COMPANY_TENANT_ID: z.preprocess((value) => value === "" ? undefined : value, z.string().uuid().optional()),
   STEP_UP_TTL_MINUTES: z.coerce.number().int().min(1).max(60).default(15),
   // Belge Merkezi: tek belge dosyası sınırı, sözleşme incelemesi ve Gmail belge kabul bağlantısı.
   DMS_MAX_DOCUMENT_BYTES: z.coerce.number().int().min(1024 * 1024).max(200 * 1024 ** 2).default(20 * 1024 ** 2),
@@ -94,11 +97,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
 
   const data = parsed.data;
+  if (data.ERP_COMPANY_LOOKUP_ENABLED && (!data.ERP_API_URL || !data.ERP_COMPANY_READ_TOKEN || !data.ERP_COMPANY_TENANT_ID || /\s/.test(data.ERP_COMPANY_READ_TOKEN))) {
+    throw new Error("ERP firma aramasi icin ERP_API_URL, ERP_COMPANY_READ_TOKEN ve ERP_COMPANY_TENANT_ID gerekli.");
+  }
   if (data.ERP_AUTH_ENABLED) {
     if (!data.ERP_API_URL || !data.ERP_SSO_SECRET || data.ERP_SSO_SECRET.length < 32 || data.ERP_SSO_SECRET.length > 512 || /\s/.test(data.ERP_SSO_SECRET) || /development-only|change.?me|example|placeholder/i.test(data.ERP_SSO_SECRET)) {
       throw new Error("Geçersiz ortam ayarı: ERP_AUTH_ENABLED için ERP_API_URL ve geçerli ERP_SSO_SECRET gerekli.");
     }
-    const endpoint = new URL(data.ERP_API_URL);
+  }
+  if (data.ERP_AUTH_ENABLED || data.ERP_COMPANY_LOOKUP_ENABLED) {
+    const endpoint = new URL(data.ERP_API_URL!);
     if (!new Set(["http:", "https:"]).has(endpoint.protocol) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash || (data.NODE_ENV === "production" && endpoint.protocol !== "https:")) {
       throw new Error("Geçersiz ortam ayarı: ERP_API_URL güvenli olmalı; production HTTPS gerektirir.");
     }

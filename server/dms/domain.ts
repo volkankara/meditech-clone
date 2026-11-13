@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { confidentialityLevels, type ConfidentialityValue, type DocumentStatusValue } from "../access/catalog.js";
 import { AppError } from "../lib/errors.js";
+import { companySnapshotSchema } from "./company-snapshot.js";
 
 // Belge Merkezi alan kuralları: belge türleri, üstveri doğrulama, durum geçişleri ve metin normalizasyonu.
 // Bu modül veritabanına veya Nextcloud'a bağımlı değildir; birim testleri doğrudan çalıştırır.
@@ -53,6 +54,7 @@ const documentMetadataSchema = z.object({
   dynamicMetadata: z.record(z.string(), z.union([z.string().max(4000), z.number().finite(), z.boolean(), z.array(z.string().max(120)).max(100)])).refine((values) => Object.keys(values).length <= 30).optional(),
   project: z.string().trim().max(250).default(""),
   company: z.string().trim().max(250).default(""),
+  companySnapshot: companySnapshotSchema.nullable().optional(),
   documentDate: dateField,
   expiry: dateField,
   confidentiality: z.enum(confidentialityLevels).default("INTERNAL"),
@@ -79,6 +81,7 @@ export function metadataFromDocument(document: {
   typeSchemaId?: string | null; dynamicMetadata?: unknown;
   codeDepartment?: string;
   externalNumber?: string; externalIssuer?: string;
+  companySnapshot?: unknown;
 }): DocumentMetadata {
   return documentMetadataSchema.parse({
     title: document.title,
@@ -89,6 +92,7 @@ export function metadataFromDocument(document: {
     type: document.type,
     project: document.project,
     company: document.company,
+    companySnapshot: document.companySnapshot ?? null,
     documentDate: document.documentDate,
     expiry: document.expiry,
     confidentiality: document.confidentiality,
@@ -112,6 +116,8 @@ export function metadataAuditDiff(previous: DocumentMetadata, next: DocumentMeta
       ? { previous: "[REDACTED]", next: "[REDACTED]", previousLength: previous[field].length, nextLength: next[field].length }
       : { previous: previous[field], next: next[field] };
   }
+  const previousSnapshot = JSON.stringify(previous.companySnapshot ?? null), nextSnapshot = JSON.stringify(next.companySnapshot ?? null);
+  if (previousSnapshot !== nextSnapshot) changes.companySnapshot = { previous: "[REDACTED]", next: "[REDACTED]", previousLength: previousSnapshot.length, nextLength: nextSnapshot.length };
   return changes;
 }
 

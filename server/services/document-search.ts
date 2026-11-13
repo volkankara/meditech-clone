@@ -8,6 +8,7 @@ import { fieldDefinitionsSchema, validateDynamicMetadata } from "../dms/dynamic-
 import { documentCursor, documentListQuery, parseDocumentCursor, searchFingerprint, searchPattern, type DocumentListQuery } from "../dms/search-query.js";
 import { AppError, notFound } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
+import { activeTaskSql } from "./document-tasks.js";
 
 const pageSize = 30;
 export const documentMetadataSearchText = Prisma.sql`dms_document_search(d."title", d."number", d."project", d."company", d."tags", d."type", d."codeDepartment")`;
@@ -69,7 +70,7 @@ export async function listDocuments(userId: string, input: DocumentListQuery, co
     const now = new Date();
     const subject = await loadSubject(userId, { now }, tx);
     const from = documentAccessFrom(userId);
-    const where = Prisma.sql`${documentVisibilitySql(subject, now)} AND ${await filters(tx, query, config)} ${query.queue === "mine" ? Prisma.sql`AND d."assigneeId" = ${userId}::uuid` : Prisma.empty}`;
+    const where = Prisma.sql`${documentVisibilitySql(subject, now)} AND ${await filters(tx, query, config)} ${query.queue === "mine" ? Prisma.sql`AND (d."assigneeId" = ${userId}::uuid OR ${activeTaskSql(userId)})` : Prisma.empty}`;
     const fingerprint = searchFingerprint(userId, query);
     const cursor = query.after ? parseDocumentCursor(query.after, fingerprint) : null;
     if (cursor) {
@@ -81,8 +82,8 @@ export async function listDocuments(userId: string, input: DocumentListQuery, co
     const total = Number(count[0].total);
     const pages = Math.max(1, Math.ceil(total / pageSize));
     const page = cursor ? query.page : Math.min(query.page, pages);
-    const ids = await tx.$queryRaw<Array<{ id: string; updatedAt: Date }>>(Prisma.sql`
-      SELECT d."id", d."updatedAt" FROM ${from} WHERE ${where}
+    const ids = await tx.$queryRaw<Array<{ id: string; updatedAt: Date; mine: boolean }>>(Prisma.sql`
+      SELECT d."id", d."updatedAt", (d."assigneeId" = ${userId}::uuid OR ${activeTaskSql(userId)}) AS mine FROM ${from} WHERE ${where}
       ${cursor ? Prisma.sql`AND (d."updatedAt", d."id") < (${cursor.at}::timestamp, ${cursor.id}::uuid)` : Prisma.empty}
       ORDER BY d."updatedAt" DESC, d."id" DESC LIMIT ${pageSize + 1} ${cursor ? Prisma.empty : Prisma.sql`OFFSET ${(page - 1) * pageSize}`}
     `);
@@ -100,9 +101,9 @@ export async function listDocuments(userId: string, input: DocumentListQuery, co
     const byId = new Map(rows.map((row) => [row.id, row]));
     const byVersion = new Map(hits.map((row) => [row.versionId, row]));
     return {
-      documents: selected.map(({ id }) => {
+      documents: selected.map(({ id, mine }) => {
         const row = byId.get(id)!; const hit = row.currentVersion ? byVersion.get(row.currentVersion.id) : undefined;
-        return { ...row, currentVersion: row.currentVersion ? { ...row.currentVersion, size: row.currentVersion.size.toString() } : null, mine: row.assigneeId === userId, matchPage: hit?.number ?? null, excerpt: hit?.excerpt ?? null };
+        return { ...row, currentVersion: row.currentVersion ? { ...row.currentVersion, size: row.currentVersion.size.toString() } : null, mine: Boolean(mine), matchPage: hit?.number ?? null, excerpt: hit?.excerpt ?? null };
       }),
       total, page, pages, nextCursor: ids.length > pageSize ? documentCursor(selected.at(-1)!.id, selected.at(-1)!.updatedAt, fingerprint) : null,
     };
@@ -118,7 +119,7 @@ export async function documentStats(userId: string) {
     const [row] = await tx.$queryRaw<Array<Record<string, bigint>>>(Prisma.sql`
       SELECT count(*) FILTER (WHERE ${active}) AS total,
         count(*) FILTER (WHERE d."status"::text IN (${Prisma.join([...pendingStatuses])})) AS review,
-        count(*) FILTER (WHERE d."assigneeId" = ${userId}::uuid AND ${active} AND d."status" <> 'APPROVED') AS assigned,
+        count(*) FILTER (WHERE (d."assigneeId" = ${userId}::uuid OR ${activeTaskSql(userId)}) AND ${active} AND d."status" <> 'APPROVED') AS assigned,
         count(*) FILTER (WHERE d."status" IN ('RETURNED', 'REJECTED')) AS returned,
         COALESCE(sum(v."pageCount"), 0)::bigint AS pages, COALESCE(sum(v."size"), 0)::bigint AS bytes,
         count(*) FILTER (WHERE ${active} AND d."expiry" >= ${today} AND d."expiry" <= ${horizon}) AS expiring,
