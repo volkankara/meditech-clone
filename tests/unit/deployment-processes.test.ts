@@ -7,12 +7,14 @@ test("prepared PM2 process definitions load environment directly and allow bound
   const { apps } = createRequire(import.meta.url)("../../deploy/ecosystem.config.cjs") as { apps: Array<{ name: string; script: string; args?: string; interpreter: string; node_args: string; kill_timeout: number }> };
   assert.equal(apps.length, 3);
   for (const app of apps) {
-    assert.equal(app.interpreter, "node");
-    assert.equal(app.node_args, app.name === "dosya-merkezi-portal" ? "--env-file=/etc/filehub/filehub.env" : "--env-file=/etc/filehub/filehub.env --import tsx");
+    assert.equal(app.interpreter, "none");
+    assert.equal(app.script, process.execPath);
+    assert.ok(app.args?.startsWith("--env-file=/etc/filehub/filehub.env "));
+    assert.equal(app.node_args, undefined);
   }
   const portal = apps.find((app) => app.name === "dosya-merkezi-portal")!;
-  assert.equal(portal.script, "scripts/start-portal.mjs");
-  assert.equal(portal.args, "--hostname 127.0.0.1 --port 4200");
+  assert.equal(portal.script, process.execPath);
+  assert.equal(portal.args, "--env-file=/etc/filehub/filehub.env scripts/start-portal.mjs --hostname 127.0.0.1 --port 4200");
   assert.equal(portal.kill_timeout, 30_000);
   assert.equal(apps.find((app) => app.name === "dosya-merkezi-api")!.kill_timeout, 30_000);
   assert.equal(apps.find((app) => app.name === "dosya-merkezi-dms-worker")!.kill_timeout, 310_000);

@@ -43,7 +43,7 @@ test.describe.serial("Belge Merkezi", () => {
     // Dosya seçilince ilk sayfalar tarayıcıda okunur; boş alanlar belge içeriğinden önerilir, elle girilenler korunur.
     await expect(uploadDialog.locator(".dms-analysis")).toContainText("Belge içeriğinden önerildi");
     await expect(uploadDialog.locator("input[name=type]")).toHaveValue("Kalite sertifikası");
-    await expect(uploadDialog.locator("input[name=number]")).toHaveValue("TEST-500");
+    await expect(uploadDialog.locator("input[name=externalNumber]")).toHaveValue("TEST-500");
     await uploadDialog.locator("input[name=title]").fill(title);
     await selectUploadDocumentType(uploadDialog, "Kalite sertifikası");
     await expect(uploadDialog.locator("input[name=project]")).toHaveCount(0);
@@ -108,7 +108,7 @@ test.describe.serial("Belge Merkezi", () => {
     await expect(detail.getByRole("group", { name: "Belge yaşam döngüsü tarihleri" })).toContainText("Henüz yayımlanmadı");
     await detail.locator("input[name=company]").fill("Örnek Tedarikçi A.Ş.");
     await detail.getByRole("button", { name: "Metinden öner" }).click();
-    await expect(detail.locator("input[name=number]")).toHaveValue("TEST-500");
+    await expect(detail.locator("input[name=externalNumber]")).toHaveValue("TEST-500");
     await detail.getByRole("button", { name: "Bilgileri kaydet" }).click();
     await expect(page.locator(".toast")).toContainText("Belge bilgileri yeni bir taslak sürümüne kaydedildi.");
     await expect(detail.getByRole("tab", { name: "Sürümler (2)" })).toBeVisible();

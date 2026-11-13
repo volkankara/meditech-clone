@@ -57,7 +57,7 @@ async function upload(spaceId, title, number, content, extra = {}) {
   if (!r.ok()) throw new Error(await r.text()); return r.json();
 }
 const techTitle = 'Hat kesimi A saha ölçüm raporu';
-const tech = await upload(to.id, techTitle, 'TO-2026-001', 'Hat kesimi A\nKilometre: 12+450\nÖlçüm tarihi: 06.10.2026\nSaha ölçümü kontrol edilmek üzere Teknik Ofise sunulur.', { numberReason: 'Eğitim için numaralı örnek kayıt', type: type.name, typeSchemaId: type.schema.id, dynamicMetadata: { hat_kesimi: 'Hat kesimi A', km: '12+450', olcum_tarihi: '2026-10-06' }, documentDate: '2026-10-06', tags: 'hat-a, ölçüm', notes: 'Kontrol listesiyle birlikte incelenecek.' });
+await upload(to.id, techTitle, 'TO-2026-001', 'Hat kesimi A\nKilometre: 12+450\nÖlçüm tarihi: 06.10.2026\nSaha ölçümü kontrol edilmek üzere Teknik Ofise sunulur.', { numberReason: 'Eğitim için numaralı örnek kayıt', type: type.name, typeSchemaId: type.schema.id, dynamicMetadata: { hat_kesimi: 'Hat kesimi A', km: '12+450', olcum_tarihi: '2026-10-06' }, documentDate: '2026-10-06', tags: 'hat-a, ölçüm', notes: 'Kontrol listesiyle birlikte incelenecek.' });
 await upload(ik.id, 'Yeni çalışan oryantasyon kontrol listesi', 'IK-ORY-001', 'Oryantasyon adımları\nHesap açılışı, birim tanıtımı, eğitim planı.');
 const inboxDoc = await upload(intake.id, 'Teknik Ofise gelen saha notu', 'KABUL-001', 'Gelen yazı. Hat A çalışma sahasına ait gözlem açıklaması.');
 if (!(await (await context.get(`/api/dms/documents/${inboxDoc.id}`)).json()).grants.some(x=>x.user.id===elif.id)) await post(`/api/dms/documents/${inboxDoc.id}/grants`, { userId: elif.id, permissions: ['document.view','document.download'], clearance: 2, reason: 'Yalnız bu gelen belgeyi incelemesi için' });

@@ -7,6 +7,7 @@ import { DocumentDetailModal } from "./document-detail";
 import { extractDocumentText, isAbortError, type ExtractionResult } from "./processing";
 import { DocumentTypeManager } from "./document-type-manager";
 import { DocumentCodeManager } from "./document-code-manager";
+import { CreateFromTemplateModal, DocumentTemplateManager } from "./document-templates";
 import { RetentionPolicyManager, RetentionReport } from "./retention";
 import {
   applySuggestions,
@@ -109,6 +110,8 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
   const [loaded, setLoaded] = useState<LoadedCenter | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [typesOpen, setTypesOpen] = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
   const [codesOpen, setCodesOpen] = useState(false);
   const [retentionOpen, setRetentionOpen] = useState(false);
   const [retentionReportOpen, setRetentionReportOpen] = useState(false);
@@ -241,12 +244,14 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
     { label: "Geçerliliği yaklaşan", value: stats.expiring, hint: "Önümüzdeki 30 gün", icon: <Clock size={20} /> },
   ] : [];
 
-  const actions = <div className="heading-actions">{!embedded && <a className="secondary-button" href="/api/dms/export" title="Belge bilgileri, sürüm kimlikleri ve dosya özetlerini JSON olarak indirir"><ArrowDownToLine size={16} />Envanteri indir</a>}<button type="button" className="secondary-button" onClick={() => void refresh()} disabled={loading}><RefreshCw size={16} />Yenile</button><button type="button" className="primary-button" onClick={() => setUploadOpen(true)} disabled={!uploadTargets.length || Boolean(progress)}><Plus size={17} />Belge Yükle</button></div>;
+  const actions = <div className="heading-actions"><button type="button" className="primary-button" disabled={!uploadTargets.length || !settings} onClick={() => setCreateOpen(true)}>Şablondan belge oluştur</button>{!embedded && <a className="secondary-button" href="/api/dms/export" title="Belge bilgileri, sürüm kimlikleri ve dosya özetlerini JSON olarak indirir"><ArrowDownToLine size={16} />Envanteri indir</a>}<button type="button" className="secondary-button" onClick={() => void refresh()} disabled={loading}><RefreshCw size={16} />Yenile</button><button type="button" className="primary-button" onClick={() => setUploadOpen(true)} disabled={!uploadTargets.length || Boolean(progress)}><Plus size={17} />Belge Yükle</button></div>;
 
   const body = <>
-    <div className="dms-inline-actions start">{settings?.canManageDocumentTypes && <><button type="button" className="secondary-button" onClick={() => setTypesOpen(true)}>Belge türlerini yönet</button><button type="button" className="secondary-button" onClick={() => setCodesOpen(true)}>Belge kodlarını yönet</button><button type="button" className="secondary-button" onClick={() => setRetentionOpen(true)}>Saklama politikalarını yönet</button></>}<button type="button" className="secondary-button" onClick={() => setRetentionReportOpen(true)}>Saklama aday raporu</button></div>
+    <div className="dms-inline-actions start">{settings?.canManageDocumentTypes && <><button type="button" className="secondary-button" onClick={() => setTemplatesOpen(true)}>Belge şablonlarını yönet</button><button type="button" className="secondary-button" onClick={() => setTypesOpen(true)}>Belge türlerini yönet</button><button type="button" className="secondary-button" onClick={() => setCodesOpen(true)}>Belge kodlarını yönet</button><button type="button" className="secondary-button" onClick={() => setRetentionOpen(true)}>Saklama politikalarını yönet</button></>}<button type="button" className="secondary-button" onClick={() => setRetentionReportOpen(true)}>Saklama aday raporu</button></div>
     {retentionOpen && <RetentionPolicyManager api={api} types={settings?.typeDefinitions ?? []} onClose={() => setRetentionOpen(false)} />}
     {retentionReportOpen && <RetentionReport api={api} spaceId={effectiveSpace || undefined} onClose={() => setRetentionReportOpen(false)} />}
+    {templatesOpen && settings && <DocumentTemplateManager api={api} settings={settings} spaces={uploadTargets} onClose={() => setTemplatesOpen(false)} />}
+    {createOpen && settings && <CreateFromTemplateModal api={api} settings={settings} spaces={uploadTargets} defaultSpaceId={spaceId ?? spaceFilter} onClose={() => setCreateOpen(false)} onCreated={async (id, versionId) => { setCreateOpen(false); setDetail({ id, page: 1 }); notify("success", "Belge şablondan oluşturuldu ve taslak olarak kaydedildi."); await refresh(); await onSpacesChanged(); if (!settings.serverProcessing) { try { const file = await fetchVersionFile(id, versionId, "belge.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"); await processFile(id, versionId, file); } catch (error) { notify("error", errorMessage(error, "Belge kaydedildi; metin işlemesi yeniden denenebilir.")); } await refresh(); } }} />}
     {typesOpen && <DocumentTypeManager api={api} onClose={() => setTypesOpen(false)} onChanged={onCatalogueChanged ?? onSpacesChanged} />}
     {codesOpen && <DocumentCodeManager api={api} types={settings?.typeDefinitions ?? []} onClose={() => setCodesOpen(false)} onChanged={onCatalogueChanged ?? onSpacesChanged} />}
     {embedded
@@ -298,11 +303,12 @@ const analysisLimits = { pages: 3, charactersPerPage: 20_000 } as const;
  * Dosya seçildiğinde ilk sayfalar tarayıcıda okunur, metin sunucudaki kural tabanlı öneriye gönderilir ve kullanıcının
  * elle doldurmadığı alanlar önerilerle dolar. Yeni dosya seçimi, kapatma veya gönderme süren incelemeyi iptal eder.
  */
-export function UploadDocumentModal({ api, spaces, defaultSpaceId, settings, onClose, onSubmit }: {
+export function UploadDocumentModal({ api, spaces, defaultSpaceId, settings, onClose, onSubmit, fileAccept }: {
   api: ApiClient;
   spaces: SpaceOption[];
   defaultSpaceId: string;
   settings: DmsSettings | null;
+  fileAccept?: string;
   onClose: () => void;
   onSubmit: (input: { spaceId: string; metadata: DocumentMetadata; file: File; uploadId: string; prepared: ExtractionResult | null }) => Promise<void>;
 }) {
@@ -430,7 +436,7 @@ export function UploadDocumentModal({ api, spaces, defaultSpaceId, settings, onC
       <div className="modal-body">
         <label>Ortak alan<select className="dms-select" name="spaceId" required value={spaceId} onChange={(event) => setSpaceId(event.target.value)}>{spaces.map((space) => <option key={space.id} value={space.id}>{space.name}{space.kind === "INTAKE" ? " · Belge kabul" : space.kind === "PERSONAL" ? " · Kişisel" : space.department ? ` · ${space.department}` : ""}</option>)}</select></label>
         <label className={`dms-dropzone ${file ? "has-file" : ""}`} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); chooseFile(event.dataTransfer.files[0] ?? null); }}>
-          <input type="file" name="file" accept={settings?.accept ?? fallbackAccept} onChange={(event) => chooseFile(event.target.files?.[0] ?? null)} />
+          <input type="file" name="file" accept={fileAccept ?? settings?.accept ?? fallbackAccept} onChange={(event) => chooseFile(event.target.files?.[0] ?? null)} />
           <Upload size={26} /><strong>{file ? file.name : "Dosyanızı bırakın veya seçin"}</strong><span>{file ? formatBytes(file.size) : `PDF, DOCX, TXT, CSV, PNG, JPG, WEBP · En fazla ${formatBytes(maxBytes)}`}</span>
         </label>
         {analysis.message && <div className={`dms-notice dms-analysis ${analysis.status === "done" && analysis.applied.length ? "success" : ""}`} role="status">{analysis.status === "running" ? <LoaderCircle className="spin" size={15} /> : <Sparkles size={15} />}<span>{analysis.message}</span></div>}

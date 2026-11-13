@@ -325,7 +325,9 @@ export function suggestDocumentMetadata(input: { filename?: string; text: string
   const number = detectNumber(lines, folded, type.type);
   if (number) {
     fields.number = number.value;
+    fields.externalNumber = number.value;
     reasons.number = number.reason;
+    reasons.externalNumber = number.reason;
   }
 
   const dates = detectDates(foldedText);

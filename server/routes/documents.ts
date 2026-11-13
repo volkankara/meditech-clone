@@ -283,7 +283,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     return prisma.user.findMany({ where: { status: "ACTIVE" }, orderBy: { displayName: "asc" }, select: { id: true, username: true, displayName: true } });
   });
 
-  app.post("/api/dms/documents", { ...uploadHooks, preHandler: [requireAuth, requireCsrf], config: { rateLimit: { max: 120, timeWindow: "1 hour" } } }, uploads.run(async (request, reply) => {
+  app.post("/api/dms/documents", { ...uploadHooks, preHandler: [requireAuth, requireCsrf], config: { rateLimit: { max: config.RATE_LIMIT_DOCUMENT_UPLOAD_MAX, timeWindow: "1 hour" } } }, uploads.run(async (request, reply) => {
     const auth = request.auth!;
     const { fields, file } = await readMultipart(request);
     const body = createFields.parse({ spaceId: fields.spaceId, metadata: fields.metadata, uploadId: fields.uploadId || undefined });
@@ -436,7 +436,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     return { ok: true, ...result, routing };
   });
 
-  app.post("/api/dms/documents/:id/versions", { ...uploadHooks, preHandler: [requireAuth, requireCsrf], config: { rateLimit: { max: 120, timeWindow: "1 hour" } } }, uploads.run(async (request, reply) => {
+  app.post("/api/dms/documents/:id/versions", { ...uploadHooks, preHandler: [requireAuth, requireCsrf], config: { rateLimit: { max: config.RATE_LIMIT_DOCUMENT_UPLOAD_MAX, timeWindow: "1 hour" } } }, uploads.run(async (request, reply) => {
     const { id } = documentParams.parse(request.params);
     const auth = request.auth!;
     const { fields, file } = await readMultipart(request);

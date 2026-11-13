@@ -26,6 +26,9 @@ export function documentSearchPredicate(value: string, config: Pick<AppConfig, "
       AND ${Prisma.join(tokens.map((token) => Prisma.sql`dms_normalize_search(u."username" || ' ' || u."displayName") LIKE ${searchPattern(token)}`), " AND ")}
     UNION SELECT d."id" FROM "SharedSpace" search_space JOIN "Document" d ON d."spaceId" = search_space."id" WHERE d."deletedAt" IS NULL
       AND ${Prisma.join(tokens.map((token) => Prisma.sql`dms_normalize_search(coalesce(search_space."department", '')) LIKE ${searchPattern(token)}`), " AND ")}
+    UNION SELECT d."id" FROM "Document" d WHERE d."deletedAt" IS NULL
+      AND (d."externalNumber" <> '' OR d."externalIssuer" <> '')
+      AND ${Prisma.join(tokens.map((token) => Prisma.sql`dms_normalize_search(d."externalNumber" || ' ' || d."externalIssuer") LIKE ${searchPattern(token)}`), " AND ")}
   )`;
 }
 

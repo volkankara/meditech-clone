@@ -37,6 +37,7 @@ const envSchema = z.object({
   // IP başına hız sınırları; yerel test yığını yüksek değerler verir, üretimde varsayılanlar korunur.
   RATE_LIMIT_GLOBAL_MAX: z.coerce.number().int().min(1).default(240),
   RATE_LIMIT_LOGIN_MAX: z.coerce.number().int().min(1).default(10),
+  RATE_LIMIT_DOCUMENT_UPLOAD_MAX: z.coerce.number().int().min(1).max(10000).default(120),
   ERP_AUTH_ENABLED: booleanString.default(false),
   ERP_API_URL: z.preprocess((value) => value === "" ? undefined : value, z.string().url().optional()),
   ERP_SSO_SECRET: optionalSecret,

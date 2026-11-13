@@ -532,6 +532,8 @@ model Document {
   id                String                  @id @default(uuid()) @db.Uuid
   spaceId           String                  @db.Uuid
   number            String                  @db.VarChar(80)
+  externalNumber    String                  @default("") @db.VarChar(120)
+  externalIssuer    String                  @default("") @db.VarChar(250)
   codeSchemaId      String?                 @db.Uuid
   codeDepartment    String                  @default("") @db.VarChar(80)
   codeSchema        DocumentCodeSchema?      @relation("DocumentCodeSnapshot", fields: [codeSchemaId], references: [id], onDelete: Restrict)
@@ -623,6 +625,10 @@ model DocumentVersion {
   size            BigInt
   sha256          String             @db.Char(64)
   metadata        Json
+  generatedFromId String?            @db.Uuid
+  generationHash  String?            @db.Char(64)
+  generatedFrom   DocumentTemplateVersion? @relation("GeneratedTemplate", fields: [generatedFromId], references: [id], onDelete: Restrict)
+  templateSources DocumentTemplateVersion[] @relation("TemplateSource")
   codeSchemaId    String?            @db.Uuid
   codeSchema      DocumentCodeSchema? @relation("VersionCodeSnapshot", fields: [codeSchemaId], references: [id], onDelete: Restrict)
   typeSchemaId    String?            @db.Uuid
@@ -720,13 +726,42 @@ model DocumentTypeSchema {
   typeId      String                 @db.Uuid
   version     Int
   fields      Json
+  formRules   Json                   @default("{}")
   createdById String?                @db.Uuid
   createdAt   DateTime               @default(dbgenerated("timezone('utc'::text, now())"))
   definition  DocumentTypeDefinition @relation(fields: [typeId], references: [id], onDelete: Restrict)
   documents   Document[]            @relation("DocumentTypeSnapshot")
   versions    DocumentVersion[]     @relation("VersionTypeSnapshot")
+  templates   DocumentTemplateVersion[]
 
   @@unique([typeId, version])
+}
+
+model DocumentTemplate {
+  id             String   @id @default(uuid()) @db.Uuid
+  name           String   @db.VarChar(120)
+  active         Boolean  @default(true)
+  currentVersion Int      @default(1)
+  createdById    String   @db.Uuid
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  versions       DocumentTemplateVersion[]
+}
+
+model DocumentTemplateVersion {
+  id              String   @id @default(uuid()) @db.Uuid
+  templateId      String   @db.Uuid
+  version         Int
+  sourceVersionId String   @db.Uuid
+  typeSchemaId    String   @db.Uuid
+  bindings        Json
+  createdById     String   @db.Uuid
+  createdAt       DateTime @default(now())
+  template        DocumentTemplate @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  sourceVersion   DocumentVersion @relation("TemplateSource", fields: [sourceVersionId], references: [id], onDelete: Restrict)
+  typeSchema      DocumentTypeSchema @relation(fields: [typeSchemaId], references: [id], onDelete: Restrict)
+  generated       DocumentVersion[] @relation("GeneratedTemplate")
+  @@unique([templateId, version])
 }
 
 model DocumentPage {

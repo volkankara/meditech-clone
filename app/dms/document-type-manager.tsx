@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { commonFieldLabels, commonFieldRule, type FormRules, type CommonField } from "../../server/dms/form-rules";
 import { X } from "lucide-react";
 import { errorMessage, useModalFocus, type ApiClient } from "../portal-ui";
 import { postJson, type DocumentTypeDefinition, type FieldDefinition } from "./shared";
@@ -13,6 +14,7 @@ export function DocumentTypeManager({ api, onClose, onChanged }: { api: ApiClien
   const [selected, setSelected] = useState("");
   const [name, setName] = useState("");
   const [fields, setFields] = useState<FieldDefinition[]>([]);
+  const [formRules, setFormRules] = useState<FormRules>({});
   const [active, setActive] = useState(true);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -24,6 +26,7 @@ export function DocumentTypeManager({ api, onClose, onChanged }: { api: ApiClien
   }, [api]);
   const choose = (id: string) => {
     const definition = catalogue.find((type) => type.id === id);
+    setFormRules(definition?.schema.formRules ?? {});
     setSelected(id); setName(definition?.name ?? ""); setFields(definition?.schema.fields ?? []); setActive(definition?.active ?? true); setMessage("");
   };
   const editField = (index: number, patch: Partial<FieldDefinition>) => setFields((previous) => previous.map((field, position) => position === index ? { ...field, ...patch } : field));
@@ -33,9 +36,9 @@ export function DocumentTypeManager({ api, onClose, onChanged }: { api: ApiClien
     lock.current = true; setBusy(true); setMessage("");
     try {
       const definition = catalogue.find((type) => type.id === selected);
-      const result = await postJson<DocumentTypeDefinition>(api, `/api/admin/dms/document-types${selected ? `/${selected}` : ""}`, selected ? { revision: definition!.currentVersion, fields, active } : { name, fields, active });
+      const result = await postJson<DocumentTypeDefinition>(api, `/api/admin/dms/document-types${selected ? `/${selected}` : ""}`, selected ? { revision: definition!.currentVersion, fields, formRules, active } : { name, fields, formRules, active });
       setCatalogue((previous) => [...previous.filter((type) => type.id !== result.id), result].sort((a, b) => a.name.localeCompare(b.name, "tr")));
-      setSelected(result.id); setName(result.name); setFields(result.schema.fields);
+      setSelected(result.id); setName(result.name); setFields(result.schema.fields); setFormRules(result.schema.formRules ?? {});
       await onChanged();
       setMessage(`Belge türü kaydedildi · Şema sürüm ${result.currentVersion}. Önceki belge şemaları korundu.`);
     } catch (error) { setMessage(errorMessage(error)); }
@@ -47,6 +50,14 @@ export function DocumentTypeManager({ api, onClose, onChanged }: { api: ApiClien
       <label>Yönetilecek tür<select className="dms-select" value={selected} disabled={busy} onChange={(event) => choose(event.target.value)}><option value="">Yeni tür oluştur</option>{catalogue.map((type) => <option key={type.id} value={type.id}>{type.name} · v{type.currentVersion}{type.active ? "" : " · Kapalı"}</option>)}</select></label>
       <label>Tür adı<input className="dms-input" name="typeName" required maxLength={80} value={name} disabled={busy || Boolean(selected)} onChange={(event) => setName(event.target.value)} /></label>
       <label className="dms-checkbox-row"><input type="checkbox" checked={active} disabled={busy || name === "Diğer"} onChange={(event) => setActive(event.target.checked)} />Yeni belgelerde kullanılabilir</label>
+      <fieldset className="dms-version-card" disabled={busy}><legend>Ortak alanların görünürlüğü</legend>
+      <div className="dms-form-grid">{(Object.keys(commonFieldLabels) as CommonField[]).map((key) => {
+        const rule = commonFieldRule(formRules, key);
+        return <fieldset key={key}><legend>{commonFieldLabels[key]}</legend>
+          <label className="dms-checkbox-row"><input type="checkbox" aria-label={`${commonFieldLabels[key]} göster`} checked={rule.visible} onChange={(event) => setFormRules({ ...formRules, [key]: { visible: event.target.checked, required: event.target.checked && rule.required } })} /> Göster</label>
+          <label className="dms-checkbox-row"><input type="checkbox" aria-label={`${commonFieldLabels[key]} zorunlu`} disabled={!rule.visible || name === "Diğer"} checked={rule.required} onChange={(event) => setFormRules({ ...formRules, [key]: { ...rule, required: event.target.checked } })} /> Zorunlu</label>
+        </fieldset>;
+      })}</div><p>Gizlenen alanların eski değerleri korunur. Başlık, tür, kayıt numarası ve gizlilik her zaman gösterilir.</p></fieldset>
       {fields.map((field, index) => <fieldset className="dms-version-card" key={index} disabled={busy}><legend>Alan {index + 1}</legend><div className="dms-form-grid">
         <label>Alan anahtarı<input className="dms-input" aria-label={`Alan ${index + 1} anahtarı`} required pattern="[a-z][a-z0-9_]{0,59}" value={field.key} onChange={(event) => editField(index, { key: event.target.value })} /><small>Küçük ASCII harf, sayı ve alt çizgi; bir şema içinde benzersiz.</small></label>
         <label>Alan etiketi<input className="dms-input" aria-label={`Alan ${index + 1} etiketi`} required maxLength={120} value={field.label} onChange={(event) => editField(index, { label: event.target.value })} /></label>

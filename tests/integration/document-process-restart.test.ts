@@ -13,7 +13,7 @@ async function poll(check: () => Promise<boolean>, message: string, timeout = 20
   do { if (await check()) return; await new Promise((resolve) => setTimeout(resolve, 50)); } while (Date.now() < deadline);
   assert.fail(message);
 }
-test("API restart and real worker SIGKILL recover the same upload without losing session, bytes, version or audit", { timeout: 90_000 }, async (t) => {
+test("API restart and real worker SIGKILL recover the same upload without losing session, bytes, version or audit", { timeout: 90_000, skip: process.platform === "win32" ? "Requires POSIX SIGTERM/SIGKILL delivery semantics" : false }, async (t) => {
   const probe = createServer();
   await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
   const port = (probe.address() as AddressInfo).port;

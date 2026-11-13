@@ -43,6 +43,8 @@ const dateField = z.string().trim().max(10).default("").refine(isIsoDate, "Geçe
 const documentMetadataSchema = z.object({
   title: z.string().trim().min(1, "Belge başlığı gerekli.").max(250),
   number: z.string().trim().max(80).default(""),
+  externalNumber: z.string().trim().max(120).default(""),
+  externalIssuer: z.string().trim().max(250).default(""),
   codeDepartment: z.string().trim().max(80).default(""),
   numberReason: z.string().trim().max(1000).optional(),
   numberSchemaId: z.string().uuid().optional(),
@@ -76,10 +78,13 @@ export function metadataFromDocument(document: {
   confidentiality: ConfidentialityValue; tags: string; notes: string;
   typeSchemaId?: string | null; dynamicMetadata?: unknown;
   codeDepartment?: string;
+  externalNumber?: string; externalIssuer?: string;
 }): DocumentMetadata {
   return documentMetadataSchema.parse({
     title: document.title,
     number: document.number,
+    externalNumber: document.externalNumber ?? "",
+    externalIssuer: document.externalIssuer ?? "",
     codeDepartment: document.codeDepartment ?? "",
     type: document.type,
     project: document.project,
@@ -100,7 +105,7 @@ export function metadataFromDocument(document: {
  */
 export function metadataAuditDiff(previous: DocumentMetadata, next: DocumentMetadata): Partial<Record<keyof DocumentMetadata, MetadataAuditChange>> {
   const changes: Partial<Record<keyof DocumentMetadata, MetadataAuditChange>> = {};
-  const fields = ["title", "number", "codeDepartment", "type", "project", "company", "documentDate", "expiry", "confidentiality", "tags", "notes"] as const;
+  const fields = ["title", "number", "externalNumber", "externalIssuer", "codeDepartment", "type", "project", "company", "documentDate", "expiry", "confidentiality", "tags", "notes"] as const;
   for (const field of fields) {
     if (previous[field] === next[field]) continue;
     changes[field] = field === "notes"

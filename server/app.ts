@@ -15,6 +15,7 @@ import { authRoutes } from "./routes/auth.js";
 import { contractReviewRoutes } from "./routes/contract-reviews.js";
 import { documentRoutes } from "./routes/documents.js";
 import { documentTypeRoutes } from "./routes/document-types.js";
+import { documentTemplateRoutes } from "./routes/document-templates.js";
 import { documentCodeRoutes } from "./routes/document-codes.js";
 import { documentRelationRoutes } from "./routes/document-relations.js";
 import { fileRoutes } from "./routes/files.js";
@@ -116,6 +117,7 @@ export async function buildApp(config: AppConfig) {
   await publicShareRoutes(app, config, nextcloud);
   await documentRoutes(app, config, nextcloud);
   await documentTypeRoutes(app);
+  await documentTemplateRoutes(app, config, nextcloud);
   await documentCodeRoutes(app);
   await documentRelationRoutes(app);
   await contractReviewRoutes(app, config, nextcloud);
