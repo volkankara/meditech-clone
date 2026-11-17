@@ -1,6 +1,27 @@
 # Ubuntu 22.04 Production Dağıtımı
 
-## Güncel yayın durumu
+## Güncel yayın — 17 Kasım 2026
+
+Kullanıcının commit ve canlı yayın talebiyle `32672f62bed4a2b9fccf0587f8f24e26f23764e8` kaynağı 17 Kasım 2026 13:54 Europe/Istanbul tarihinde yayına alındı. Adres https://filehub.burayrailway.com/; önceki release korunur. Git push kullanıcıya bırakıldı; aktarım yerel commit arşiviyle yapıldı. 450 kaynak dosyası arşivle tek tek eşleşti; arşiv SHA-256 `fc604dc60f307c0387675b011da95fbbe364ca88b27b2e9c918da6a7e98a9daa`, lockfile SHA-256 `f29dedcf4880cca9c516ae66c38e73a81fde893ac262bb2de869601a9bd85bbf`.
+
+| Kabul alanı | Sonuç |
+|---|---|
+| Kaynak ve runtime | Ayrı `/home/filehub/releases/32672f62bed4a2b9fccf0587f8f24e26f23764e8` dizini; Linux x64 Node 22.23.2, kilitli bağımlılıklar, Prisma generate, işlemci dosyaları, lint, TypeScript ve native production build başarılı. Önceki 12 istemci dosyası yeni dosyaların üzerine yazılmadan korundu. |
+| Testler | Önceki yerel 176 unit / 72 integration / 40 farklı browser senaryosu korunur. Linux'ta 176 unit geçti. Tam entegrasyon koşusunda 70 test geçti, iki test harness süresinde iptal oldu; bunların düzeltilmesinden sonra ilgili üç test aynı arama/export/bellek/kapanış sınırlarıyla geçti. Böylece 72 farklı integration senaryosu doğrulandı. PostgreSQL 16.14'te boş, ayrı veritabanında dokuz migration/legacy uyumluluk testi geçti ve test veritabanı kaldırıldı. |
+| Güvenlik | Tam `npm audit` sıfır bulgu. Üretim CSP'si nonce kullanıyor; `script-src` içinde inline/eval muafiyeti yok. Canlı tarayıcı ekranı ve etkileşim doğrulandı; development giriş bilgileri yok, test giriş ucu 404. |
+| Gerçek servisler | Gerçek Nextcloud/ClamAV CLEAN, 20 MiB CLEAN, EICAR, scanner erişim hatası, PUT/GET/MOVE, koşullu ZIP ve rollback/recovery kabulü geçti. Yalnız UUID test klasörleri ve ayrı sentetik veritabanı kullanıldı; test dosyaları temizlendi. |
+| Canlı veri | Portal/API/worker durduruldu; uygulama portlarında 503 ve `Retry-After: 30` bakım yanıtı verildi. Önce/sonra 53 tablonun eski sütun değerleri, 45 eski ledger kaydı/checksum'u ve yönetici SQL politikası eşleşti. Yalnız beklenen yeni form katalog kayıtları/pointer'ları eklendi. Canlı veri dump/clone/export yapılmadı. |
+| Migration | `20261113000100_document_forms_and_templates`, `20261113000200_company_tasks_saved_views`, `20261116010000_document_generation_reservations` uygulandı; ikinci deploy bekleyen migration bulmadı. Toplam ledger 48, aktif katalog 39; tamamlanmamış migration yok. Dört hesaplık audit migration'ı önceki işlemde zaten uygulanmıştı. |
+| Dosya ve hesaplar | Kesim anındaki 11 alanın dokuzu bağlı, ikisi önceden kapalı/mount'suzdu. 130 dosyanın metadata ve provider kota envanteri değişmedi; içerikler indirilmedi. 41 kullanıcı, yedi belge/sürüm ve dört özel yönetici korundu; kullanıcı/rol/kota sync veya purge yapılmadı. |
+| İşletim | Üç PM2 servisi aynı yeni release'e pinli, online ve sıfır restart. Ana/yedek PM2 dump aynı üç süreci içeriyor. Dış portal, iki hostun sağlık/hazırlık uçları 200; yeni korunan API'ler oturumsuz erişime 401 veriyor. Nginx veya diğer uygulamalar değiştirilmedi. |
+
+Environment dosyası byte düzeyinde aynı ve 0600 kaldı. Mevcut ERP SSO açık; yeni firma araması için ayrı read token/tenant ayarı bulunmadığından bağlantı kapalı, elle firma girişi kullanılabilir. Gerçek kullanıcının ERP'den giriş teyidi bu otomatik kabulün parçası değildir.
+
+Yayın öncesi ve sonrası observer aynı alanda `databaseUsedBytes=97765989`, `providerUsedBytes=0` farkı bildiriyor. DMS dosya gözleminde eksik, boyut uyuşmazlığı veya bilinmeyen dosya yok; bu önceden var olan kullanım sayacı farkı yayınla oluşmadı ve otomatik düzeltilmedi. Ayrı bir veri mutabakatı konusudur. Sağlayıcı imajından restore ve canlı veri kopyalamama hakkındaki önceki kullanıcı kararları korunur. Eski release ile schema otomatik geri alınmaz; yeni yazımlar başladıktan sonra kontrolsüz eski sürüme dönüş yerine bakım altında değerlendirme/roll-forward gerekir.
+
+Sunucudaki ayrıntılı kanıtlar release'in erişimi kısıtlı `.local/` dizinindeki `prepare.log`, `extra.log`, `pg16.log`, `cutover.log`, `live-data-before.json`, `live-files-before.json`, `post-check.json` ve `release-manifest.json` içindedir. Aşağıdaki 6 Ekim kayıtları tarihsel kanıttır.
+
+## 6 Ekim 2026 yayını — tarihsel kayıt
 
 6 Ekim 2026 tarihinde kullanıcının açık deploy talebiyle yeni uygulama yayına alındı. Yayındaki uygulama kaynağı `86db259a479684d4c9cb5f98efd959196ef070b0`, adresi https://filehub.burayrailway.com/ ve son dış erişim kontrolü 03:18 Europe/Istanbul'dur. Eski checkout ve ayarlar korunarak ayrı release kullanıldı. Gerçek kullanıcıyla ERP kısayolu girişi için kullanıcı yayın sonrası teyit verecektir; bu adım henüz tamamlanmış kabul edilmez.
 

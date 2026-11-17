@@ -8,6 +8,14 @@
 >
 > Başlangıç kararı: **Production-ready değil**
 
+## 17 Kasım 2026 — Kullanıcı yetkili canlı yayın
+
+`32672f6` kaynağı ayrı release olarak 13:54 Europe/Istanbul'da yayına alındı. Yerel ana düzeltme commit'i `e6d0a21`; sonraki üç commit gerçek storage kabulünün yeni 12 tür/16 şema kataloğuna uyumunu ve iki Linux test harness sorununu giderir. Büyük veri senaryosunda üç ayrı export için toplam 300 saniye ayrıldı; mevcut arama, tek export, bellek ve kapanış bütçeleri değişmedi. Yükleme testinde erken HTTP reddi drain bekleyen test istemcisini iptal eder; yalnız 20 dosyalık sentetik bellek testinin admission penceresi 30 saniyedir. Production varsayılanları ve kısa queue timeout regresyonları değişmedi.
+
+Linux Node 22.23.2 üzerinde 176 unit; 70 başarılı ilk integration testi ve düzeltilen iki senaryoyu içeren üç başarılı tekrar ile 72 farklı integration senaryosu doğrulandı. PostgreSQL 16.14'te dokuz migration/veri koruma testi, native production build, SSR/CSP kontrolleri ve tam sıfır-bulgulu dependency audit geçti. 50.000 belgeli export 45.867.349 byte üretti, hazırlık+taze yetki kontrolü 40.140 ms, RSS artışı 61.435.904 byte ve heap artışı 16.987.960 byte oldu. 20 eşzamanlı 20 MiB yükleme senaryosu 12.626 ms'de, en çok iki PUT ile geçti; RSS artışı 131.678.208 byte, heap artışı 2.628.944 byte idi. Bunlar sentetik tek-host ölçümleridir; üretim SLA'sı değildir.
+
+Gerçek Nextcloud/ClamAV ve provider rollback/recovery kabulü yalnız sentetik dosyalarda geçti. Bakımda üç yeni migration uygulandı; 53 tablonun eski verileri, 45 eski ledger kaydı ve dört yönetici politikası korundu. Kesim envanterindeki 130 dosyanın metadata/kota kanıtı eşleşti. Üç PM2 servisi yeni release'te online, dış sağlık 200 ve canlı tarayıcı etkileşimi başarılıdır. Canlı veri kopyalanmadı. Yeni firma dizini tokenı yoktur; mevcut ERP SSO ve elle firma girişi korunur. Önceden var olan 97.765.989 byte kullanım sayacı farkı değiştirilmedi; DMS gözleminde eksik/uyuşmayan/bilinmeyen dosya yoktur. Yayın, test kapsamı ve işletim sınırları [güncel yayın kaydında](production.md) ve [gerçek servis kabulünde](real-services-acceptance.md) kayıtlıdır.
+
 ## 16 Kasım 2026 — Yerel güncelleme incelemesi
 
 İnceleme tabanı `5c43fc6`: 13 Kasım'daki form/DOCX şablonları ve ERP/çoklu görev/sanal klasör güncellemeleri, dokundukları erişim ve depolama sınırlarıyla birlikte incelendi. Aşağıdaki 5–6 Ekim kayıtları tarihsel yayın kanıtıdır; bu bölüm yerel çalışma ağacındaki düzeltmeleri kaydeder.
