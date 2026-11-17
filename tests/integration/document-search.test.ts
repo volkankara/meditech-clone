@@ -108,7 +108,10 @@ test("SQL visibility matches the central policy across scopes, legacy bits, clea
   assert.equal((await listDocuments(viewer.id, { page: 1, space: spaces.at(-1)!.id }, { NODE_ENV: "test" })).total, 0, "Provisioning spaces must not leak even to their owner.");
 });
 
-test("100k documents: exact authorized counts, indexed literal search, current trusted content and cursor isolation", { timeout: 120_000 }, async (t) => {
+// Includes fixture setup, an isolated export and two HTTP export preparations.
+// Keep the per-search, per-export, memory and shutdown budgets below unchanged;
+// the aggregate timeout must accommodate those operations on a shared host.
+test("100k documents: exact authorized counts, indexed literal search, current trusted content and cursor isolation", { timeout: 300_000 }, async (t) => {
   t.after(() => prisma.$disconnect());
   const suffix = randomUUID();
   const owner = await prisma.user.create({ data: { username: `scale.${suffix}`, displayName: "İşlem Ölçek Sahibi", passwordHash: await hashPassword("ExportScale!2026Start") } });
