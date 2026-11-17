@@ -83,15 +83,21 @@ export async function documentViewRoutes(app: FastifyInstance, config: AppConfig
     const body = viewBody.omit({ spaceId: true }).extend({ revision: z.number().int().positive() }).parse(request.body);
     const filters = { ...body.filters, ...(current.spaceId ? { space: current.spaceId } : {}) };
     await listDocuments(request.auth!.userId, { ...filters, page: 1 }, config);
-    const updated = await prisma.savedDocumentView.updateMany({ where: { id, revision: body.revision }, data: { name: body.name, filters: filters as Prisma.InputJsonValue, revision: { increment: 1 } } });
-    if (!updated.count) throw new AppError(409, "DOCUMENT_VIEW_CHANGED", "Sanal klasör değişti. Yenileyin.");
+    await prisma.$transaction(async (tx) => {
+      const updated = await tx.savedDocumentView.updateMany({ where: { id, revision: body.revision }, data: { name: body.name, filters: filters as Prisma.InputJsonValue, revision: { increment: 1 } } });
+      if (!updated.count) throw new AppError(409, "DOCUMENT_VIEW_CHANGED", "Sanal klasör değişti. Yenileyin.");
+      await createActivityAudit(auditEntry(request, { action: "DOCUMENT_VIEW_UPDATED", objectId: id, spaceId: current.spaceId ?? undefined, metadata: { shared: Boolean(current.spaceId), revision: body.revision + 1 } }), tx);
+    });
     return { ok: true };
   });
   app.post("/api/dms/views/:id/delete", { preHandler: [requireAuth, requireCsrf] }, async (request) => {
-    const { id } = params.parse(request.params); await visibleView(id, request.auth!.userId, true);
+    const { id } = params.parse(request.params); const current = await visibleView(id, request.auth!.userId, true);
     const body = z.object({ revision: z.number().int().positive() }).strict().parse(request.body);
-    const removed = await prisma.savedDocumentView.deleteMany({ where: { id, revision: body.revision } });
-    if (!removed.count) throw new AppError(409, "DOCUMENT_VIEW_CHANGED", "Sanal klasör değişti. Yenileyin.");
+    await prisma.$transaction(async (tx) => {
+      const removed = await tx.savedDocumentView.deleteMany({ where: { id, revision: body.revision } });
+      if (!removed.count) throw new AppError(409, "DOCUMENT_VIEW_CHANGED", "Sanal klasör değişti. Yenileyin.");
+      await createActivityAudit(auditEntry(request, { action: "DOCUMENT_VIEW_DELETED", objectId: id, spaceId: current.spaceId ?? undefined, metadata: { shared: Boolean(current.spaceId), revision: body.revision } }), tx);
+    });
     return { ok: true };
   });
 }

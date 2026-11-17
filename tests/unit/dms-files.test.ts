@@ -40,6 +40,18 @@ test("dosya adı gösterim adı olarak temizlenir", () => {
   assert.equal(sanitizeDocumentFilename("a".repeat(300)).length, 200);
 });
 
+test("long generated titles preserve the file extension and UTF-8 storage limits", () => {
+  const filename = `${"Ş🛤️".repeat(100)}.docx`;
+  const validated = validateDocumentFile(filename, docx({ "word/document.xml": "<w:document/>" }), limit);
+  assert.equal(validated.extension, "docx");
+  assert.ok(Buffer.byteLength(validated.filename) <= 200);
+  const path = documentStoragePath("document", "12345678-1234-4123-8123-123456789abc", validated.filename);
+  assert.ok(path.endsWith(".docx"));
+  assert.ok(Buffer.byteLength(path.split("/").at(-1)!) <= 255);
+  assert.doesNotThrow(() => encodeURIComponent(path));
+  assert.throws(() => validateDocumentFile(`${"a".repeat(300)}.exe`, Buffer.from("MZ"), limit), UnsafePathError);
+});
+
 test("Belge Merkezi sistem klasörü dosya rotalarına kapalıdır", () => {
   assert.equal(isReservedDocumentPath(".belge-merkezi"), true);
   assert.equal(isReservedDocumentPath(".belge-merkezi/abc/def.pdf"), true);

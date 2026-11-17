@@ -4,6 +4,14 @@ Belge Merkezi, "Buray Belge Merkezi" pilotunun (buray-dms) File Hub mimarisine t
 
 ## Kapsam
 
+### 16 Kasım 2026 — Yerel kod incelemesi düzeltmeleri
+
+- Geçmiş sürümler için `document.view_history` dosya/metin indirme, detay metadata'sı, sabitlenmiş şablon, JSON envanter ve ZIP kontrollerinde uygulanır. Yalnız güncel belgeye erişimi olan kullanıcı eski sürüm bilgilerini alamaz; envanter hazırlanırken geçmiş izni geri alınırsa indirme başlamadan yeniden hazırlama istenir.
+- Sanal klasör güncelleme/silme ve audit aynı transaction'a alındı. Görev işlemleri hem istemci revizyonunu hem yetki değerlendirmesinde okunan belge revizyonunu kilitlenen kayıtla eşleştirir.
+- Şablon üretimi `DocumentGenerationRequest` rezervasyonu kullanır: numara ve normalize edilmiş metadata aynı istek için sabit kalır, dosya taraması/Nextcloud yazımı açık SQL transaction'ı tutmaz. Başarısız üretimde tahsis saklanır ve aynı istekte yeniden kullanılır; başka belgeye verilmez. Önizleme numara tahsis etmez. Normal yüklemenin son transaction içinde numara tahsis etme davranışı korunur.
+- Üretim/önizleme mevcut yükleme kapasitesi kuyruğunu paylaşır. Üretilen DOCX, kaydedilen normalize edilmiş metadata ile aynı değerleri kullanır.
+- Yeni yerel şema `20261116010000_document_generation_reservations` ile eklenir; eski belge/sürüm/numara kayıtları yeniden yazılmaz. Bu geliştirme güncellemeleri yerelde doğrulanır; canlı yayın adımı değildir.
+
 ### 13 Kasım 2026 — Formlar ve şablondan belge oluşturma
 
 - Belge türü şeması `formRules` ile firma, proje, belge/geçerlilik tarihi, etiket, açıklama ve dış evrak bilgilerinin görünürlüğünü ve zorunluluğunu belirler. API de zorunlu alanları doğrular. Gizleme eski değerleri silmez; mevcut belgeler bağlı oldukları değiştirilemez şema sürümünü kullanır.

@@ -104,6 +104,13 @@ export async function loadDocumentAccess(documentId: string, userId: string, act
   };
 }
 
+/** Historical bytes and metadata require the same history permission as the version list. */
+export function assertDocumentVersionAccess(access: DocumentAccess, versionId: string, request?: FastifyRequest): void {
+  if (versionId === access.document.currentVersionId || access.permissions.includes("document.view_history")) return;
+  if (request) request.accessDenial = { documentId: access.document.id, action: "view_history", reason: "NO_PERMISSION" };
+  throw denialError("NO_PERMISSION", "view_history");
+}
+
 /** Rol ve yetki yönetimi yalnız sistem yöneticisine açıktır; departman müdürü dahil hiçbir rol bunu devralamaz. */
 export async function requireSystemAdmin(request: FastifyRequest): Promise<void> {
   await requireAuth(request);

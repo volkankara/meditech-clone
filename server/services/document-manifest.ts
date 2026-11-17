@@ -1,14 +1,14 @@
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
-import { documentAccessFrom, documentVisibilitySql } from "../access/sql.js";
+import { documentAccessFrom, documentPermissionSql, documentVisibilitySql } from "../access/sql.js";
 import { loadSubject } from "../access/subject.js";
 import { createManifestFile, manifestCancelled, manifestLimits, manifestTooLarge } from "../dms/manifest-file.js";
 import { AppError } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
 
 type Anchor = { id: string; createdAt: Date };
-type Identity = Anchor & { spaceId: string; unitId: string | null; confidentiality: string; createdById: string; assigneeId: string | null };
-const identity = (row: Identity) => `${JSON.stringify([row.id, row.spaceId, row.unitId, row.confidentiality, row.createdById, row.assigneeId])}\n`;
+type Identity = Anchor & { spaceId: string; unitId: string | null; confidentiality: string; createdById: string; assigneeId: string | null; currentVersionId: string | null; canHistory: boolean };
+const identity = (row: Identity) => `${JSON.stringify([row.id, row.spaceId, row.unitId, row.confidentiality, row.createdById, row.assigneeId, row.currentVersionId, row.canHistory])}\n`;
 const nextDocument = (anchor: Anchor | undefined) => anchor ? Prisma.sql`AND (m."createdAt", m."id") > (${anchor.createdAt.toISOString()}::timestamp, ${anchor.id}::uuid)` : Prisma.empty;
 const transactionOptions = { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: manifestLimits.timeoutMs, maxWait: 5000 };
 async function materializeVisibility(tx: Prisma.TransactionClient, userId: string, now: Date) {
@@ -17,7 +17,8 @@ async function materializeVisibility(tx: Prisma.TransactionClient, userId: strin
   await tx.$executeRaw`SET LOCAL work_mem = '8MB'`;
   // Transaction-local identifiers, no persistent shadow ACL; both commit and rollback remove this table.
   await tx.$executeRaw(Prisma.sql`CREATE TEMP TABLE dms_manifest_documents ON COMMIT DROP AS
-    SELECT d."id", d."createdAt", d."spaceId", s."unitId", d."confidentiality", d."createdById", d."assigneeId"
+    SELECT d."id", d."createdAt", d."spaceId", s."unitId", d."confidentiality", d."createdById", d."assigneeId", d."currentVersionId",
+      ${documentPermissionSql(subject, "document.view_history", now)} AS "canHistory"
     FROM ${documentAccessFrom(userId)} WHERE ${documentVisibilitySql(subject, now)}`);
   await tx.$executeRaw`CREATE UNIQUE INDEX ON dms_manifest_documents ("id")`;
   await tx.$executeRaw`CREATE INDEX ON dms_manifest_documents ("createdAt", "id")`;
@@ -64,7 +65,7 @@ export async function prepareDocumentManifest(userId: string, signal?: AbortSign
         manifestCancelled(signal);
         const selected = await tx.$queryRaw<Array<{ id: string; documentId: string; sequence: number; bytes: number }>>(Prisma.sql`
           SELECT v."id", v."documentId", v."sequence", octet_length(row_to_json(v)::text) AS bytes
-          FROM dms_manifest_documents m JOIN "DocumentVersion" v ON v."documentId" = m."id" WHERE TRUE
+          FROM dms_manifest_documents m JOIN "DocumentVersion" v ON v."documentId" = m."id" WHERE (m."canHistory" OR v."id" = m."currentVersionId")
           ${versionAnchor ? Prisma.sql`AND (v."documentId", v."sequence") > (${versionAnchor.documentId}::uuid, ${versionAnchor.sequence})` : Prisma.empty}
           ORDER BY v."documentId", v."sequence" LIMIT ${manifestLimits.batchRows}`);
         if (selected.some((row) => row.bytes > manifestLimits.rowBytes)) throw manifestTooLarge();

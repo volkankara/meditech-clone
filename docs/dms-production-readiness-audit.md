@@ -8,6 +8,20 @@
 >
 > Başlangıç kararı: **Production-ready değil**
 
+## 16 Kasım 2026 — Yerel güncelleme incelemesi
+
+İnceleme tabanı `5c43fc6`: 13 Kasım'daki form/DOCX şablonları ve ERP/çoklu görev/sanal klasör güncellemeleri, dokundukları erişim ve depolama sınırlarıyla birlikte incelendi. Aşağıdaki 5–6 Ekim kayıtları tarihsel yayın kanıtıdır; bu bölüm yerel çalışma ağacındaki düzeltmeleri kaydeder.
+
+- Geçmiş sürüm izni detay, dosya, sayfa metni, sabitlenmiş şablon, JSON envanter ve ZIP kontrollerinde birleştirildi. Envanter hazırlığı sonrası geçmiş izninin geri alınması da yeniden hazırlama gerektirir.
+- Sanal klasör güncelleme/silme audit ile atomik yapıldı; görev revizyonu, yetki değerlendirmesinde okunan belgeyle kilitlenen belgeyi eşleştirir.
+- DOCX üretiminde ağ I/O'su boyunca açık kalan numaralandırma transaction'ı kaldırıldı. Değiştirilemez `DocumentGenerationRequest` numara/metadata rezervasyonu, süreli token ve mevcut depolama journal'ı kullanılır. Başarısız üretimin numarası aynı isteğe ayrılmış kalır; normal yüklemenin rollback davranışı korunur.
+- Üretim/önizleme, yükleme ve inceleme ortak kapasite sınırını kullanır. Uzun Türkçe/Unicode belge adlarında uzantı korunur ve fiziksel dosya adı UTF-8 bayt sınırına uyar. Üretilen içerik kaydedilen normalize edilmiş metadata ile eşleşir.
+- React/React DOM/RSC `19.2.9` eşleşmesi ve diğer uyumlu paket düzeltmeleri uygulandı. `npm audit --omit=dev` ve tam `npm audit` 16 Kasım kontrolünde sıfır bulgu verdi. `check:local` artık tam audit çalıştırır; vinext/tsx/RSC için dev etiketi güvenlik kapsamını daraltmaz. Düzeltme kaynakları: [React/RSC duyurusu](https://github.com/advisories/GHSA-xqc2-xf4c-x3h3), [Zod duyurusu](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5), [Minimatch duyurusu](https://github.com/advisories/GHSA-g3hv-75wg-m249).
+
+Yerel kanıt: 176 birim, 72 entegrasyon testi; 35 genel Chromium senaryosu ve ayrı sunucu/ERP profilinde 7 senaryo başarılıdır (iki tekrar çıkarıldığında 40 farklı senaryo). TypeScript, lint, Prisma şema kontrolü, native Node production build, iki SSR kontrolü ve PM2 giriş noktası testi geçti. Node `22.23.2` ile iki production portal/CSP ve beş API/worker/işlemci sınır testi geçti. Altı CLI başlatma/kapatma/yeniden başlatma senaryosunu kapsayan operasyon testi de başarılıdır. Geçmiş politika/migration testleri açıkça talep edilen dört hesaplık log muafiyetine uyarlandı; diğer trigger/constraint'lerin, eski verinin ve uygulanmış migration ledger'ının korunması doğrulandı.
+
+Bu çalışma canlı sürümü değiştirmez ve yeni gerçek servis kabulü iddiası taşımaz. ERP firma testi yerel sözleşme sağlayıcısını, depolama testleri gömülü PostgreSQL ve Nextcloud test çiftini kullanır. Yeni rezervasyon şeması `20261116010000_document_generation_reservations` ile yerelde uygulandı. Mimari ve davranış ayrıntıları [mimari kararlar](architecture.md) ve [Belge Merkezi](document-management.md) belgesindedir.
+
 ## 1. Amaç, kapsam ve karar ölçütü
 
 Bu audit, Belge Merkezi ile Belge Kabul'ün birbirinden kopuk iki sistem olmadan aynı `Document` yaşam döngüsü üzerinde çalışmasını; FileHub'ın mevcut kullanıcı, alan, depolama, izin ve audit altyapısını yeniden kullanmasını; güvenlik, veri tutarlılığı, ölçeklenebilirlik ve operasyonel dayanıklılık açısından üretime hazır olmasını hedefler.

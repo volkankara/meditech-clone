@@ -15,7 +15,8 @@ import { Permission } from "../lib/permissions.js";
 import { prisma } from "../lib/prisma.js";
 import { createActivityAudit, auditEntry } from "./audit.js";
 import { assertMetadataSchemaCurrent, resolveDocumentMetadata } from "./document-types.js";
-import { issueDocumentNumber, type IssuedNumber } from "./document-codes.js";
+import { issueDocumentNumber } from "./document-codes.js";
+import { assertGenerationReservation, releaseGenerationReservation, reserveDocumentGeneration, type GenerationReservation } from "./document-generation.js";
 import { enqueueProcessingFailureNotification } from "./notifications.js";
 import { assertNoActiveStorageOperation, assertStorageOperationLease, beginStorageOperation, completeStorageOperation, markStorageWritten, requestStorageRecovery, reservedStorageBytes } from "./storage-operations.js";
 
@@ -163,7 +164,7 @@ type CreateDocumentInput = {
   file: ValidatedDocumentFile;
   metadata: DocumentMetadata;
   documentId?: string;
-  generation?: { templateVersionId: string; fingerprint: string; render: (number: string) => ValidatedDocumentFile };
+  generation?: { templateVersionId: string; fingerprint: string; render: (metadata: DocumentMetadata) => ValidatedDocumentFile };
   source?: "UPLOAD" | "GMAIL";
   intakeNote?: string;
   actorRole?: string | null;
@@ -179,12 +180,11 @@ type CreateDocumentResult = {
 
 /**
  * Yeni belge: dosya önce Nextcloud'a yazılır, ardından belge/sürüm/iş/denetim kayıtları tek transaction ile
- * oluşturulur. Transaction başarısız olursa yüklenen dosya geri alınır. `documentId` verilirse aynı kimlik ve
+ * oluşturulur. Başarısız veya belirsiz yazım kalıcı journal üzerinden kurtarılır. `documentId` verilirse aynı kimlik ve
  * aynı içerikle yapılan tekrar yükleme yeni kayıt açmaz (idempotent yükleme).
  */
-export async function createDocument(storage: DocumentStorage, input: CreateDocumentInput, generated?: { tx: Prisma.TransactionClient; issued: IssuedNumber; onOperation: (operation: StorageOperation) => void }): Promise<CreateDocumentResult> {
+export async function createDocument(storage: DocumentStorage, input: CreateDocumentInput): Promise<CreateDocumentResult> {
   const { request, userId, space, file } = input;
-  const mountPoint = requireMountPoint(space);
   const documentId = input.documentId ?? randomUUID();
 
   if (input.documentId) {
@@ -201,36 +201,25 @@ export async function createDocument(storage: DocumentStorage, input: CreateDocu
     }
   }
 
-  if (input.generation && !generated) {
-    let intent: StorageOperation | undefined;
+  if (input.generation) {
+    const resolved = await resolveDocumentMetadata(input.metadata);
+    const reservation = await reserveDocumentGeneration({ documentId, userId, spaceId: space.id, templateVersionId: input.generation.templateVersionId,
+      fingerprint: input.generation.fingerprint, resolved, systemAdmin: request.auth?.role === "SYSTEM_ADMIN", spaceDepartment: space.department });
+    if ("replayed" in reservation) return reservation;
     try {
-      return await prisma.$transaction(async (tx) => {
-        // A repeated generation request must not reserve a second number, even when requests overlap.
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`dms-generate:${documentId}`}, 0))`;
-        const existing = await tx.document.findUnique({ where: { id: documentId }, include: { versions: { where: { sequence: 1 }, take: 1 } } });
-        if (existing) {
-          const first = existing.versions[0];
-          if (existing.spaceId !== space.id || existing.createdById !== userId || first?.generationHash !== input.generation!.fingerprint || first.generatedFromId !== input.generation!.templateVersionId) throw new AppError(409, "UPLOAD_ID_CONFLICT", "İşlem kimliği başka bir belge için kullanılmış.");
-          return { id: existing.id, versionId: first.id, duplicate: null, replayed: true };
-        }
-        const template = await tx.$queryRaw<Array<{ id: string }>>`
-          SELECT v."id" FROM "DocumentTemplate" t JOIN "DocumentTemplateVersion" v ON v."templateId"=t."id"
-          WHERE v."id"=${input.generation!.templateVersionId}::uuid AND t."active" AND t."currentVersion"=v."version" FOR SHARE OF t
-        `;
-        if (!template.length) throw new AppError(409, "DOCUMENT_TEMPLATE_CHANGED", "Şablon değişti veya kullanıma kapatıldı. Yeniden seçin.");
-        const resolved = await resolveDocumentMetadata(input.metadata);
-        await assertMetadataSchemaCurrent(tx, resolved);
-        const issued = await issueDocumentNumber(tx, { metadata: resolved.metadata, documentId, userId, systemAdmin: request.auth?.role === "SYSTEM_ADMIN", spaceDepartment: space.department });
-        const rendered = input.generation!.render(issued.number);
-        return createDocument(storage, { ...input, documentId, file: rendered, metadata: { ...resolved.metadata, number: issued.number, codeDepartment: issued.department } }, { tx, issued, onOperation: (operation) => { intent = operation; } });
-      }, { timeout: 120_000, maxWait: 10_000 });
-    } catch (error) {
-      // Recovery is requested AFTER the transaction releases journal locks.
-      if (intent) await requestStorageRecovery(intent, error).catch((recoveryError) => request.log.error({ err: recoveryError, operationId: intent!.id }, "generated storage recovery pending"));
-      throw error;
+      const rendered = input.generation.render(reservation.metadata);
+      return await createDocumentFile(storage, { ...input, documentId, file: rendered, metadata: reservation.metadata }, reservation);
+    } finally {
+      await releaseGenerationReservation(reservation).catch((error) => request.log.error({ err: error, documentId }, "generation lease release pending"));
     }
   }
+  return createDocumentFile(storage, { ...input, documentId });
+}
 
+/** Provider I/O runs between the durable intent and the short atomic domain commit. */
+async function createDocumentFile(storage: DocumentStorage, input: CreateDocumentInput & { documentId: string }, generation?: GenerationReservation): Promise<CreateDocumentResult> {
+  const { request, userId, space, file, documentId } = input;
+  const mountPoint = requireMountPoint(space);
   const resolved = await resolveDocumentMetadata(input.metadata);
   const metadata = resolved.metadata;
   const scan = await input.scanner.assertClean(file.bytes);
@@ -247,14 +236,14 @@ export async function createDocument(storage: DocumentStorage, input: CreateDocu
   const storagePath = documentStoragePath(documentId, versionId, file.filename);
   const operation = await beginStorageOperation({ kind: "PUT", documentId, actorId: userId, targetSpaceId: space.id, targetMount: mountPoint, storagePath, versionId, bytes: BigInt(file.size) });
 
-  generated?.onOperation(operation);
   try {
     await storage.put(mountPoint, storagePath, file.bytes, file.mime);
     await markStorageWritten(operation);
     const persist = async (tx: Prisma.TransactionClient) => {
       await assertStorageOperationLease(tx, operation);
+      if (generation) await assertGenerationReservation(tx, generation);
       await assertMetadataSchemaCurrent(tx, resolved);
-      const issued = generated?.issued ?? await issueDocumentNumber(tx, { metadata, documentId, userId, systemAdmin: request.auth?.role === "SYSTEM_ADMIN", spaceDepartment: space.department });
+      const issued = generation?.issued ?? await issueDocumentNumber(tx, { metadata, documentId, userId, systemAdmin: request.auth?.role === "SYSTEM_ADMIN", spaceDepartment: space.department });
       const number = issued.number;
       const numberedMetadata = { ...metadata, number, codeDepartment: issued.department };
       await tx.document.create({ data: { id: documentId, spaceId: space.id, ...documentFields(numberedMetadata, number), codeSchemaId: issued.schemaId, receivedAt: space.kind === "INTAKE" ? new Date() : null, createdById: userId } });
@@ -299,9 +288,8 @@ export async function createDocument(storage: DocumentStorage, input: CreateDocu
           nextStatus: "DRAFT",
         }), tx);
     };
-    if (generated) await persist(generated.tx); else await prisma.$transaction(persist);
+    await prisma.$transaction(persist);
   } catch (error) {
-    if (generated) throw error;
     await requestStorageRecovery(operation, error).catch((recoveryError) => request.log.error({ err: recoveryError, operationId: operation.id }, "storage recovery intent remains pending after journal update failure"));
     if (isUniqueViolation(error)) throw numberConflict();
     throw error;

@@ -30,7 +30,7 @@ function documentFolderPath(documentId: string): string {
 
 /** Sürüm dosyasının ortak alan köküne göre yolu. Sürüm kimliği benzersizliği garanti eder. */
 export function documentStoragePath(documentId: string, versionId: string, filename: string): string {
-  const safe = sanitizeDocumentFilename(filename).slice(0, 180);
+  const safe = sanitizeDocumentFilename(filename, 180);
   return `${documentFolderPath(documentId)}/${versionId}_${safe}`;
 }
 
