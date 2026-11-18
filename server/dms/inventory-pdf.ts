@@ -66,14 +66,18 @@ function fit(context: PdfContext, text: string, width: number) {
 export function createInventoryPdf(meta: { exportedAt: Date; exporterName: string; total: number }) {
   const pageCount = Math.max(1, Math.ceil(meta.total / inventoryRowsPerPage));
   const document = new (loadCanvas().PDFDocument)({ title: "Buray Belge Envanteri", creator: "Buray File Hub", producer: "Buray File Hub" });
-  const subtitle = `Oluşturulma: ${formatMoment(meta.exportedAt)} (İstanbul) · Hazırlayan: ${clean(meta.exporterName) || dash} · Toplam ${meta.total} belge`;
+  const subtitlePrefix = `Oluşturulma: ${formatMoment(meta.exportedAt)} (İstanbul) · Hazırlayan: `;
+  const exporterName = clean(meta.exporterName) || dash;
+  const subtitleSuffix = ` · Toplam ${meta.total} belge`;
   let context: PdfContext; let pageNumber = 0; let rowsOnPage = 0; let added = 0;
 
   const openPage = () => {
     context = document.beginPage(page.width, page.height); pageNumber++; rowsOnPage = 0;
     context.textBaseline = "middle";
     context.fillStyle = colors.ink; context.font = `18px ${bold}`; context.fillText("Buray Belge Envanteri", page.margin, 48);
-    context.fillStyle = colors.muted; context.font = `9px ${regular}`; context.fillText(subtitle, page.margin, 70);
+    context.fillStyle = colors.muted; context.font = `9px ${regular}`;
+    const nameWidth = page.width - page.margin * 2 - context.measureText(subtitlePrefix + subtitleSuffix).width;
+    context.fillText(subtitlePrefix + fit(context, exporterName, nameWidth) + subtitleSuffix, page.margin, 70);
     context.fillStyle = colors.header; context.fillRect(page.margin, tableTop, page.width - page.margin * 2, headerHeight);
     context.fillStyle = colors.headerText; context.font = `8.5px ${bold}`;
     let x = page.margin;

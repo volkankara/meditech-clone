@@ -81,6 +81,13 @@ test("boş envanter tek sayfada bilgilendirme gösterir", async () => {
   assert.ok(text.includes("Sayfa 1 / 1"));
 });
 
+test("uzun hazırlayan adı sayfaya sığdırılır ve toplam belge sayısını gizlemez", async () => {
+  const exporterName = "W".repeat(120);
+  const { text } = await pdfText(createInventoryPdf({ ...meta(0), exporterName }).finish());
+  assert.ok(!text.includes(exporterName));
+  assert.ok(text.includes("… · Toplam 0 belge"), text);
+});
+
 test("sayılan toplam ile çizilen satırlar uyuşmazsa yarım envanter verilmez", () => {
   const short = createInventoryPdf(meta(2)); short.addRow(row());
   assert.throws(() => short.finish());
