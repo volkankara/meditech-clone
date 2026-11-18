@@ -8,6 +8,14 @@
 >
 > Başlangıç kararı: **Production-ready değil**
 
+## 18 Kasım 2026 — PDF envanter birleşimi ve açık bağımlılık kapısı
+
+Sıla geliştirmeleri ve düzeltmeler `f2e9ff2` ile main'e birleştirilip GitHub'a gönderildi. PDF envanterin uzun hazırlayan adı, sınırlandırılmış yazı ölçümleri ve filtreli belge sayımı/sayfalaması düzeltildi. Linux Node 22.23.2 üzerinde 187 unit, lint, TypeScript, native build ve SSR; yerelde 72 integration ve 40 farklı tarayıcı senaryosu geçti. Son PDF kaynağı için dokuz ilgili integration senaryosu ayrıca başarılıdır. Gerçek Nextcloud/ClamAV kabulünde yalnız yeni sentetik dosyalar kullanıldı ve temizlendi; canlı uygulama veritabanına yazılmadı.
+
+50.000 belgeli PDF yerelde 4.834 ms, Linux'ta 58.096 ms içinde hazırlandı; her iki koşuda mevcut 60 saniye/RSS/heap kapıları korundu. Geniş Linux ölçek senaryosu daha sonraki değişmemiş FIFO kuyruklarının toplam yerel zamanlama eşiğinde başarısız oldu; bütün Linux ölçek paketinin geçtiği iddia edilmez. Sonuç ve ayrı tekrarın kanıtı [yayın adayının kaydındadır](production.md#18-kasım-2026--sıla-birleşimi-ve-yayın-adayı).
+
+**DMS-P0-01 güncel durumu: açık.** Tam audit, [GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf) kaynaklı 17 high zincir kaydı bildirir; duyurunun etkilediği `picomatch` sürümleri için yayımlanmış yama yoktur. Production CJS sınır testine bu paket de eklendi; geçmesi güvenlik açığının düzeltildiği anlamına gelmez. 17 Kasım'daki sıfır bulgulu audit tarihsel kanıttır. Ekim'deki farklı duyuruya ait süreli kabul bu açık için geçerli değildir. Main birleşimi tamamdır; yeni açık ve süreli risk kabulü olmadan canlı kesim yapılmaz. Ayrı release, kaynak eşitliği ve mevcut ayarları/veriyi koruyan kesim betiği hazırlanmıştır; mevcut canlı sürüm korunur.
+
 ## 17 Kasım 2026 — Kullanıcı yetkili canlı yayın
 
 `32672f6` kaynağı ayrı release olarak 13:54 Europe/Istanbul'da yayına alındı. Yerel ana düzeltme commit'i `e6d0a21`; sonraki üç commit gerçek storage kabulünün yeni 12 tür/16 şema kataloğuna uyumunu ve iki Linux test harness sorununu giderir. Büyük veri senaryosunda üç ayrı export için toplam 300 saniye ayrıldı; mevcut arama, tek export, bellek ve kapanış bütçeleri değişmedi. Yükleme testinde erken HTTP reddi drain bekleyen test istemcisini iptal eder; yalnız 20 dosyalık sentetik bellek testinin admission penceresi 30 saniyedir. Production varsayılanları ve kısa queue timeout regresyonları değişmedi.
