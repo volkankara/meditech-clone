@@ -240,13 +240,13 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
       manifest = await prepareDocumentManifest(userId, controller.signal);
       request.auth = await resolveSession(request, config); await requireAuth(request);
       await manifest.validateVisibility();
-      await writeAudit(request, { action: "DOCUMENT_MANIFEST_EXPORTED", objectType: "document", objectName: "Belge envanteri JSON", metadata: { phase: "PREPARED", documents: manifest.documents, versions: manifest.versions, spaces: manifest.spaces, bytes: manifest.bytes, exportedAt: manifest.exportedAt } });
+      await writeAudit(request, { action: "DOCUMENT_MANIFEST_EXPORTED", objectType: "document", objectName: "Belge envanteri PDF", metadata: { phase: "PREPARED", format: "pdf", documents: manifest.documents, spaces: manifest.spaces, bytes: manifest.bytes, exportedAt: manifest.exportedAt } });
       if (controller.signal.aborted) throw new AppError(499, "DOCUMENT_EXPORT_CANCELLED", "Envanter isteği iptal edildi.");
       stream = manifest.stream();
       stream.once("close", () => { void release(); });
-      reply.header("Content-Type", "application/json; charset=utf-8");
+      reply.header("Content-Type", "application/pdf");
       reply.header("Content-Length", manifest.bytes);
-      reply.header("Content-Disposition", `attachment; filename="buray-belge-envanteri-${manifest.exportedAt.slice(0, 10)}.json"`);
+      reply.header("Content-Disposition", `attachment; filename="buray-belge-envanteri-${manifest.exportedAt.slice(0, 10)}.pdf"`);
       return reply.send(stream);
     } catch (error) { task.abort(); await release(); throw error; }
   });

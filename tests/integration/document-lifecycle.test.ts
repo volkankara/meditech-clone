@@ -6,6 +6,7 @@ import type { Prisma } from "@prisma/client";
 import { buildApp } from "../../server/app.js";
 import { loadConfig } from "../../server/config.js";
 import { prisma } from "../../server/lib/prisma.js";
+import { pdfText } from "../support/pdf-text.js";
 
 // Gerçek PostgreSQL ve Nextcloud gerektirir: belge yükleme, Nextcloud'a yazım, metin işleme, arama,
 // onay iş akışı, sürümleme, arşiv, sistem klasörü koruması ve envanter dışa aktarma.
@@ -244,10 +245,10 @@ test("belge yaşam döngüsü: yükleme, işleme, arama, onay, sürümleme, arş
 
   const manifest = await app.inject({ method: "GET", url: "/api/dms/export", headers: { cookie: owner.cookie } });
   assert.equal(manifest.statusCode, 200, manifest.body);
-  const manifestBody = JSON.parse(manifest.body) as { format: string; versions: Array<Record<string, unknown>> };
-  assert.equal(manifestBody.format, "buray-file-hub-document-manifest-v1");
-  assert.ok(!manifestBody.versions.some((version) => "storagePath" in version));
-  assert.ok(manifestBody.versions.filter((version) => version.documentId === document.id).length >= 3);
+  assert.equal(manifest.headers["content-type"], "application/pdf");
+  const inventory = (await pdfText(manifest.rawPayload)).text;
+  for (const expected of ["Buray Belge Envanteri", "PILOT-", "Kalite sertifikası", "Birim içi", "08.09.2026"]) assert.ok(inventory.includes(expected), `${expected}: ${inventory}`);
+  assert.doesNotMatch(inventory, /storagePath|sha256/);
 
   const audit = await app.inject({ method: "GET", url: `/api/spaces/${spaceId}/activity?limit=100`, headers: { cookie: owner.cookie } });
   const actions = audit.json<{ items: Array<{ action: string }> }>().items.map((item) => item.action);

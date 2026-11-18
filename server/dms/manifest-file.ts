@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AppError } from "../lib/errors.js";
 
-export const manifestLimits = { rowBytes: 128 * 1024, fileBytes: 512 * 1024 * 1024, batchRows: 25, concurrency: 2, timeoutMs: 60_000, lifetimeMs: 300_000 } as const;
+export const manifestLimits = { fileBytes: 512 * 1024 * 1024, batchRows: 25, concurrency: 2, timeoutMs: 60_000, lifetimeMs: 300_000 } as const;
 export function manifestCancelled(signal?: AbortSignal) {
   if (signal?.aborted) throw new AppError(499, "DOCUMENT_EXPORT_CANCELLED", "Envanter isteği iptal edildi.");
 }
@@ -34,7 +34,7 @@ export async function removeOrphanedManifests() {
   return removed;
 }
 
-/** One private, complete artifact; never buffer the full JSON or silently truncate it. */
+/** One private, complete artifact; never serve a partial inventory or silently truncate it. */
 export async function createManifestFile(signal?: AbortSignal, limit: number = manifestLimits.fileBytes) {
   manifestCancelled(signal);
   const directory = await mkdtemp(join(tmpdir(), `filehub-dms-manifest-${process.pid}-`));
@@ -52,9 +52,9 @@ export async function createManifestFile(signal?: AbortSignal, limit: number = m
     return {
       path,
       get bytes() { return bytes; },
-      async append(value: string) {
+      async append(value: string | Uint8Array) {
         manifestCancelled(signal);
-        const buffer = Buffer.from(value);
+        const buffer = typeof value === "string" ? Buffer.from(value) : value;
         if (bytes + buffer.length > limit) throw manifestTooLarge();
         if (bytes - checkedAt >= 1024 * 1024) {
           const disk = await statfs(directory, { bigint: true });

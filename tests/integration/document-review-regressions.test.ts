@@ -76,7 +76,8 @@ test("review regressions: history boundaries, audit-atomic saved views and task 
     assert.ok(!catalogue.json<Array<{ id: string }>>().some((item) => item.id === template.id));
     const exported = await get("/api/dms/export");
     assert.equal(exported.statusCode, 200, exported.body);
-    assert.deepEqual(exported.json<{ versions: Array<{ id: string; documentId: string }> }>().versions.filter((version) => version.documentId === source.id).map((version) => version.id), [current.versionId]);
+    assert.equal(exported.headers["content-type"], "application/pdf");
+    assert.equal(exported.rawPayload.subarray(0, 5).toString("latin1"), "%PDF-");
     for (const action of ["preview", "generate"]) assert.equal((await post(`/api/dms/templates/${template.id}/${action}`, body, reader)).statusCode, 403);
     await prisma.documentAccessGrant.update({ where: { id: grant.id }, data: { permissions: ["document.view", "document.download", "document.view_history"] } });
     for (const endpoint of ["file", "pages"]) assert.equal((await get(`/api/dms/documents/${source.id}/${endpoint}?version=${source.versionId}`)).statusCode, 200);

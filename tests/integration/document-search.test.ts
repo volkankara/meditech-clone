@@ -203,7 +203,7 @@ test("100k documents: exact authorized counts, indexed literal search, current t
     exporter.once("exit", (code, signal) => { if (code === 0 && message?.ok) resolve(message); else reject(new Error(`${message?.error ?? "Export child failed"}: ${code}/${signal} ${exportOutput}`)); });
   });
   assert.ok(proof.ms < 60000, "50k complete export and fresh policy validation must finish within the local 60s budget.");
-  assert.ok(proof.heapGrowth < 96 * 1024 * 1024 && proof.rssGrowth < 192 * 1024 * 1024, "Isolated export memory budget excludes QA JSON parsing, never buffers all rows.");
+  assert.ok(proof.heapGrowth < 96 * 1024 * 1024 && proof.rssGrowth < 192 * 1024 * 1024, "Isolated export memory budget excludes QA PDF parsing, never buffers all rows.");
   t.diagnostic(JSON.stringify({ manifest: proof, heapBudgetMiB: 96, rssGrowthBudgetMiB: 192 }));
   const exportApp = await buildApp(loadConfig({ ...process.env, NODE_ENV: "test" }));
   t.after(() => exportApp.close());
@@ -216,7 +216,7 @@ test("100k documents: exact authorized counts, indexed literal search, current t
   t.after(() => stalled.destroy());
   const response = await new Promise<import("node:http").IncomingMessage>((resolve, reject) => { stalled.once("response", (response) => { response.pause(); response.once("error", () => {}); resolve(response); }); stalled.once("error", reject); stalled.end(); });
   assert.equal(response.statusCode, 200);
-  assert.ok(Number(response.headers["content-length"]) > 30_000_000);
+  assert.ok(Number(response.headers["content-length"]) > 1_000_000);
   const busy = await exportApp.inject({ method: "GET", url: "/api/dms/export", headers });
   assert.equal(busy.statusCode, 429, "A slow download keeps its bounded export slot, not an unlimited queue.");
   const held = await prisma.$queryRaw<Array<{ count: bigint }>>`SELECT count(*) FROM pg_stat_activity WHERE state = 'idle in transaction' AND query LIKE '%dms_manifest_documents%'`;

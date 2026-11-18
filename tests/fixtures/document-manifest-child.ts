@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { readFile, stat } from "node:fs/promises";
+import { inventoryRowsPerPage } from "../../server/dms/inventory-pdf.js";
 import { prepareDocumentManifest } from "../../server/services/document-manifest.js";
 import { prisma } from "../../server/lib/prisma.js";
+import { pdfText } from "../support/pdf-text.js";
 
 const baseline = process.memoryUsage(); let peakRss = baseline.rss; let peakHeap = baseline.heapUsed;
 const sample = () => { const memory = process.memoryUsage(); peakRss = Math.max(peakRss, memory.rss); peakHeap = Math.max(peakHeap, memory.heapUsed); };
@@ -12,12 +14,13 @@ try {
   await manifest.validateVisibility(); sample(); clearInterval(timer);
   const ms = Math.round(performance.now() - start);
   // Parsing is QA only; it is deliberately outside the measured export phase and never happens in the API.
-  const body = JSON.parse(await readFile(manifest.path, "utf8")) as { documents: Array<{ id: string; spaceId: string; createdAt: string }>; versions: Array<Record<string, unknown>>; spaces: Array<{ id: string }> };
-  assert.equal(body.documents.length, 50000); assert.equal(new Set(body.documents.map((row) => row.id)).size, 50000);
-  assert.ok(body.documents.every((row) => row.spaceId === process.env.MANIFEST_TEST_SPACE && row.createdAt.endsWith("Z")));
-  assert.equal(body.versions.length, 4002); assert.ok(body.versions.every((row) => !("storagePath" in row) && typeof row.size === "string"));
-  assert.deepEqual(body.spaces.map((row) => row.id), [process.env.MANIFEST_TEST_SPACE]);
+  assert.equal(manifest.documents, 50000); assert.equal(manifest.spaces, 1);
+  const pageCount = Math.ceil(50000 / inventoryRowsPerPage);
+  const pdf = await pdfText(await readFile(manifest.path), [1, pageCount]);
+  assert.equal(pdf.pages, pageCount);
+  assert.ok(pdf.pageTexts[0].includes("Toplam 50000 belge") && pdf.pageTexts[0].includes(`Sayfa 1 / ${pageCount}`));
+  assert.ok(pdf.pageTexts.at(-1)!.includes("50000") && pdf.pageTexts.at(-1)!.includes(`Sayfa ${pageCount} / ${pageCount}`));
   const path = manifest.path; await manifest.dispose(); await assert.rejects(stat(path), { code: "ENOENT" });
-  process.send?.({ ok: true, documents: manifest.documents, versions: manifest.versions, bytes: manifest.bytes, ms, rssGrowth: peakRss - baseline.rss, heapGrowth: peakHeap - baseline.heapUsed });
+  process.send?.({ ok: true, documents: manifest.documents, spaces: manifest.spaces, bytes: manifest.bytes, ms, rssGrowth: peakRss - baseline.rss, heapGrowth: peakHeap - baseline.heapUsed });
 } catch (error) { process.send?.({ ok: false, error: String(error) }); process.exitCode = 1; }
 finally { clearInterval(timer); await manifest?.dispose(); await prisma.$disconnect(); }
