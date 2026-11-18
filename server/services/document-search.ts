@@ -78,15 +78,24 @@ export async function listDocuments(userId: string, input: DocumentListQuery, co
       if (!anchor.length) throw notFound();
       if (anchor[0].updatedAt.toISOString() !== new Date(cursor.at).toISOString()) throw new AppError(409, "DOCUMENT_CURSOR_CHANGED", "Sayfa sınırındaki belge değişti. İlk sayfadan başlayın.");
     }
-    const count = await tx.$queryRaw<Array<{ total: bigint }>>(Prisma.sql`SELECT count(*) AS total FROM ${from} WHERE ${where}`);
-    const total = Number(count[0].total);
+    // Evaluate policy and normalized filters once. Repeating the full scan for count
+    // and IDs can exceed the transaction budget on large filtered inventories.
+    const result = await tx.$queryRaw<Array<{ total: bigint; id: string | null; updatedAt: Date | null; mine: boolean | null }>>(Prisma.sql`
+      WITH matches AS MATERIALIZED (SELECT d."id", d."updatedAt" FROM ${from} WHERE ${where}),
+      totals AS (SELECT count(*) AS total FROM matches)
+      SELECT totals.total, d."id", d."updatedAt", (d."assigneeId" = ${userId}::uuid OR ${activeTaskSql(userId)}) AS mine
+      FROM totals LEFT JOIN LATERAL (
+        SELECT matches."id" FROM matches
+        ${cursor ? Prisma.sql`WHERE (matches."updatedAt", matches."id") < (${cursor.at}::timestamp, ${cursor.id}::uuid)` : Prisma.empty}
+        ORDER BY matches."updatedAt" DESC, matches."id" DESC LIMIT ${pageSize + 1}
+        ${cursor ? Prisma.empty : Prisma.sql`OFFSET ((LEAST(${query.page}::bigint, GREATEST(1, (totals.total + ${pageSize - 1}) / ${pageSize})) - 1) * ${pageSize})`}
+      ) selected ON TRUE LEFT JOIN "Document" d ON d."id" = selected."id"
+      ORDER BY d."updatedAt" DESC, d."id" DESC
+    `);
+    const total = Number(result[0].total);
     const pages = Math.max(1, Math.ceil(total / pageSize));
     const page = cursor ? query.page : Math.min(query.page, pages);
-    const ids = await tx.$queryRaw<Array<{ id: string; updatedAt: Date; mine: boolean }>>(Prisma.sql`
-      SELECT d."id", d."updatedAt", (d."assigneeId" = ${userId}::uuid OR ${activeTaskSql(userId)}) AS mine FROM ${from} WHERE ${where}
-      ${cursor ? Prisma.sql`AND (d."updatedAt", d."id") < (${cursor.at}::timestamp, ${cursor.id}::uuid)` : Prisma.empty}
-      ORDER BY d."updatedAt" DESC, d."id" DESC LIMIT ${pageSize + 1} ${cursor ? Prisma.empty : Prisma.sql`OFFSET ${(page - 1) * pageSize}`}
-    `);
+    const ids = result.flatMap((row) => row.id === null ? [] : [{ id: row.id, updatedAt: row.updatedAt!, mine: Boolean(row.mine) }]);
     const selected = ids.slice(0, pageSize);
     const rows = selected.length ? await tx.document.findMany({ where: { id: { in: selected.map((row) => row.id) } }, include: {
       currentVersion: { select: { id: true, filename: true, mime: true, size: true, pageCount: true, processing: true, error: true, malwareScan: true, scanEngine: true } },

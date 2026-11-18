@@ -102,7 +102,9 @@ test("SQL visibility matches the central policy across scopes, legacy bits, clea
   const deleted = await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`SELECT d."id" FROM ${documentAccessFrom(viewer.id)} WHERE ${documentVisibilitySql(base, now)} AND d."id" = ${rows[0].id}::uuid`);
   assert.deepEqual(deleted, [], "Soft-deleted documents remain hidden despite active direct grants.");
   await prisma.sharedSpace.update({ where: { id: spaces.at(-1)!.id }, data: { deletedAt: now } });
-  assert.equal((await listDocuments(viewer.id, { page: 1, space: spaces.at(-1)!.id }, { NODE_ENV: "test" })).total, 0, "Deleted spaces remain hidden from their owner.");
+  const empty = await listDocuments(viewer.id, { page: 9999, space: spaces.at(-1)!.id }, { NODE_ENV: "test" });
+  assert.deepEqual({ total: empty.total, page: empty.page, pages: empty.pages, documents: empty.documents, nextCursor: empty.nextCursor },
+    { total: 0, page: 1, pages: 1, documents: [], nextCursor: null }, "Deleted spaces remain hidden and empty legacy pages clamp to one.");
   await prisma.sharedSpace.update({ where: { id: spaces.at(-1)!.id }, data: { deletedAt: null } });
   await prisma.sharedSpace.updateMany({ where: { id: { in: spaces.map((s) => s.id) } }, data: { provisioningStatus: "PROVISIONING" } });
   assert.equal((await listDocuments(viewer.id, { page: 1, space: spaces.at(-1)!.id }, { NODE_ENV: "test" })).total, 0, "Provisioning spaces must not leak even to their owner.");
@@ -154,6 +156,8 @@ test("100k documents: exact authorized counts, indexed literal search, current t
   const next = await listDocuments(owner.id, { page: 2, space: visible.id, after: first.nextCursor }, { NODE_ENV: "test" });
   assert.equal(next.documents.length, 30);
   assert.ok(next.documents.every((row) => !first.documents.some((previous) => previous.id === row.id)));
+  const lastPage = await listDocuments(owner.id, { page: 9999, space: visible.id }, { NODE_ENV: "test" });
+  assert.equal(lastPage.page, Math.ceil(50000 / 30)); assert.equal(lastPage.documents.length, 20); assert.equal(lastPage.nextCursor, null);
   await assert.rejects(listDocuments(other.id, { page: 2, space: visible.id, after: first.nextCursor }, { NODE_ENV: "test" }), /Sayfa|cursor/i);
   await assert.rejects(listDocuments(owner.id, { page: 2, space: visible.id, q: "different", after: first.nextCursor }, { NODE_ENV: "test" }), /Sayfa|cursor/i);
   const anchor = first.documents.at(-1)!;
