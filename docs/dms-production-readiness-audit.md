@@ -8,7 +8,13 @@
 >
 > Başlangıç kararı: **Production-ready değil**
 
-## 18 Kasım 2026 — PDF envanter yayını ve süreli risk kabulü
+## 18 Kasım 2026 16:58 — Favicon yayını ve yerel temizlik
+
+Sıla branch'inin Buray favicon değişikliği `154aba0` ile main'e merge edilip aynı gün 16:58 Europe/Istanbul'da canlıya alındı. Backend, schema, dependency ve runtime betikleri önceki doğrulanmış `f2e9ff2` ile aynıdır. Yerel lint/TypeScript/build/SSR ve production portal/CSP, Linux native build/SSR/favicon kontrolleri ve canlı tarayıcıda PNG SHA-256 eşleşmesi geçti. Bu asset değişikliğinde önceki bütün entegrasyon matrisi yeniden çalıştırılmadı. Üç servis online ve sıfır restart; 60 tablonun, 48 ledger kaydının ve yönetici politikalarının hash'leri korundu. Migration uygulanmadı, environment byte düzeyinde aynı kaldı.
+
+Audit aynı tek duyurudan kaynaklanan 17 high kayıt gösterir; mevcut 14 günlük kullanıcı kabulünün sonu **2 Aralık 2026 16:08:47 Europe/Istanbul** olarak korunur. Main'de olduğu ve kaynak değişikliği bulunmadığı doğrulanan tek ek worktree, geçici branch, kullanılmayan üç sentetik veritabanı ve doğrulanmış eski kaynak/transfer arşivleri temizlendi; yaklaşık 3,9 GB geçici dosya/dizin büyüklüğü kaldırıldı. Aktif yerel geliştirme verisi ve bağımlılıklar korundu. Ayrıntılar [güncel yayın kaydındadır](production.md#güncel-yayın--18-kasım-2026).
+
+## 18 Kasım 2026 16:11 — PDF envanter yayını ve süreli risk kabulü
 
 Sıla geliştirmeleri ve düzeltmeler `f2e9ff2` ile main'e birleştirilip GitHub'a gönderildi. PDF envanterin uzun hazırlayan adı, sınırlandırılmış yazı ölçümleri ve filtreli belge sayımı/sayfalaması düzeltildi. Linux Node 22.23.2 üzerinde 187 unit, lint, TypeScript, native build ve SSR; yerelde 72 integration ve 40 farklı tarayıcı senaryosu geçti. Son PDF kaynağı için dokuz ilgili integration senaryosu ayrıca başarılıdır. Gerçek Nextcloud/ClamAV kabulünde yalnız yeni sentetik dosyalar kullanıldı ve temizlendi; canlı uygulama veritabanına yazılmadı.
 
