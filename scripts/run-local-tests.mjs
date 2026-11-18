@@ -12,7 +12,11 @@ const echo = args.includes("--echo");
 const reset = !args.includes("--keep");
 
 const serverProcessing = args.includes("--server-processing");
-const stack = await startStack({ web: !skipE2E, reset, echo, dmsWorker: serverProcessing });
+// Browser scenarios retain independent spaces until the suite ends; allow room for those fixtures.
+const browserSpaceLimit = Number(process.env.MAX_SHARED_SPACES_PER_USER ?? 100);
+let stack = await startStack({ web: !skipE2E, reset, echo, dmsWorker: serverProcessing,
+  ...(skipIntegration && !skipE2E ? { maxSharedSpacesPerUser: browserSpaceLimit } : {}),
+});
 let failed = false;
 try {
   if (!skipIntegration) {
@@ -20,6 +24,12 @@ try {
     await runStep("integration", [cli.tsx, "--test", "--test-concurrency=1", ...integrationTestFiles()], stack.env, { echo: true });
   }
   if (!skipE2E) {
+    // Integration fixtures can exhaust per-user space limits or change settings.
+    // Each default test phase gets its own clean state; --keep still preserves data.
+    if (!skipIntegration && reset) {
+      await stack.stop();
+      stack = await startStack({ web: true, reset: true, echo, dmsWorker: serverProcessing, maxSharedSpacesPerUser: browserSpaceLimit });
+    }
     console.log("[test] E2E testleri çalışıyor");
     await runStep("e2e", [cli.playwright, "test", ...(serverProcessing ? ["tests/e2e/server-worker.spec.ts", "tests/e2e/document-notifications.spec.ts"] : []), ...args.filter((argument) => argument.startsWith("--grep") || argument.startsWith("tests/e2e"))], {
       ...stack.env,

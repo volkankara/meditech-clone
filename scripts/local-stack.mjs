@@ -92,6 +92,7 @@ export function stackEnvironment(options = {}) {
     RATE_LIMIT_GLOBAL_MAX: "5000",
     RATE_LIMIT_LOGIN_MAX: "1000",
     RATE_LIMIT_DOCUMENT_UPLOAD_MAX: "1000",
+    ...(options.maxSharedSpacesPerUser === undefined ? {} : { MAX_SHARED_SPACES_PER_USER: String(options.maxSharedSpacesPerUser) }),
     WRANGLER_LOG_PATH: ".wrangler/wrangler.log",
     WRANGLER_SEND_METRICS: "false",
   };
