@@ -42,6 +42,24 @@ export const inventoryRowsPerPage = Math.floor((footerTop - 12 - (tableTop + hea
 const drawable = /[\u0020-\u007e\u00a1-\u00ac\u00ae-\u00b4\u00b6-\u017f\u0192\u01fa-\u01ff\u0218-\u021b\u02c6\u02c7\u02c9\u02d8-\u02dd\u0384-\u038a\u038c\u038e-\u03a1\u03a3-\u03ce\u0400-\u045f\u0472\u0473\u0490\u0491\u1e80-\u1e85\u1ef2\u1ef3\u2010\u2011\u2013-\u2015\u2017-\u201e\u2020-\u2022\u2026\u2030\u2032\u2033\u2039\u203a\u203c\u203e\u2044\u20a3\u20a4\u20a7\u20ac\u2105\u2113\u2116\u2122\u212e\u2190-\u2195\u21a8\u2202\u2206\u220f\u2211\u2212\u221a\u221e\u221f\u2229\u222b\u2248\u2260\u2261\u2264\u2265]/u;
 const clean = (value: string) => Array.from(value.replace(/[\p{Cc}\s]+/gu, " ").replaceAll("₺", "TL").trim(), (character) => drawable.test(character) ? character : "?").join("");
 const dash = "—";
+const glyphWidths = new Map<string, Map<string, number>>();
+// Kerning is disabled for this fixed-width table, so glyph advances can be
+// reused instead of asking the native engine to measure each complete cell.
+function textWidth(context: PdfContext, text: string) {
+  const font = context.font;
+  let widths = glyphWidths.get(font);
+  if (!widths) {
+    if (glyphWidths.size >= 64) glyphWidths.clear();
+    glyphWidths.set(font, widths = new Map());
+  }
+  let width = 0;
+  for (const character of text) {
+    let advance = widths.get(character);
+    if (advance === undefined) { advance = context.measureText(character).width; widths.set(character, advance); }
+    width += advance;
+  }
+  return width;
+}
 function formatDay(value: string) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
   return match ? `${match[3]}.${match[2]}.${match[1]}` : clean(value) || dash;
@@ -52,12 +70,12 @@ function formatMoment(value: Date) {
   return `${parts.day}.${parts.month}.${parts.year} ${parts.hour}:${parts.minute}`;
 }
 /** Hücreye sığmayan metni ikili aramayla kısaltır; 50k satırda karakter karakter ölçmekten kaçınır. */
-function fit(context: PdfContext, text: string, width: number) {
-  if (context.measureText(text).width <= width) return text;
+function fit(context: PdfContext, text: string, width: number, measured = textWidth(context, text)) {
+  if (measured <= width) return text;
   let low = 0; let high = text.length;
   while (low < high) {
     const middle = Math.ceil((low + high) / 2);
-    if (context.measureText(`${text.slice(0, middle).trimEnd()}…`).width <= width) low = middle; else high = middle - 1;
+    if (textWidth(context, `${text.slice(0, middle).trimEnd()}…`) <= width) low = middle; else high = middle - 1;
   }
   return `${text.slice(0, low).trimEnd()}…`;
 }
@@ -69,14 +87,18 @@ export function createInventoryPdf(meta: { exportedAt: Date; exporterName: strin
   const subtitlePrefix = `Oluşturulma: ${formatMoment(meta.exportedAt)} (İstanbul) · Hazırlayan: `;
   const exporterName = clean(meta.exporterName) || dash;
   const subtitleSuffix = ` · Toplam ${meta.total} belge`;
+  // Cache only a bounded set of fitted cells within this export. Repeated labels
+  // otherwise trigger hundreds of thousands of native font measurements.
+  const fittedCells = columns.map(() => new Map<string, { text: string; fontSize: number }>());
   let context: PdfContext; let pageNumber = 0; let rowsOnPage = 0; let added = 0;
 
   const openPage = () => {
     context = document.beginPage(page.width, page.height); pageNumber++; rowsOnPage = 0;
     context.textBaseline = "middle";
+    context.fontKerning = "none";
     context.fillStyle = colors.ink; context.font = `18px ${bold}`; context.fillText("Buray Belge Envanteri", page.margin, 48);
     context.fillStyle = colors.muted; context.font = `9px ${regular}`;
-    const nameWidth = page.width - page.margin * 2 - context.measureText(subtitlePrefix + subtitleSuffix).width;
+    const nameWidth = page.width - page.margin * 2 - textWidth(context, subtitlePrefix + subtitleSuffix);
     context.fillText(subtitlePrefix + fit(context, exporterName, nameWidth) + subtitleSuffix, page.margin, 70);
     context.fillStyle = colors.header; context.fillRect(page.margin, tableTop, page.width - page.margin * 2, headerHeight);
     context.fillStyle = colors.headerText; context.font = `8.5px ${bold}`;
@@ -84,8 +106,9 @@ export function createInventoryPdf(meta: { exportedAt: Date; exporterName: strin
     for (const column of columns) { context.fillText(fit(context, column.title, column.width - padding * 2), x + padding, tableTop + headerHeight / 2); x += column.width; }
     context.fillStyle = colors.muted; context.font = `8px ${regular}`;
     const footer = `Sayfa ${pageNumber} / ${pageCount}`;
-    context.fillText(footer, page.width - page.margin - context.measureText(footer).width, footerTop + 12);
+    context.fillText(footer, page.width - page.margin - textWidth(context, footer), footerTop + 12);
     context.fillText("Buray File Hub · Yalnız hazırlayanın görme yetkisi olan belgeleri içerir.", page.margin, footerTop + 12);
+    context.font = `8.5px ${regular}`;
   };
   openPage();
 
@@ -102,16 +125,24 @@ export function createInventoryPdf(meta: { exportedAt: Date; exporterName: strin
         documentStatusLabels[row.status] ?? row.status, confidentialityLabels[row.confidentiality] ?? row.confidentiality,
         formatDay(row.documentDate), formatDay(row.expiry), row.versionSequence === null ? dash : `v${row.versionSequence}`,
       ];
-      context.fillStyle = colors.ink; context.font = `8.5px ${regular}`;
+      context.fillStyle = colors.ink;
       let x = page.margin;
       cells.forEach((cell, index) => {
         const width = columns[index].width - padding * 2;
         // Belge numarası envanterin anahtarıdır: kesmeden önce yazıyı 6 pt'ye kadar küçült.
         // Metin genişliği punto ile doğrusal ölçeklenir: tek ölçümle sığan puntoyu bul.
-        const measured = index === 1 ? context.measureText(cell).width : 0;
-        if (measured > width) context.font = `${Math.max(6, Math.floor((8.5 * width / measured) * 10) / 10)}px ${regular}`;
-        context.fillText(fit(context, cell, width), x + padding, top + rowHeight / 2); x += columns[index].width;
-        context.font = `8.5px ${regular}`;
+        const cache = fittedCells[index];
+        let fitted = cache.get(cell);
+        if (!fitted) {
+          const measured = textWidth(context, cell);
+          const fontSize = index === 1 && measured > width ? Math.max(6, Math.floor((8.5 * width / measured) * 10) / 10) : 8.5;
+          if (fontSize !== 8.5) context.font = `${fontSize}px ${regular}`;
+          fitted = { text: fit(context, cell, width, measured * fontSize / 8.5), fontSize };
+          if (cache.size >= 256) cache.clear();
+          cache.set(cell, fitted);
+        } else if (fitted.fontSize !== 8.5) context.font = `${fitted.fontSize}px ${regular}`;
+        context.fillText(fitted.text, x + padding, top + rowHeight / 2); x += columns[index].width;
+        if (fitted.fontSize !== 8.5) context.font = `8.5px ${regular}`;
       });
     },
     finish(): Buffer {

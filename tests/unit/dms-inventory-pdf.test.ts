@@ -45,8 +45,22 @@ test("uzun ve boşluksuz metin hücrede kısaltılır, satır sonları düzleşt
 
 test("belge numarası kısaltılmadan önce küçültülerek sığdırılır", async () => {
   const number = "KLT-PRS-2026-BURAY-000123";
-  const { text } = await pdfText(render(1, [row({ number })]));
-  assert.ok(text.includes(number), text);
+  const { text } = await pdfText(render(3, [row({ number }), row({ number }), row({ number: "KISA-1" })]));
+  assert.equal(text.split(number).length - 1, 2, text);
+  assert.ok(text.includes("KISA-1"), text);
+});
+
+test("ölçüm önbelleği Türkçe ve ligatür içeren uzun başlığı hücre içinde tutar", async () => {
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const task = pdfjs.getDocument({ data: new Uint8Array(render(1, [row({ title: "AV To fi Ğğ Çç Öö Şş Üü İı ".repeat(20) })])), verbosity: 0 });
+  try {
+    const document = await task.promise;
+    const content = await (await document.getPage(1)).getTextContent();
+    const title = content.items.find((item) => "str" in item && item.str.startsWith("AV To"));
+    assert.ok(title && "str" in title);
+    assert.ok(title.str.endsWith("…"), title.str);
+    assert.ok(title.transform[4] + title.width <= 334.5, "Truncated title must stay inside its column.");
+  } finally { await task.destroy(); }
 });
 
 test("fontun çizemediği karakterler sessizce kaybolmaz, görünür ? işaretine dönüşür", async () => {
