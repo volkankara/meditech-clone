@@ -92,7 +92,7 @@ add('Belge arama ve gelişmiş filtreler','Arama yalnız erişebildiğiniz kayı
 ('Gizlilik filtresi','İsteğe bağlı','Seçili seviyeyi arar; olmayan yetkiyi vermez.'),
 ('Türe bağlı ek alan filtreleri','Koşullu','Önce belge türünü seçin. Değerler ilgili şema üzerinde tam eşleşme içindir. Örnek Hat kesimi A ile Hat A farklı olabilir.')],
 'Boş filtre değeri “boş alanlı bütün belgeleri bul” demek değildir; o koşulu uygulamaz. Gelişmiş filtreleri temizlemek diğer görünüm ve temel filtrelerin tümünü kaldırmayabilir.',
-'Gelişmiş alanlardan sonra Filtreleri uygula kullanın. Sonuç azsa önce bir filtreyi kaldırın. Envanteri indir JSON belge envanteridir; dosyaların toplu PDF veya ZIP indirilmesi değildir.')
+'Gelişmiş alanlardan sonra Filtreleri uygula kullanın. Sonuç azsa önce bir filtreyi kaldırın. Envanteri indir görebildiğiniz belgelerin listesini PDF tablo olarak verir; dosyaların toplu indirilmesi veya ZIP değildir.')
 
 add('Karar gerekçesi yeni sürüm ve görev','Belge üstündeki eylemler yalnız izin ve durum uygunken görünür.',[
 ('Karar / değişiklik gerekçesi','İşleme bağlı','İade, ret ve iptal için boş bırakmayın; en çok 1000 karakter. Örnek: Ölçüm tarihi dosyada eksik; ikinci sayfaya eklenmeli. Revizyon gerekçesini isteğe bağlı olsa da anlamlı yazın.'),

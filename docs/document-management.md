@@ -6,7 +6,7 @@ Belge Merkezi, "Buray Belge Merkezi" pilotunun (buray-dms) File Hub mimarisine t
 
 ### 16 Kasım 2026 — Yerel kod incelemesi düzeltmeleri
 
-- Geçmiş sürümler için `document.view_history` dosya/metin indirme, detay metadata'sı, sabitlenmiş şablon, JSON envanter ve ZIP kontrollerinde uygulanır. Yalnız güncel belgeye erişimi olan kullanıcı eski sürüm bilgilerini alamaz; envanter hazırlanırken geçmiş izni geri alınırsa indirme başlamadan yeniden hazırlama istenir.
+- Geçmiş sürümler için `document.view_history` dosya/metin indirme, detay metadata'sı, sabitlenmiş şablon, envanter özeti ve ZIP kontrollerinde uygulanır. Yalnız güncel belgeye erişimi olan kullanıcı eski sürüm bilgilerini alamaz; envanter hazırlanırken geçmiş izni geri alınırsa indirme başlamadan yeniden hazırlama istenir.
 - Sanal klasör güncelleme/silme ve audit aynı transaction'a alındı. Görev işlemleri hem istemci revizyonunu hem yetki değerlendirmesinde okunan belge revizyonunu kilitlenen kayıtla eşleştirir.
 - Şablon üretimi `DocumentGenerationRequest` rezervasyonu kullanır: numara ve normalize edilmiş metadata aynı istek için sabit kalır, dosya taraması/Nextcloud yazımı açık SQL transaction'ı tutmaz. Başarısız üretimde tahsis saklanır ve aynı istekte yeniden kullanılır; başka belgeye verilmez. Önizleme numara tahsis etmez. Normal yüklemenin son transaction içinde numara tahsis etme davranışı korunur.
 - Üretim/önizleme mevcut yükleme kapasitesi kuyruğunu paylaşır. Üretilen DOCX, kaydedilen normalize edilmiş metadata ile aynı değerleri kullanır.
@@ -29,7 +29,7 @@ Belge Merkezi, "Buray Belge Merkezi" pilotunun (buray-dms) File Hub mimarisine t
 - Otomatik belge bilgisi önerisi: geliştirme legacy modunda yükleme penceresi ilk 3 sayfayı tarayıcıda okuyup `POST /api/dms/suggestions` ile kural tabanlı çıkarıma gönderir; bu yükleme öncesi yol production'da kapalıdır. Başlık, tür, numara, proje, firma, tarihler ve gizlilik önerileri yalnız boş veya varsayılan alanları doldurur; kullanıcı girdileri korunur. Öneriler doğruluk garantisi taşımaz. Sunucu modunda Belge Kabul sınıflandırması tarama ve metin çıkarımından sonra yapılır. Belge detayındaki "Metinden öner" temiz sürümün kayıtlı sayfa metnini kullanır (başlık değiştirilmez).
 - Arama: belge üstverisi ve güncel sürüm sayfa metni üzerinde Türkçe duyarlı normalize edilmiş alt dize araması; sonuçlar yalnız erişilebilir alanlarla sınırlıdır ve eşleşen sayfa/özet döner.
 - İş akışı ve yetkilendirme: birimli (departman) alanlarda belge türüne göre tanımlı adımlar (`DRAFT → REVIEW → CONTROL_PENDING → APPROVAL_PENDING → APPROVED`, iade `RETURNED`, ret `REJECTED`, revizyon `IN_REVISION`, iptal `CANCELLED`, arşiv `ARCHIVED`); birimsiz alanlarda tek adımlı `DRAFT → APPROVAL_PENDING → APPROVED | REJECTED | RETURNED`. Kararlar sürüme bağlanır (`DocumentDecision`) ve rol, sürüm, durum geçişi, gerekçe ve vekalet bilgisiyle denetim izine yazılır. Onaylı sürüm değiştirilemez; değişiklik revizyonla yeni sürüm açar. Erişim rol + birim + gizlilik seviyesi + durum + iş akışı görevi + sahiplik ile verilir; ayrıntılar [authorization.md](authorization.md). Saklama kilidi (`hold`) yalnız alan sahibince değiştirilir; kalıcı silme yoktur (taslaklar yumuşak silinir, diğerleri iptal edilir).
-- Kayıt arşivi, iş kuyruğu, belge etkinliği ve JSON envanter dışa aktarma (`GET /api/dms/export`, depolama yolları hariç).
+- Kayıt arşivi, iş kuyruğu, belge etkinliği ve PDF envanter dışa aktarma (`GET /api/dms/export`; yalnız belge listesi, depolama yolları ve kimlikler hariç).
 - Belge ilişkileri: içerir, atıfta bulunur, yerine geçer ve çift yönlü ilgili-belge bağları; iki uç yetkisi, döngü/duplicate koruması, gizli hedef süzme ve saklanan kaldırma geçmişi. İlişkiler sürüm içeriğinden bağımsızdır; kullanım [geliştirme belgesinde](development.md#belge-ilişkileri) açıklanır.
 - Opsiyonel AI sözleşme incelemesi: varsayılan kapalıdır; ayrı açık profil kabulü gerekir. OpenAI Responses API, katı JSON şeması, `store:false`; alıntılar kaynak sayfa metniyle birebir/tekil doğrulanır; seçilen değişikliklerden düz Word taslağı üretilir.
 - Belge kabul: departman ortak alanları + belge kabul alanı, kural tabanlı sınıflandırma, koşullu otomatik/elle yönlendirme ve kişisel alanlar. Gmail ek alımı ayrı, varsayılan kapalı bir entegrasyondur.
@@ -100,7 +100,7 @@ Aşağıdaki belge uçları `/api/dms` altındadır, oturum ve (değiştirici is
 | `GET /settings` | Tür listesi, dosya sınırı, kabul edilen uzantılar, sözleşme/Gmail yapılandırma durumu |
 | `GET /document-types` · `GET /document-codes` | Etkin tür/alan ve kod şeması katalogları |
 | `GET /documents?space&status&type&q&page` · `POST /documents` (multipart: `spaceId`, `metadata`, `file`, `uploadId?`) | Liste/arama ve yeni belge |
-| `GET /stats` · `GET /jobs` · `GET /export` | İstatistik, bekleyen işler, JSON envanter |
+| `GET /stats` · `GET /jobs` · `GET /export` | İstatistik, bekleyen işler, PDF envanter |
 | `GET /documents/:id` · `/pages?version` · `/file?version&disposition` · `/suggestions` · `/activity` | Detay, sayfa metni, dosya, kayıtlı metinden belge bilgisi önerisi, belge etkinliği |
 | `POST /suggestions` | `{ filename, pages[] }` (en fazla 10 sayfa) → alan önerileri ve gerekçeleri; içerik saklanmaz |
 | `POST /documents/:id/processing` | `{ versionId, pages[], processor }` veya `{ versionId, error }` |

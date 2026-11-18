@@ -17,7 +17,7 @@ Mevcut dosya portalı ve yerelde geliştirilen belge yönetimi şunları içerir
 - Responsive portal, giriş, rol bazlı ortak alan detay merkezi ve yönetim ekranları
 - Sahip kontrollü üyelik/izin yönetimi, alan ayarları, sahiplik devri ve denetim zaman çizelgesi
 - Sistem yöneticisi kullanıcı yaşam döngüsü, güvenli parola sıfırlama ve kalıcı sistem politikaları
-- Belge Merkezi: yönetilebilir belge türleri ve dinamik alanlar, ana kod–alt kod, belge ilişkileri, SHA-256 doğrulama, sürüm/revizyon geçmişi, metin çıkarımı, yetkili içerik araması, onay iş akışı, kayıt arşivi ve sınırlandırılmış JSON envanter
+- Belge Merkezi: yönetilebilir belge türleri ve dinamik alanlar, ana kod–alt kod, belge ilişkileri, SHA-256 doğrulama, sürüm/revizyon geçmişi, metin çıkarımı, yetkili içerik araması, onay iş akışı, kayıt arşivi ve okunabilir PDF belge envanteri
 - Türe özel ortak alan görünürlüğü/zorunluluğu, ayrı dış evrak numarası ve kurum bilgisi; sürümlenen DOCX şablon kütüphanesi, alan eşleştirme, numara tüketmeyen önizleme ve mevcut kayıt/onay akışına bağlı şablondan belge oluşturma. Kullanım ve migration bilgisi [Belge Merkezi belgesindedir](docs/document-management.md).
 - ERP firma/müşteri/tedarikçi seçimi ve sürümde korunan firma bilgileri; kişi ve departmanlara ALL/ANY çoklu görev atama; kişisel/ortak filtre tabanlı sanal klasörler; yükleme formunda güvenli sunucu taraması sonrası otomatik bilgi önerileri. ERP dizini ayrı sunucu ayarı ve salt okunur hesap gerektirir.
 - Sunucu işleme kuyruğu: kalıcı işler, süre sınırı, lease/yeniden deneme, karantina ve zararlı yazılım taraması; Türkçe/İngilizce OCR. Tarayıcıda işleme yalnız geliştirme profili içindir; production temizliği güvenilir sunucu taramasıyla doğrulanır

@@ -49,7 +49,7 @@ Portal `SharedSpace.nextcloudFolderId` alanında yalnızca Nextcloud referansın
 - `VIEW`, `DOWNLOAD`, `UPLOAD`, `EDIT`, `DELETE`, `SHARE`, `APPROVE` ayrı bitlerdir. Arayüz rolleri bu bitlerin adlandırılmış paketleridir; `APPROVE` Belge Merkezi onay kararları içindir ve `REVIEWER` ile `MANAGER` rollerinde bulunur.
 - Sistem yöneticisi ayrı `SYSTEM_ADMIN` rolüdür ve ortak alan içerik erişimi sağlamaz. İçerik erişimi sahiplik, şirket görünürlüğü veya üyelikten türetilir.
 - Açıkça yetkilendirilmiş `fyodor.dostoyevski`, `bugra.korucu`, `volkankara` ve `sila.cakmak` hesapları için eski FileHub ortak alan yönetiminde sanal sahiplik istisnası vardır. Bu istisna DMS politika motoruna aktarılmaz. Kullanıcının istediği ActivityLog muafiyeti aynı hesap adlarına bağlıdır; sürüm, karar, numara ve teknik depolama kanıtları bu muafiyetin dışında kalır.
-- Güncel belgeyi görmek veya indirmek geçmiş sürüme erişim vermez. Geçmiş dosya, metin, sürüm metadata'sı ve eski sürüme sabitlenmiş şablonlar `document.view_history` ister. JSON envanter yalnız yetkili sürümleri içerir; ZIP yayın/indirme kontrolü de bu sınırı uygular.
+- Güncel belgeyi görmek veya indirmek geçmiş sürüme erişim vermez. Geçmiş dosya, metin, sürüm metadata'sı ve eski sürüme sabitlenmiş şablonlar `document.view_history` ister. PDF envanter yalnız görülebilen belgelerin güncel sürüm numarasını içerir, sürüm geçmişi vermez; ZIP yayın/indirme kontrolü de bu sınırı uygular.
 
 ## Upload mimarisi
 
