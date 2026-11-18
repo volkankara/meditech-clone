@@ -4,7 +4,7 @@
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const Module = require("node:module");
 const load = Module._load;
-const blocked = new Set(["braces", "micromatch", "fast-glob", "vite-plugin-commonjs", "vite-plugin-dynamic-import", "@next/eslint-plugin-next"]);
+const blocked = new Set(["braces", "picomatch", "micromatch", "fast-glob", "vite-plugin-commonjs", "vite-plugin-dynamic-import", "@next/eslint-plugin-next"]);
 Module._load = function (specifier, ...args) {
   if (typeof specifier === "string") {
     const normalized = specifier.replaceAll("\\", "/");
