@@ -1,0 +1,20 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1796203209301,
+      "tag": "0000_portal",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796207713722,
+      "tag": "0001_hr_document_registers",
+      "breakpoints": true
+    }
+  ]
+}

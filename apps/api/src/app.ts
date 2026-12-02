@@ -1,0 +1,114 @@
+import express from 'express';
+import helmet from 'helmet';
+import { randomUUID } from 'node:crypto';
+import { resolve, join } from 'node:path';
+import type { Actor } from '@portal/contracts';
+import type { Database } from './shared/db';
+import { activeUser, ensure, errorHandler } from './shared/http';
+import { resolveActor } from './shared/auth/service';
+import { authRoutes } from './shared/auth/routes';
+import { hrRoutes } from './modules/hr/routes';
+import { documentRoutes } from './modules/documents/routes';
+import { workspaceRoutes } from './modules/workspace/routes';
+
+declare global {
+  namespace Express {
+    interface Locals {
+      actor?: Actor;
+      requestId: string;
+    }
+  }
+}
+export function createApp(
+  db: Database,
+  options: { origin: string; demo?: boolean; secure?: boolean; dev?: boolean },
+) {
+  const app = express();
+  const origin = new URL(options.origin);
+  if (options.demo)
+    ensure(
+      ['localhost', '127.0.0.1'].includes(origin.hostname) && !options.secure,
+      500,
+      'Örnek alan yalnızca yerel erişime açıktır.',
+    );
+  app.disable('x-powered-by');
+  app.use(
+    helmet({
+      contentSecurityPolicy: options.dev
+        ? false
+        : {
+            directives: {
+              'script-src': ["'self'"],
+              'font-src': ["'self'"],
+              'style-src': ["'self'", "'unsafe-inline'"],
+              'img-src': ["'self'", 'data:'],
+              'upgrade-insecure-requests': options.secure ? [] : null,
+            },
+          },
+      strictTransportSecurity: options.secure ? undefined : false,
+    }),
+  );
+  app.use('/api', (req, res, next) => {
+    res.locals.requestId = randomUUID();
+    res.setHeader('X-Request-Id', res.locals.requestId);
+    res.setHeader('Cache-Control', 'no-store');
+    if (options.demo)
+      ensure(
+        req.hostname === '127.0.0.1' || req.hostname === 'localhost',
+        403,
+        'Yerel erişim gereklidir.',
+      );
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      const allowed =
+        req.headers.origin === origin.origin ||
+        (options.demo && req.headers.origin === origin.origin.replace('127.0.0.1', 'localhost'));
+      ensure(!req.headers.origin || allowed, 403, 'İsteğin kaynağı doğrulanamadı.');
+      ensure(req.is('application/json'), 415, 'İstek JSON biçiminde olmalıdır.');
+    }
+    next();
+  });
+  app.get('/api/health', async (_req, res) => {
+    const { sql } = await import('drizzle-orm');
+    await db.execute(sql`select 1`);
+    res.json({ status: 'ok' });
+  });
+  app.use('/api', async (req, res, next) => {
+    res.locals.actor = await resolveActor(db, req);
+    next();
+  });
+  app.use(
+    '/api/auth',
+    express.json({ limit: '16kb' }),
+    authRoutes(db, options.demo === true, options.secure === true),
+  );
+  app.use('/api', (_req, res, next) => {
+    activeUser(res);
+    next();
+  });
+  app.use('/api/documents', express.json({ limit: '7mb' }), documentRoutes(db));
+  app.use('/api/hr', express.json({ limit: '32kb' }), hrRoutes(db));
+  app.use('/api', workspaceRoutes(db));
+  app.use('/api', (_req, res) => res.status(404).json({ message: 'Uç nokta bulunamadı.' }));
+  app.use(errorHandler);
+  return app;
+}
+export function serveWeb(app: express.Express) {
+  const dir = resolve('dist/web');
+  app.use(
+    express.static(dir, {
+      index: false,
+      setHeaders(res, file) {
+        if (file.includes('assets'))
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      },
+    }),
+  );
+  app.get('/{*route}', (req, res) => {
+    if (!req.accepts('html') || req.path.startsWith('/assets/')) {
+      res.sendStatus(404);
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(join(dir, 'index.html'));
+  });
+}
