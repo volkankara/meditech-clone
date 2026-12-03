@@ -168,6 +168,10 @@ enum IntakeSource {
 }
 
 model User {
+  reportedComplaints CustomerComplaint[] @relation("ComplaintReporter")
+  ownedComplaints    CustomerComplaint[] @relation("ComplaintOwner")
+  complaintTeam      ComplaintTeamMember[]
+  complaintEvents    ComplaintEvent[]
   auditFindings   InternalAuditFinding[] @relation("AuditFindingReporter")
   assignedAuditFindings InternalAuditFinding[] @relation("AuditFindingAssignee")
   auditPhotos AuditFindingPhoto[]
@@ -330,6 +334,7 @@ model StorageCommitReceipt {
 }
 
 model SharedSpace {
+  complaints            CustomerComplaint[]
   auditChecklists       AuditChecklist[]
   auditFindings         InternalAuditFinding[]
   qualityCases          QualityCase[]
@@ -686,6 +691,7 @@ model DocumentRelation {
 }
 
 model DocumentVersion {
+  complaintEvidence ComplaintEvent[]
   auditFindingPhotos AuditFindingPhoto[]
   id              String             @id @default(uuid()) @db.Uuid
   documentId      String             @db.Uuid
@@ -845,6 +851,60 @@ model AuditFindingPhoto {
   @@index([versionId])
 }
 
+model CustomerComplaint {
+  id             String   @id @default(uuid()) @db.Uuid
+  number         Int      @unique @default(autoincrement())
+  spaceId        String   @db.Uuid
+  company        String   @db.VarChar(250)
+  erpCompanyId   String?  @db.Uuid
+  erpSource      String?  @db.VarChar(10)
+  erpTenantId    String?  @db.Uuid
+  referenceKind  String   @db.VarChar(10)
+  reference      String   @db.VarChar(160)
+  channel        String   @db.VarChar(20)
+  title          String   @db.VarChar(200)
+  description    String   @db.VarChar(4000)
+  receivedOn     DateTime @db.Date
+  responseDueOn  DateTime @db.Date
+  reporterId     String   @db.Uuid
+  ownerId        String   @db.Uuid
+  createdAt      DateTime @default(now())
+  space          SharedSpace @relation(fields: [spaceId], references: [id], onDelete: Restrict)
+  reporter       User @relation("ComplaintReporter", fields: [reporterId], references: [id], onDelete: Restrict)
+  owner          User @relation("ComplaintOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  team           ComplaintTeamMember[]
+  events         ComplaintEvent[]
+  qualityCase    QualityCase?
+
+  @@unique([id, spaceId])
+  @@index([spaceId, number])
+  @@index([spaceId, responseDueOn])
+}
+
+model ComplaintTeamMember {
+  complaintId String @db.Uuid
+  userId      String @db.Uuid
+  complaint   CustomerComplaint @relation(fields: [complaintId], references: [id], onDelete: Restrict)
+  user        User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  @@id([complaintId, userId])
+}
+
+model ComplaintEvent {
+  id                String   @id @default(uuid()) @db.Uuid
+  complaintId       String   @db.Uuid
+  kind              String   @db.VarChar(12)
+  note              String   @db.VarChar(4000)
+  respondedOn       DateTime? @db.Date
+  evidenceVersionId String?  @db.Uuid
+  actorId           String   @db.Uuid
+  createdAt         DateTime @default(now())
+  complaint         CustomerComplaint @relation(fields: [complaintId], references: [id], onDelete: Restrict)
+  actor             User @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  evidenceVersion   DocumentVersion? @relation(fields: [evidenceVersionId], references: [id], onDelete: Restrict)
+  @@index([complaintId, kind, respondedOn])
+  @@index([complaintId, createdAt])
+}
+
 model QualityCase {
   id          String @id @default(uuid()) @db.Uuid
   number      Int @unique @default(autoincrement())
@@ -855,6 +915,8 @@ model QualityCase {
   source      String @db.VarChar(30)
   findingId   String? @db.Uuid
   finding     InternalAuditFinding? @relation(fields: [findingId, spaceId], references: [id, spaceId], onDelete: Restrict, onUpdate: NoAction)
+  complaintId String? @db.Uuid
+  complaint   CustomerComplaint? @relation(fields: [complaintId, spaceId], references: [id, spaceId], onDelete: Restrict, onUpdate: NoAction)
   ownerId     String @db.Uuid
   reporterId  String @db.Uuid
   dueAt       DateTime @db.Date
@@ -870,6 +932,7 @@ model QualityCase {
   actions     QualityAction[]
   events      QualityEvent[]
   @@unique([findingId, spaceId])
+  @@unique([complaintId, spaceId])
   @@index([spaceId, status, dueAt])
 }
 

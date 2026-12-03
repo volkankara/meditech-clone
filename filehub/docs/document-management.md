@@ -2,6 +2,12 @@
 
 ## Kalite Merkezi
 
+**Müşteri şikâyetleri.** **Kalite Merkezi → Müşteri şikâyetleri** bölümünde ortak alanı seçip **Yeni şikâyet** ile kayıt açın. Firma adını girin veya kurumunuzda ERP bağlantısı açıksa firmayı dizinden seçin. Proje veya ürün referansını, alım kanalını, alım ve son yanıt tarihlerini, sorumluyu ve varsa çözüm ekibini kaydedin. Sistem şikâyete bir takip numarası verir.
+
+Şikâyet sorumlusu, çözüm ekibi veya alan düzenleyicisi **Müşteri yanıtı ekle** ile müşteriye hangi gün ne iletildiğini kaydeder. Yanıtı kaydeden kullanıcı ve kayıt saati geçmişte görünür. **Yanıtı gecikenler**, Türkiye tarihine göre hedef günü geçmiş ve henüz yanıtı kaydedilmemiş şikâyetleri gösterir. İlk yanıt süresi, alım günü ile en erken müşteri yanıtı arasındaki takvim günü farkıdır. Sonraki yanıtlar da geçmişte saklanır.
+
+İlk yanıtı kaydettikten sonra **Doğrudan çöz** ile çözümü yazabilirsiniz. Düzeltici faaliyet gerekiyorsa alanda kayıt açma yetkisi olan bir ekip üyesi **Şikâyetten DÖF aç** ile sorumlu ve hedef tarihi belirler. Şikâyet ve DÖF birbirine bağlanır. DÖF süreci ilerledikçe şikâyet ekranında güncel durum görünür. Her iki sonuçtan sonra da takip notu, müşteri yanıtı veya yayımlanmış belge sürümü kanıt olarak eklenebilir. Müşteriye dönüş kaydı, ekibin kendi kanalından verdiği yanıtı belgeler.
+
 **Yıllık iç denetim planı.** Kalite Merkezi’nde **Yıllık iç denetim planı** bölümünü açıp alanı ve yılı seçin. Alan düzenleme yetkisiyle **Yeni soru listesi** üzerinden her soruyu ayrı satıra yazıp ilk sürümü yayımlayabilirsiniz. **Denetim planla** ile adı, kapsamı, tarihi, denetçiyi ve yayımlanmış listeyi seçin. Her denetim planlandığı gün seçilen sürümü kullanır. Listede **Yeni sürüm hazırla** ile değişiklik yayımlayabilir ve **Önceki sürüm** ile eski sorulara dönebilirsiniz.
 
 Denetim kaydını açın. Atanmış denetçi veya alanda düzenleme ve yükleme yetkisi olan kişi, ilgili sorudaki **Bulgu ekle** ile gözlemi, sorumluyu ve hedef tarihi kaydeder. Bulgu ekranında **Kanıt fotoğrafı** ile telefondan veya bilgisayardan bir görüntü seçip **Fotoğrafı bulguya ekle** düğmesini kullanabilirsiniz. Bu işlem alanda belge oluşturma ve dosyayı görüntüleme yetkisi gerektirir. Her fotoğraf Belge Merkezi’ndeki dosya sürümüne bağlanır. Denetim ekranında her bulgunun bağlı DÖF’ünü, durumunu ve son işlemini görebilirsiniz.
@@ -18,7 +24,7 @@ Bulgu ekranında DÖF’ün güncel durumunu ve kayda giden bağlantıyı görü
 
 **Kapanış.** Tüm aksiyonlar tamamlandığında kayıt etkinlik kontrolüne gönderilir. Alanın onay yetkisini taşıyan, kayıt veya aksiyon sorumluluğu üstlenmemiş bir kişi değerlendirmesini yazar. Aksiyonu düzeltmeye iade edebilir veya kaydı kapatabilir. İade öncesindeki sonuç ve kanıtlar işlem geçmişinde saklanır. Belge kanıtları görüntülenirken güncel belge erişimi denetlenir.
 
-Yeni sürüme geçişte `prisma migrate deploy` ve `prisma generate` gerekir. Mevcut belge dağıtıma ilk kez alındığında teyitler o tarihten başlayarak toplanır. `npm run test:quality` komutu geçici PostgreSQL ve Nextcloud test çifti kullanır. Önce şema geçişlerinde eski kayıtları karşılaştırır. Ardından kontrollü dağıtımı, denetim planını, soru listesi sürümlerini, mobil tarayıcıda fotoğraf eklemeyi ve DÖF kapanışını sınar.
+Yeni sürüme geçişte `prisma migrate deploy` ve `prisma generate` gerekir. Mevcut belge dağıtıma ilk kez alındığında teyitler o tarihten başlayarak toplanır. `npm run test:quality` komutu geçici PostgreSQL ve Nextcloud test çifti kullanır. Eski kayıtları şema geçişinden önce ve sonra karşılaştırır. Kontrollü dağıtımı, denetim planını, soru listesi sürümlerini, mobil tarayıcıda fotoğraf eklemeyi, şikâyet takibini ve DÖF kapanışını sınar.
 
 Belge Merkezi, "Buray Belge Merkezi" pilotunun (buray-dms) File Hub mimarisine taşınmış halidir. Pilotta D1/R2 ve ChatGPT Sites kimliği kullanılıyordu; File Hub'da aynı iş kuralları PostgreSQL/Prisma, Fastify, File Hub oturumu ve Nextcloud depolaması üzerinde çalışır. Dosya baytları hiçbir zaman portal veritabanına yazılmaz.
 

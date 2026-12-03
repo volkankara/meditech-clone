@@ -37,13 +37,13 @@ export async function requireQualityWriter(db: DB, spaceId: string, actor: strin
 }
 
 export async function recordCaseOpening(db: DB, request: AuditRequestContext,
-  record: { id: string; spaceId: string; description: string; reporterId: string }, findingId?: string) {
+  record: { id: string; spaceId: string; description: string; reporterId: string }, source?: { findingId: string } | { complaintId: string }) {
   await db.qualityEvent.create({ data: {
     caseId: record.id, actorId: record.reporterId, kind: "Açıldı", note: record.description,
   } });
   await createActivityAudit(auditEntry(request, {
     objectType: "quality_case", objectId: record.id, spaceId: record.spaceId, action: "QUALITY_CASE_CREATED",
-    ...(findingId ? { metadata: { findingId } } : {}),
+    metadata: source,
   }), db);
 }
 
@@ -109,6 +109,7 @@ export async function caseAccess(db: DB, id: string, actor: string, write = fals
   const record = await db.qualityCase.findUnique({ where: { id }, include: {
     owner: { select: person }, reporter: { select: person }, version: { select: versionInfo },
     finding: { select: { id: true, number: true, title: true } },
+    complaint: { select: { id: true, number: true, title: true } },
     actions: { include: { assignee: { select: person } }, orderBy: { createdAt: "asc" } },
   } });
   if (!record) throw notFound("Uygunsuzluk kaydı bulunamadı.");
@@ -120,23 +121,27 @@ export async function caseAccess(db: DB, id: string, actor: string, write = fals
   return { record, canPlan, canVerify };
 }
 
-export async function caseDetail(id: string, actor: string) {
-  const { record, canPlan, canVerify } = await caseAccess(prisma, id, actor);
-  const events = await prisma.qualityEvent.findMany({ where: { caseId: id }, include: { actor: { select: person } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
-  const evidenceIds = [...new Set([...record.actions, ...events].map(item => item.evidenceVersionId).filter((v): v is string => v !== null))];
+export async function visibleQualityEvidence(spaceId: string, actor: string, items: { evidenceVersionId: string | null }[]) {
+  const evidenceIds = [...new Set(items.map(item => item.evidenceVersionId).filter((v): v is string => v !== null))];
   const visible = new Map<string, ReturnType<typeof releasedVersion>>();
   await Promise.all(evidenceIds.map(async evidenceVersionId => {
       try {
-        await versionAccess(prisma, evidenceVersionId, record.spaceId, actor);
+        await versionAccess(prisma, evidenceVersionId, spaceId, actor);
         const version = await prisma.documentVersion.findUnique({ where: { id: evidenceVersionId }, select: versionInfo });
         if (version) visible.set(evidenceVersionId, releasedVersion(version));
       } catch (error) {
         if (!(error instanceof AppError) || ![403, 404].includes(error.statusCode)) throw error;
       }
   }));
-  function withEvidence<T extends { evidenceVersionId: string | null }>({ evidenceVersionId, ...row }: T) {
+  return function withEvidence<T extends { evidenceVersionId: string | null }>({ evidenceVersionId, ...row }: T) {
     return { ...row, evidenceDocument: evidenceVersionId ? visible.get(evidenceVersionId) ?? null : null };
-  }
+  };
+}
+
+export async function caseDetail(id: string, actor: string) {
+  const { record, canPlan, canVerify } = await caseAccess(prisma, id, actor);
+  const events = await prisma.qualityEvent.findMany({ where: { caseId: id }, include: { actor: { select: person } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+  const withEvidence = await visibleQualityEvidence(record.spaceId, actor, [...record.actions, ...events]);
   return { ...record, version: record.version && releasedVersion(record.version),
     actions: record.actions.map(withEvidence), events: events.map(withEvidence), canPlan, canVerify, actor };
 }

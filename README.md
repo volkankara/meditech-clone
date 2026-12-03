@@ -10,6 +10,8 @@ Kalite Merkezi, yayımlanmış belge sürümlerinin dağıtımını ve kişi baz
 
 Yıllık iç denetim planında kapsam, tarih ve denetçi belirlenir. Her denetim, yayımlanmış soru listesinin seçilen sürümünü saklar. Bir sorudan açılan bulguda sorumlu, hedef tarih, kanıt fotoğrafları ve bağlantılı DÖF izlenebilir.
 
+Müşteri şikâyetleri firma ve proje veya ürün referansıyla kaydedilir. Kalite Merkezi’nde geciken müşteri yanıtlarını, çözüm ekibini ve kanıt geçmişini izleyebilir, şikâyeti doğrudan çözebilir veya DÖF’e aktarabilirsiniz.
+
 - [Önce ve sonra karşılaştırması (PDF)](filehub/artifacts/documents/FileHub-Kalite-Merkezi-Oncesi-Sonrasi.pdf) ve [etkileşimli sürümü (HTML)](filehub/artifacts/documents/FileHub-Kalite-Merkezi-Oncesi-Sonrasi.html)
 - [İSG örnek talimatı (PDF)](filehub/artifacts/documents/ISG-Katilim-Kontrol-Talimati.pdf)
 - [QDMS karşılaştırması, İSG kayıtlarının durumu ve geliştirme sırası](filehub/docs/reports/2026-12-02-filehub-qdms-denetimi.md) · [Denetim kanıtları (JSON)](filehub/docs/reports/2026-12-02-filehub-qdms-kanit.json)

@@ -132,7 +132,7 @@ export async function auditFindingRoutes(app: FastifyInstance) {
         findingId: id, spaceId: finding.spaceId, source: "İç denetim", title: finding.title,
         description: finding.description, reporterId: actor, ownerId, dueAt: new Date(dueAt),
       } });
-      await recordCaseOpening(tx, request, record, id);
+      await recordCaseOpening(tx, request, record, { findingId: id });
       return { id: record.id, created: true };
     });
     return reply.code(result.created ? 201 : 200).send(result);

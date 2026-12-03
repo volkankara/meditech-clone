@@ -17,7 +17,7 @@ async function snapshot(db: PrismaClient) {
   return {
     findings: await db.$queryRaw`SELECT to_jsonb(f) - ARRAY['planId','checklistVersionId','questionPosition','assigneeId','dueAt'] AS data
       FROM "InternalAuditFinding" f ORDER BY number`,
-    cases: await db.$queryRaw`SELECT * FROM "QualityCase" ORDER BY number`,
+    cases: await db.$queryRaw`SELECT to_jsonb(q) - 'complaintId' AS data FROM "QualityCase" q ORDER BY number`,
     actions: await db.$queryRaw`SELECT * FROM "QualityAction" ORDER BY id`,
     events: await db.$queryRaw`SELECT * FROM "QualityEvent" ORDER BY id`,
     receipts: await db.$queryRaw`SELECT * FROM "ReleaseReadReceipt" ORDER BY "versionId", "userId"`,
@@ -25,7 +25,7 @@ async function snapshot(db: PrismaClient) {
   };
 }
 
-test("the audit-plan upgrade preserves legacy quality history and enforces complete, immutable question versions", { timeout: 120_000 }, async () => {
+test("audit and complaint upgrades preserve legacy quality history and enforce immutable question versions", { timeout: 120_000 }, async () => {
   const schema = "audit_upgrade_" + randomUUID().replaceAll("-", "");
   const tempRoot = await realpath(tmpdir());
   const copy = await mkdtemp(path.join(tempRoot, "filehub-audit-upgrade-"));
@@ -65,8 +65,10 @@ test("the audit-plan upgrade preserves legacy quality history and enforces compl
     await db.$executeRaw`INSERT INTO "InternalAuditFinding" (id, "spaceId", "reporterId", "auditReference", title, description, "createdAt")
       VALUES (${finding}::uuid, ${space}::uuid, ${owner}::uuid, 'İD-ÖRNEK', 'Kayıt eksik', 'Eski denetim bulgusu', ${recorded})`;
     const shared = { spaceId: space, source: "İç denetim", title: "DÖF örneği", description: "Geçmiş kayıt", ownerId: owner, reporterId: owner, dueAt: closed };
-    await db.qualityCase.create({ data: { ...shared, id: closedCase, status: "CLOSED", closedAt: closed } });
-    await db.qualityCase.create({ data: { ...shared, id: openCase, findingId: finding, status: "IN_PROGRESS" } });
+    await db.qualityCase.createMany({ data: [
+      { ...shared, id: closedCase, status: "CLOSED", closedAt: closed },
+      { ...shared, id: openCase, findingId: finding, status: "IN_PROGRESS" },
+    ] });
     await db.qualityAction.createMany({ data: [
       { id: action, caseId: closedCase, assigneeId: owner, description: "Tamamlanmış işlem", dueAt: closed, completedAt: recorded, result: "Uygulandı", evidence: "Saha kaydı" },
       { caseId: openCase, assigneeId: owner, description: "Bekleyen işlem", dueAt: closed },
@@ -105,6 +107,19 @@ test("the audit-plan upgrade preserves legacy quality history and enforces compl
       VALUES (${randomUUID()}::uuid, ${list}::uuid, ${space}::uuid, 2, ${owner}::uuid, 2)`, sqlState("23514"));
     assert.equal(await db.auditChecklistVersion.count({ where: { checklistId: list } }), 1);
     await assert.rejects(db.$executeRaw`UPDATE "InternalAuditFinding" SET "questionPosition" = 1 WHERE id = ${finding}::uuid`, sqlState("23514"));
+    assert.deepEqual(await snapshot(db), before);
+
+    const complaints = "20261203000300_customer_complaints";
+    await copyMigration(complaints);
+    await deploy();
+    const withComplaints = await ledger();
+    assert.equal(withComplaints.at(-1)?.migration_name, complaints);
+    assert.deepEqual(withComplaints.slice(0, -1), applied);
+    assert.deepEqual(await snapshot(db), before);
+    assert.equal(await db.qualityCase.count({ where: { complaintId: null } }), 2);
+    assert.equal(await db.customerComplaint.count(), 0);
+    await deploy();
+    assert.deepEqual(await ledger(), withComplaints);
     assert.deepEqual(await snapshot(db), before);
   } finally {
     await db.$disconnect();

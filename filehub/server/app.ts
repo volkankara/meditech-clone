@@ -21,6 +21,7 @@ import { documentRelationRoutes } from "./routes/document-relations.js";
 import { documentTaskRoutes } from "./routes/document-tasks.js";
 import { distributionRoutes } from "./routes/distribution.js";
 import { qualityRoutes } from "./routes/quality.js";
+import { complaintRoutes } from "./routes/complaints.js";
 import { auditFindingRoutes } from "./routes/audit-findings.js";
 import { auditChecklistRoutes } from "./routes/audit-checklists.js";
 import { auditPlanRoutes } from "./routes/audit-plans.js";
@@ -131,6 +132,7 @@ export async function buildApp(config: AppConfig) {
   await documentTaskRoutes(app);
   await distributionRoutes(app);
   await qualityRoutes(app);
+  await complaintRoutes(app, config);
   await auditFindingRoutes(app);
   await auditChecklistRoutes(app);
   await auditPlanRoutes(app);
