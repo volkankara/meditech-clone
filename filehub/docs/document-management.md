@@ -18,7 +18,7 @@ Bulgu ekranında DÖF’ün güncel durumunu ve kayda giden bağlantıyı görü
 
 **Kapanış.** Tüm aksiyonlar tamamlandığında kayıt etkinlik kontrolüne gönderilir. Alanın onay yetkisini taşıyan, kayıt veya aksiyon sorumluluğu üstlenmemiş bir kişi değerlendirmesini yazar. Aksiyonu düzeltmeye iade edebilir veya kaydı kapatabilir. İade öncesindeki sonuç ve kanıtlar işlem geçmişinde saklanır. Belge kanıtları görüntülenirken güncel belge erişimi denetlenir.
 
-Yeni sürüme geçişte `prisma migrate deploy` ve `prisma generate` gerekir. Mevcut belge dağıtıma ilk kez alındığında teyitler o tarihten başlayarak toplanır. Kalite Merkezi’nin uçtan uca testleri `npm run test:quality` komutuyla geçici PostgreSQL ve Nextcloud test çifti üzerinde çalışır.
+Yeni sürüme geçişte `prisma migrate deploy` ve `prisma generate` gerekir. Mevcut belge dağıtıma ilk kez alındığında teyitler o tarihten başlayarak toplanır. `npm run test:quality` komutu geçici PostgreSQL ve Nextcloud test çifti kullanır. Önce şema geçişlerinde eski kayıtları karşılaştırır. Ardından kontrollü dağıtımı, denetim planını, soru listesi sürümlerini, mobil tarayıcıda fotoğraf eklemeyi ve DÖF kapanışını sınar.
 
 Belge Merkezi, "Buray Belge Merkezi" pilotunun (buray-dms) File Hub mimarisine taşınmış halidir. Pilotta D1/R2 ve ChatGPT Sites kimliği kullanılıyordu; File Hub'da aynı iş kuralları PostgreSQL/Prisma, Fastify, File Hub oturumu ve Nextcloud depolaması üzerinde çalışır. Dosya baytları hiçbir zaman portal veritabanına yazılmaz.
 
