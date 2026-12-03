@@ -2,6 +2,10 @@
 
 ## Kalite Merkezi
 
+**İç denetim bulgusundan DÖF açma.** **İç denetim bulguları** bölümünde ortak alanınızı seçin. Alanda yükleme yetkiniz varsa **Yeni bulgu** ile denetim referansını, başlığı ve gözleminizi kaydedin. Bulgu ekranında DÖF sorumlusunu ve hedef tarihi seçip **DÖF aç** düğmesine basın. DÖF, bulgunun alanını, başlığını ve açıklamasını devralır. Birden fazla kişi aynı bulgudan DÖF açarsa sistem hepsine aynı numaralı kaydı gösterir.
+
+Bulgu ekranında DÖF’ün güncel durumunu ve kayda giden bağlantıyı görürsünüz. DÖF ekranındaki **Kaynak bulgu** bağlantısı sizi denetim referansına götürür. Alanda görüntüleme yetkisi olan kişiler iki kaydı da izleyebilir. Önceden yalnızca kaynak türü **İç denetim** olarak girilmiş DÖF’ler kendi numaraları ve işlem geçmişleriyle açılır.
+
 **Kontrollü dağıtım.** Belge detayında **Dağıtım ve okuma** sekmesini açın. Belge atama yetkisi olan kullanıcılar, erişimi bulunan kişileri veya departmanları seçebilir. Liste kaydedildiğinde yürürlükteki sürüm için görevler açılır. Sonraki her nihai onayda departman üyeleri ve erişim yeniden değerlendirilir. Aynı kişi birden fazla yoldan seçilmişse tek görev alır. Listeden çıkarılan kişinin yürürlükteki bekleyen görevi geri çekilir. Önceki sürümlerin alıcıları ve verilmiş teyitler geçmişte görülebilir.
 
 **Okuma ve gözden geçirme.** Çalışan, **Kalite Merkezi → Okuma ve gözden geçirme** bölümünden veya bildirimden kendisine dağıtılmış sürümü açar. **Yayımlanmış sürümü görüntüle** ile içeriği inceleyip o sürüm için okuduğunu teyit eder. Dağıtım sorumlusu kişi, sürüm ve teyit tarihini belge detayında görür. Gün olarak bir gözden geçirme periyodu girildiğinde sonraki tarih Kalite Merkezi’ne yansır. Basılı kopyalara numara ve konum verilebilir. Yeni sürüm yayımlandığında eski kopyaların iadesi ayrıca kaydedilir.
@@ -10,7 +14,7 @@
 
 **Kapanış.** Tüm aksiyonlar tamamlandığında kayıt etkinlik kontrolüne gönderilir. Alanın onay yetkisini taşıyan, kayıt veya aksiyon sorumluluğu üstlenmemiş bir kişi değerlendirmesini yazar. Aksiyonu düzeltmeye iade edebilir veya kaydı kapatabilir. İade öncesindeki sonuç ve kanıtlar işlem geçmişinde saklanır. Belge kanıtları görüntülenirken güncel belge erişimi denetlenir.
 
-Yeni sürüme geçişte `prisma migrate deploy` ve `prisma generate` gerekir. Mevcut belge dağıtıma ilk kez alındığında teyitler o tarihten başlayarak toplanır. İki akışın tarayıcı testleri `npm run test:quality` komutuyla geçici PostgreSQL ve Nextcloud test çifti üzerinde çalışır.
+Yeni sürüme geçişte `prisma migrate deploy` ve `prisma generate` gerekir. Mevcut belge dağıtıma ilk kez alındığında teyitler o tarihten başlayarak toplanır. Kalite Merkezi’nin uçtan uca testleri `npm run test:quality` komutuyla geçici PostgreSQL ve Nextcloud test çifti üzerinde çalışır.
 
 Belge Merkezi, "Buray Belge Merkezi" pilotunun (buray-dms) File Hub mimarisine taşınmış halidir. Pilotta D1/R2 ve ChatGPT Sites kimliği kullanılıyordu; File Hub'da aynı iş kuralları PostgreSQL/Prisma, Fastify, File Hub oturumu ve Nextcloud depolaması üzerinde çalışır. Dosya baytları hiçbir zaman portal veritabanına yazılmaz.
 

@@ -168,6 +168,7 @@ enum IntakeSource {
 }
 
 model User {
+  auditFindings   InternalAuditFinding[]
   reportedCases   QualityCase[] @relation("QualityReporter")
   ownedCases      QualityCase[] @relation("QualityOwner")
   qualityActions  QualityAction[]
@@ -324,6 +325,7 @@ model StorageCommitReceipt {
 }
 
 model SharedSpace {
+  auditFindings         InternalAuditFinding[]
   qualityCases          QualityCase[]
   id                    String             @id @default(uuid()) @db.Uuid
   name                  String             @db.VarChar(120)
@@ -738,6 +740,23 @@ enum QualityActionType {
   PREVENTIVE
 }
 
+model InternalAuditFinding {
+  id             String   @id @default(uuid()) @db.Uuid
+  number         Int      @unique @default(autoincrement())
+  spaceId        String   @db.Uuid
+  auditReference String   @db.VarChar(120)
+  title          String   @db.VarChar(200)
+  description    String   @db.VarChar(4000)
+  reporterId     String   @db.Uuid
+  createdAt      DateTime @default(now())
+  space          SharedSpace @relation(fields: [spaceId], references: [id], onDelete: Restrict)
+  reporter       User @relation(fields: [reporterId], references: [id], onDelete: Restrict)
+  qualityCase    QualityCase?
+
+  @@unique([id, spaceId])
+  @@index([spaceId, number])
+}
+
 model QualityCase {
   id          String @id @default(uuid()) @db.Uuid
   number      Int @unique @default(autoincrement())
@@ -746,6 +765,8 @@ model QualityCase {
   title       String @db.VarChar(200)
   description String @db.VarChar(4000)
   source      String @db.VarChar(30)
+  findingId   String? @db.Uuid
+  finding     InternalAuditFinding? @relation(fields: [findingId, spaceId], references: [id, spaceId], onDelete: Restrict, onUpdate: NoAction)
   ownerId     String @db.Uuid
   reporterId  String @db.Uuid
   dueAt       DateTime @db.Date
@@ -760,6 +781,7 @@ model QualityCase {
   reporter    User @relation("QualityReporter", fields: [reporterId], references: [id], onDelete: Restrict)
   actions     QualityAction[]
   events      QualityEvent[]
+  @@unique([findingId, spaceId])
   @@index([spaceId, status, dueAt])
 }
 

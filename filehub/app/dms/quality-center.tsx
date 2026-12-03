@@ -5,18 +5,19 @@ import { errorMessage, formatDate, formatDateTime, type ApiClient } from "../por
 import { postJson, type DmsSettings, type SpaceOption } from "./shared";
 import { DocumentDetailModal } from "./document-detail";
 import { useDocumentProcessor, type Notify } from "./documents-view";
-import { useQualityChange, useQualityData } from "./quality-hooks";
+import { qualityStatusLabels as labels, useQualityChange, useQualityData } from "./quality-hooks";
+import { FindingDetail, FindingsPanel } from "./audit-findings";
 
 type Person = { id: string; displayName: string };
 type Options = { users: Person[]; versions: { id: string; title: string; number: string; sequence: number }[]; canCreate: boolean };
 type Version = { id: string; sequence: number; document: { id: string; number: string; title: string } };
-type State = "OPEN" | "IN_PROGRESS" | "VERIFY" | "CLOSED";
-const labels: Record<State, string> = { OPEN: "Açık", IN_PROGRESS: "DÖF uygulanıyor", VERIFY: "Etkinlik kontrolünde", CLOSED: "Kapalı" };
+type State = keyof typeof labels;
 type Row = { id: string; title: string; number: number; status: State; ownerName: string; spaceName: string; dueAt: string; overdue: boolean;
   openActions: { id: string; description: string; owner: string; dueAt: string; overdue: boolean }[] };
 const actionTypes = { CORRECTIVE: "Düzeltici faaliyet", PREVENTIVE: "Önleyici faaliyet" };
 type Action = { id: string; actionType: keyof typeof actionTypes; description: string; assignee: Person; dueAt: string; completedAt: string | null; result: string; evidence: string; evidenceDocument: Version | null };
 type Case = { id: string; number: number; spaceId: string; versionId: string | null; version: Version | null; title: string; description: string; source: string; reporter: Person; owner: Person; dueAt: string; status: State; revision: number; rootCause: string; closedAt: string | null;
+  finding: { id: string; number: number; title: string } | null;
   actions: Action[]; events: { id: string; actionId: string | null; kind: string; note: string; evidence: string; evidenceDocument: Version | null; actor: Person; createdAt: string }[]; canPlan: boolean; canVerify: boolean; actor: string };
 type Reading = { id: string; title: string; sequence: number; mine: boolean; pending: number; nextReviewAt: string | null };
 type OpenDoc = { id: string; initialVersionId?: string; initialTab?: "distribution" | "preview" };
@@ -57,7 +58,7 @@ function CaseForm({ api, spaces, onCreated, onCancel }: { api: ApiClient; spaces
   </form>;
 }
 
-function CasePanel({ api, id, onBack, onChange, openDoc }: { api: ApiClient; id: string; onBack: () => void; onChange: () => void; openDoc: (v: OpenDoc) => void }) {
+function CasePanel({ api, id, onBack, onChange, openDoc, openFinding }: { api: ApiClient; id: string; onBack: () => void; onChange: () => void; openDoc: (v: OpenDoc) => void; openFinding: (id: string) => void }) {
   const path = "/api/quality/cases/" + id;
   const resource = useQualityData<Case>(api, path);
   const c = resource.data;
@@ -68,10 +69,12 @@ function CasePanel({ api, id, onBack, onChange, openDoc }: { api: ApiClient; id:
   const change = (body: Record<string, unknown>, done?: () => void) => void run(() => postJson(api, path + "/transitions", { ...body, revision: c.revision }), done);
   const fields = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); return Object.fromEntries(new FormData(e.currentTarget)); };
   const link = (v: Version) => <button className="text-button" onClick={() => openDoc({ id: v.document.id, initialVersionId: v.id })}>{v.document.title} · Sürüm {v.sequence}</button>;
+  const finding = c.finding;
   return <section className="management-card dms-panel quality-panel">
     <div className="dms-inline-actions"><button type="button" className="text-button" onClick={onBack}>Kayıt listesine dön</button><span className="status-badge">{labels[c.status]}</span></div>
     <h2>DÖF-{c.number} · {c.title}</h2>
     <p>{c.description}</p><dl className="quality-facts"><div><dt>Kaynak</dt><dd>{c.source}</dd></div><div><dt>Bildiren</dt><dd>{c.reporter.displayName}</dd></div><div><dt>Sorumlu</dt><dd>{c.owner.displayName}</dd></div><div><dt>Hedef kapanış</dt><dd>{formatDate(c.dueAt)}</dd></div></dl>
+    {finding && <p>Kaynak bulgu · <button className="text-button" onClick={() => openFinding(finding.id)}>Bulgu-{finding.number} · {finding.title}</button></p>}
     {c.version && <p>İlgili belge · {link(c.version)}</p>}
     {(error || opt.error) && <p role="alert" className="dms-notice error">{error || opt.error}</p>}
     {c.rootCause && <p><strong>Kök neden</strong> · {c.rootCause}</p>}
@@ -122,31 +125,37 @@ function CasePanel({ api, id, onBack, onChange, openDoc }: { api: ApiClient; id:
 export function QualityCenter({ api, spaces, settings, notify, reloadSpaces }: {
   api: ApiClient; spaces: SpaceOption[]; settings: DmsSettings | null; notify: Notify; reloadSpaces: () => Promise<void>;
 }) {
-  const [selected, setSelected] = useState("");
+  const [view, setView] = useState<{ kind: "overview" | "new-case" } | { kind: "case" | "finding"; id: string }>({ kind: "overview" });
   const [detailTick, setDetailTick] = useState(0);
-  const [creating, setCreating] = useState(false);
+  const [findingSpace, setFindingSpace] = useState("");
   const [scope, setScope] = useState("");
   const [filter, setFilter] = useState("all");
   const [doc, setDoc] = useState<OpenDoc | null>(null);
   const list = useQualityData<Row[]>(api, "/api/quality/cases" + (scope ? "?spaceId=" + scope : ""));
   const readings = useQualityData<Reading[]>(api, "/api/quality/readings");
   const { processFile } = useDocumentProcessor(api, notify, settings);
-  const writable = spaces.filter(s => s.kind === "SHARED" && !s.closedAt && (s.isOwner || s.permissions?.includes("UPLOAD")));
+  const shared = spaces.map(s => s.membershipAccess ? { ...s, ...s.membershipAccess } : s).filter(s =>
+    s.kind === "SHARED" && (s.provisioningStatus ?? "ACTIVE") === "ACTIVE" && (s.isOwner || (!s.closedAt && s.permissions?.includes("VIEW"))));
+  const writable = shared.filter(s => !s.closedAt && (s.isOwner || s.permissions?.includes("UPLOAD")));
   const rows = list.data ?? [];
   const visible = rows.filter(r => filter === "all" || (filter === "late" ? r.overdue : filter === "open" ? r.status !== "CLOSED" : r.status === "CLOSED"));
   const refresh = () => { list.refresh(); readings.refresh(); };
+  const overview = () => { setView({ kind: "overview" }); refresh(); };
+  const openCase = (id: string) => setView({ kind: "case", id });
+  const openFinding = (id: string) => setView({ kind: "finding", id });
   const refreshPage = () => {
     refresh();
     setDetailTick(n => n + 1);
     void reloadSpaces().catch(error => notify("error", errorMessage(error, "Ortak alanlar yenilenemedi.")));
   };
   return <section className="content dms-content quality-center"><header className="page-heading"><div><h1>Kalite Merkezi</h1>
-    <p>Size dağıtılan belge sürümlerini ve erişebildiğiniz ortak alanlardaki DÖF kayıtlarını takip edin.</p></div><div className="heading-actions">
+    <p>Size dağıtılan belge sürümlerini, iç denetim bulgularını ve DÖF kayıtlarını takip edin.</p></div><div className="heading-actions">
     <button className="secondary-button" onClick={refreshPage}><RefreshCw size={16} />Yenile</button>
-    {writable.length > 0 && <button className="primary-button" onClick={() => { setSelected(""); setCreating(true); }}><Plus size={16} />Uygunsuzluk aç</button>}
+    {writable.length > 0 && <button className="primary-button" onClick={() => setView({ kind: "new-case" })}><Plus size={16} />Uygunsuzluk aç</button>}
   </div></header>
-    {creating ? <CaseForm api={api} spaces={writable} onCancel={() => setCreating(false)} onCreated={id => { setCreating(false); setSelected(id); refresh(); }} /> :
-    selected ? <CasePanel key={selected + detailTick} api={api} id={selected} onBack={() => { setSelected(""); refresh(); }} onChange={list.refresh} openDoc={setDoc} /> : <>
+    {view.kind === "new-case" ? <CaseForm api={api} spaces={writable} onCancel={overview} onCreated={openCase} /> :
+    view.kind === "case" ? <CasePanel key={view.id + detailTick} api={api} id={view.id} onBack={overview} onChange={list.refresh} openDoc={setDoc} openFinding={openFinding} /> :
+    view.kind === "finding" ? <FindingDetail key={view.id + detailTick} api={api} id={view.id} onBack={overview} openCase={openCase} /> : <>
       <section className="management-card dms-panel quality-panel"><h2><BookOpenCheck size={20} /> Okuma ve gözden geçirme</h2>
         {readings.error && <p role="alert" className="dms-notice error">{readings.error}</p>}
         {!readings.data && !readings.error && <p role="status">Okuma atamaları yükleniyor…</p>}
@@ -154,8 +163,9 @@ export function QualityCenter({ api, spaces, settings, notify, reloadSpaces }: {
         {readings.data?.map(r => <div className="quality-reading" key={r.id}><button className="text-button" onClick={() => setDoc({ id:r.id, initialTab:"distribution" })}>{r.title} · Sürüm {r.sequence}</button>
           <span>{r.mine ? "Okuma teyidiniz bekleniyor" : `${r.pending} teyit bekliyor`}</span>{r.nextReviewAt && <span>Gözden geçirme · {formatDate(r.nextReviewAt)}</span>}</div>)}
       </section>
+      <FindingsPanel key={detailTick} api={api} spaces={shared} writable={writable} selected={findingSpace} select={setFindingSpace} onOpen={openFinding} />
       <section className="management-card dms-panel quality-panel"><h2><ClipboardCheck size={20} /> Uygunsuzluk ve DÖF kayıtları</h2>
-        <div className="quality-filters"><label className="dms-inline-label">Ortak alan <select className="dms-select" value={scope} onChange={e => setScope(e.target.value)}><option value="">Tüm alanlar</option>{spaces.filter(s => s.kind === "SHARED").map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+        <div className="quality-filters"><label className="dms-inline-label">Ortak alan <select className="dms-select" value={scope} onChange={e => setScope(e.target.value)}><option value="">Tüm alanlar</option>{shared.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
         <label className="dms-inline-label">Kayıt durumu <select className="dms-select" value={filter} onChange={e => setFilter(e.target.value)}><option value="all">Tüm durumlar</option><option value="open">Açık kayıtlar</option><option value="late">Gecikenler</option><option value="closed">Kapalı</option></select></label>
         {list.data && <span>{rows.filter(r => r.status !== "CLOSED").length} açık · {rows.filter(r => r.overdue).length} geciken</span>}</div>
         {list.error && <p role="alert" className="dms-notice error">{list.error}</p>}
@@ -163,9 +173,9 @@ export function QualityCenter({ api, spaces, settings, notify, reloadSpaces }: {
         {list.data && !visible.length && <p>{scope || filter !== "all" ? "Seçilen filtrelere uyan kayıt bulunmuyor." : "Erişebildiğiniz ortak alanlarda henüz bir uygunsuzluk kaydı yok."}</p>}
         {!writable.length && <p className="quality-access-note">Yeni uygunsuzluk açmak için ilgili ortak alanda yükleme yetkisi gerekir.</p>}
         {visible.length > 0 && <div className="quality-scroll"><table className="management-table"><thead><tr><th>Kayıt</th><th>Ortak alan</th><th>Sorumlu</th><th>Hedef tarih</th><th>Durum</th></tr></thead><tbody>{visible.map(r => <tr key={r.id}>
-          <td><button className="text-button" onClick={() => setSelected(r.id)}>DÖF-{r.number} · {r.title}</button></td><td>{r.spaceName}</td><td>{r.ownerName}</td><td>{formatDate(r.dueAt)}{r.overdue && " · Gecikti"}</td><td>{labels[r.status]}</td></tr>)}</tbody></table></div>}
+          <td><button className="text-button" onClick={() => openCase(r.id)}>DÖF-{r.number} · {r.title}</button></td><td>{r.spaceName}</td><td>{r.ownerName}</td><td>{formatDate(r.dueAt)}{r.overdue && " · Gecikti"}</td><td>{labels[r.status]}</td></tr>)}</tbody></table></div>}
         {visible.some(r => r.openActions?.length) && <details><summary>Açık aksiyonlar</summary><div className="quality-scroll"><table className="management-table"><thead><tr><th>Aksiyon</th><th>Sorumlu</th><th>Hedef tarih</th></tr></thead><tbody>
-          {visible.flatMap(r => r.openActions.filter(a => filter !== "late" || a.overdue).map(a => <tr key={a.id}><td><button className="text-button" onClick={() => setSelected(r.id)}>DÖF-{r.number} · {a.description}</button></td><td>{a.owner}</td><td>{formatDate(a.dueAt)}{a.overdue && " · Gecikti"}</td></tr>))}
+          {visible.flatMap(r => r.openActions.filter(a => filter !== "late" || a.overdue).map(a => <tr key={a.id}><td><button className="text-button" onClick={() => openCase(r.id)}>DÖF-{r.number} · {a.description}</button></td><td>{a.owner}</td><td>{formatDate(a.dueAt)}{a.overdue && " · Gecikti"}</td></tr>))}
         </tbody></table></div></details>}
       </section></>}
     {doc && <DocumentDetailModal key={doc.id + (doc.initialVersionId ?? "")} api={api} {...doc} settings={settings} notify={notify} processFile={processFile}

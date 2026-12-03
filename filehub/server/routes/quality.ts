@@ -5,7 +5,7 @@ import { AppError, forbidden, notFound } from "../lib/errors.js";
 import { Permission, hasPermission } from "../lib/permissions.js";
 import { requireAuth, requireCsrf } from "../services/auth.js";
 import { auditEntry, createActivityAudit } from "../services/audit.js";
-import { caseAccess, caseCandidates, caseDetail, caseList, qualitySpace, releasedChoices, requireCandidate, versionAccess } from "../services/quality.js";
+import { caseAccess, caseCandidates, caseDetail, caseList, qualitySpace, recordCaseOpening, releasedChoices, requireCandidate, requireQualityWriter, versionAccess } from "../services/quality.js";
 
 const read = { preHandler: [requireAuth] };
 const write = { preHandler: [requireAuth, requireCsrf] };
@@ -41,19 +41,17 @@ export async function qualityRoutes(app: FastifyInstance) {
     const input = create.parse(request.body);
     const actor = request.auth!.userId;
     const result = await prisma.$transaction(async tx => {
-      const { permissions } = await qualitySpace(tx, input.spaceId, actor, true);
-      if (!hasPermission(permissions, Permission.UPLOAD)) throw forbidden("Bu alanda uygunsuzluk açma yetkiniz yok.");
+      await requireQualityWriter(tx, input.spaceId, actor);
       if (input.versionId) await versionAccess(tx, input.versionId, input.spaceId, actor, true);
       await requireCandidate(tx, input.spaceId, input.ownerId, input.versionId);
       const inserted = await tx.qualityCase.createMany({ data: [{ ...input, dueAt: new Date(input.dueAt), reporterId: actor }], skipDuplicates: true });
       if (!inserted.count) {
         const prior = await tx.qualityCase.findUniqueOrThrow({ where: { id: input.id } });
-        if (prior.reporterId !== actor || prior.spaceId !== input.spaceId || prior.versionId !== input.versionId || prior.title !== input.title ||
+        if (prior.findingId || prior.reporterId !== actor || prior.spaceId !== input.spaceId || prior.versionId !== input.versionId || prior.title !== input.title ||
             prior.description !== input.description || prior.source !== input.source || prior.ownerId !== input.ownerId || prior.dueAt.toISOString().slice(0,10) !== input.dueAt) throw conflict("Kayıt kimliği başka bir işlem için kullanıldı.");
         return { id: input.id, created: false };
       }
-      await tx.qualityEvent.create({ data: { caseId: input.id, actorId: actor, kind: "Açıldı", note: input.description } });
-      await createActivityAudit(auditEntry(request, { objectType: "quality_case", objectId: input.id, spaceId: input.spaceId, action: "QUALITY_CASE_CREATED" }), tx);
+      await recordCaseOpening(tx, request, { ...input, reporterId: actor });
       return { id: input.id, created: true };
     });
     reply.code(result.created ? 201 : 200);

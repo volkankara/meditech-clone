@@ -21,6 +21,7 @@ import { documentRelationRoutes } from "./routes/document-relations.js";
 import { documentTaskRoutes } from "./routes/document-tasks.js";
 import { distributionRoutes } from "./routes/distribution.js";
 import { qualityRoutes } from "./routes/quality.js";
+import { auditFindingRoutes } from "./routes/audit-findings.js";
 import { documentViewRoutes } from "./routes/document-views.js";
 import { erpCompanyRoutes } from "./routes/erp-companies.js";
 import { fileRoutes } from "./routes/files.js";
@@ -128,6 +129,7 @@ export async function buildApp(config: AppConfig) {
   await documentTaskRoutes(app);
   await distributionRoutes(app);
   await qualityRoutes(app);
+  await auditFindingRoutes(app);
   await documentViewRoutes(app, config);
   await erpCompanyRoutes(app, config);
   await contractReviewRoutes(app, config, nextcloud);

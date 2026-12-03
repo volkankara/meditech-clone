@@ -2,6 +2,10 @@
 import { useEffect, useState } from "react";
 import { errorMessage, type ApiClient } from "../portal-ui";
 
+export const qualityStatusLabels = {
+  OPEN: "Açık", IN_PROGRESS: "DÖF uygulanıyor", VERIFY: "Etkinlik kontrolünde", CLOSED: "Kapalı",
+};
+
 export function useQualityData<T>(api: ApiClient, path: string) {
   const [tick, setTick] = useState(0);
   const [result, setResult] = useState<{ path: string; data?: T; error?: string }>();

@@ -45,6 +45,7 @@ export type SpaceOption = {
   department?: string | null;
   permissions?: string[];
   isOwner?: boolean;
+  membershipAccess?: { permissions: string[]; isOwner: boolean };
   closedAt?: string | null;
   provisioningStatus?: string;
 };

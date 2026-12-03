@@ -85,8 +85,9 @@ test("privileged FileHub ownership stays separate from DMS policy; actor-free re
     await assert.rejects(getSpaceAccess(failed.id, actor.id));
     const listed = await app.inject({ method: "GET", url: "/api/spaces", headers }); assert.equal(listed.statusCode, 200, listed.body);
     for (const id of [unrelated.id, closed.id, failed.id]) {
-      const dto = listed.json<Array<{ id: string; ownerId: string; isOwner: boolean; permissions: string[] }>>().find((item) => item.id === id)!;
+      const dto = listed.json<Array<{ id: string; ownerId: string; isOwner: boolean; permissions: string[]; membershipAccess: { isOwner: boolean; permissions: string[] } }>>().find((item) => item.id === id)!;
       assert.ok(dto); assert.equal(dto.ownerId, owner.id); assert.equal(dto.isOwner, true); assert.ok(dto.permissions.includes("UPLOAD"));
+      assert.deepEqual(dto.membershipAccess, { isOwner: false, permissions: [] }, "Quality uses actual membership in a private area");
     }
     assert.equal(effectivePermissions(unrelated, null, actor.id).permissions, 0, "Pure permissions never acquire the core override");
     await assert.rejects(loadDocumentAccess(hiddenDocument.id, actor.id), (error: unknown) => error instanceof AppError && error.statusCode === 404);
