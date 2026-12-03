@@ -1,9 +1,14 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { AppError, notFound } from "../lib/errors.js";
+import { findGrant } from "../access/policy.js";
+import { subjectForSpace } from "../access/subject.js";
+import { AppError, forbidden, notFound } from "../lib/errors.js";
 import { Permission, hasPermission } from "../lib/permissions.js";
 import { prisma } from "../lib/prisma.js";
 import { auditEntry, createActivityAudit } from "../services/audit.js";
+import { auditPerson, canAddPlannedFinding } from "../services/audit-plans.js";
+import { visibleFindingPhotos } from "../services/audit-photos.js";
+import { spaceCreateContext } from "../services/documents.js";
 import { requireAuth, requireCsrf } from "../services/auth.js";
 import { person, qualitySpace, recordCaseOpening, requireCandidate, requireQualityWriter, versionAccess } from "../services/quality.js";
 
@@ -11,10 +16,15 @@ const path = "/api/quality/findings";
 const read = { preHandler: [requireAuth] };
 const write = { preHandler: [requireAuth, requireCsrf] };
 const params = z.object({ id: z.uuid() });
-const findingInput = z.object({
-  id: z.uuid(), spaceId: z.uuid(), auditReference: z.string().trim().min(1).max(120),
+const findingFields = {
+  id: z.uuid(), spaceId: z.uuid(),
   title: z.string().trim().min(1).max(200), description: z.string().trim().min(1).max(4000),
-}).strict();
+};
+const findingInput = z.union([
+  z.object({ ...findingFields, auditReference: z.string().trim().min(1).max(120) }).strict(),
+  z.object({ ...findingFields, planId: z.uuid(), questionPosition: z.number().int().min(1).max(100),
+    assigneeId: z.uuid(), dueAt: z.iso.date() }).strict(),
+]);
 const caseInput = z.object({ ownerId: z.uuid(), dueAt: z.iso.date() }).strict();
 const caseSummary = { id: true, number: true, status: true, versionId: true } as const;
 const notFoundMessage = "İç denetim bulgusu bulunamadı.";
@@ -38,18 +48,41 @@ export async function auditFindingRoutes(app: FastifyInstance) {
     const input = findingInput.parse(request.body);
     const actor = request.auth!.userId;
     const created = await prisma.$transaction(async tx => {
-      await requireQualityWriter(tx, input.spaceId, actor);
-      const result = await tx.internalAuditFinding.createMany({ data: [{ ...input, reporterId: actor }], skipDuplicates: true });
+      const permissions = await requireQualityWriter(tx, input.spaceId, actor);
+      let auditReference: string;
+      let context: { planId: string; checklistVersionId: string; questionPosition: number; assigneeId: string; dueAt: Date } | undefined;
+      if ("planId" in input) {
+        const plan = await tx.internalAuditPlan.findFirst({ where: { id: input.planId, spaceId: input.spaceId },
+          select: { id: true, number: true, auditorId: true, checklistVersionId: true } });
+        if (!plan) throw notFound("Bu alanda denetim planı bulunamadı.");
+        if (!canAddPlannedFinding(permissions, actor, plan.auditorId)) throw forbidden("Bu denetimde bulgu kaydetme yetkiniz yok.");
+        const question = await tx.auditChecklistQuestion.findUnique({ where: { versionId_position: {
+          versionId: plan.checklistVersionId, position: input.questionPosition,
+        } }, select: { position: true } });
+        if (!question) throw notFound("Bu denetimin soru listesinde böyle bir soru yok.");
+        await requireCandidate(tx, input.spaceId, input.assigneeId);
+        context = { planId: plan.id, checklistVersionId: plan.checklistVersionId, questionPosition: question.position,
+          assigneeId: input.assigneeId, dueAt: new Date(input.dueAt) };
+        auditReference = "Denetim-" + plan.number;
+      } else {
+        auditReference = input.auditReference;
+      }
+      const result = await tx.internalAuditFinding.createMany({ data: [{ id: input.id, spaceId: input.spaceId, title: input.title,
+        description: input.description, reporterId: actor, auditReference, ...context }], skipDuplicates: true });
       if (!result.count) {
         const prior = await tx.internalAuditFinding.findUniqueOrThrow({ where: { id: input.id } });
-        if (prior.spaceId !== input.spaceId || prior.reporterId !== actor || prior.auditReference !== input.auditReference ||
-            prior.title !== input.title || prior.description !== input.description) {
+        if (prior.spaceId !== input.spaceId || prior.reporterId !== actor || prior.auditReference !== auditReference ||
+            prior.title !== input.title || prior.description !== input.description || prior.planId !== (context?.planId ?? null) ||
+            prior.questionPosition !== (context?.questionPosition ?? null) || prior.assigneeId !== (context?.assigneeId ?? null) ||
+            prior.dueAt?.getTime() !== context?.dueAt.getTime()) {
           throw new AppError(409, "FINDING_CONFLICT", "Bu kimlikle başka bir bulgu kaydedilmiş.");
         }
         return false;
       }
       await createActivityAudit(auditEntry(request, {
         objectType: "audit_finding", objectId: input.id, spaceId: input.spaceId, action: "AUDIT_FINDING_CREATED",
+        ...(context && { metadata: { planId: context.planId, checklistVersionId: context.checklistVersionId,
+          questionPosition: context.questionPosition, assigneeId: context.assigneeId } }),
       }), tx);
       return true;
     });
@@ -61,13 +94,22 @@ export async function auditFindingRoutes(app: FastifyInstance) {
     const actor = request.auth!.userId;
     const record = await prisma.internalAuditFinding.findUnique({ where: { id }, include: {
       reporter: { select: person }, qualityCase: { select: caseSummary },
+      plan: { select: { id: true, number: true, title: true, auditorId: true, checklistVersion: { select: { sequence: true, checklist: { select: { title: true } } } } } },
+      question: { select: { position: true, text: true } }, assignee: { select: auditPerson },
     } });
     if (!record) throw notFound(notFoundMessage);
     const { space, permissions } = await qualitySpace(prisma, record.spaceId, actor);
     const { qualityCase, ...finding } = record;
     // Linked cases inherit the finding's area. Apply document visibility too if a version is present.
     if (qualityCase?.versionId) await versionAccess(prisma, qualityCase.versionId, record.spaceId, actor);
-    return { ...finding, spaceName: space.name, qualityCase,
+    const photos = finding.plan ? await visibleFindingPhotos(id, space.id, actor) : [];
+    let canAddPhoto = false;
+    if (finding.plan && !space.closedAt && canAddPlannedFinding(permissions, actor, finding.plan.auditorId)) {
+      const subject = await subjectForSpace(actor, space);
+      const context = spaceCreateContext(space, subject, actor);
+      canAddPhoto = Boolean(findGrant(subject, context, "document.create") && findGrant(subject, context, "document.download"));
+    }
+    return { ...finding, spaceName: space.name, qualityCase, photos, canAddPhoto,
       canOpenCase: !qualityCase && !space.closedAt && hasPermission(permissions, Permission.UPLOAD) };
   });
 

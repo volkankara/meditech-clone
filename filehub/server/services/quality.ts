@@ -33,6 +33,7 @@ export async function qualitySpace(db: DB, spaceId: string, actor: string, write
 export async function requireQualityWriter(db: DB, spaceId: string, actor: string) {
   const { permissions } = await qualitySpace(db, spaceId, actor, true);
   if (!hasPermission(permissions, Permission.UPLOAD)) throw forbidden("Bu alanda kalite kaydı açma yetkiniz yok.");
+  return permissions;
 }
 
 export async function recordCaseOpening(db: DB, request: AuditRequestContext,

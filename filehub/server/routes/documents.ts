@@ -11,6 +11,7 @@ import { applyWorkflowTransition, assignDocument, workflowView, type WorkflowTra
 import type { AppConfig } from "../config.js";
 import { metadataAuditDiff, parseDocumentMetadata, metadataFromDocument, validateExtractedPages } from "../dms/domain.js";
 import { documentTypeCatalogue } from "../services/document-types.js";
+import { attachFindingPhoto, requireFindingPhotoWriter, requirePhotoMime } from "../services/audit-photos.js";
 import { documentCodeCatalogue } from "../services/document-codes.js";
 import { documentAccept, previewableMimeTypes, validateDocumentFile, type ValidatedDocumentFile } from "../dms/files.js";
 import { gmailConfigured } from "../dms/gmail.js";
@@ -59,7 +60,9 @@ const documentParams = z.object({ id: z.string().uuid() });
 const grantParams = z.object({ id: z.string().uuid(), grantId: z.string().uuid() });
 const versionQuery = z.object({ version: z.string().uuid().optional() });
 const fileQuery = z.object({ version: z.string().uuid().optional(), disposition: z.enum(["attachment", "inline"]).default("attachment") });
-const createFields = z.object({ spaceId: z.string().uuid(), metadata: z.string().min(2).max(20_000), uploadId: z.string().uuid().optional() });
+const createFields = z.object({ spaceId: z.string().uuid(), metadata: z.string().min(2).max(20_000), uploadId: z.string().uuid().optional(),
+  auditFindingId: z.uuid().optional() }).refine(input => !input.auditFindingId || input.uploadId,
+  { path: ["uploadId"], message: "Bulgu fotoğrafı için yükleme kimliği gerekiyor." });
 const versionFields = z.object({ revision: z.coerce.number().int().min(1) });
 const processingSchema = z.object({
   versionId: z.string().uuid(),
@@ -288,7 +291,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
   app.post("/api/dms/documents", { ...uploadHooks, preHandler: [requireAuth, requireCsrf], config: { rateLimit: { max: config.RATE_LIMIT_DOCUMENT_UPLOAD_MAX, timeWindow: "1 hour" } } }, uploads.run(async (request, reply) => {
     const auth = request.auth!;
     const { fields, file } = await readMultipart(request);
-    const body = createFields.parse({ spaceId: fields.spaceId, metadata: fields.metadata, uploadId: fields.uploadId || undefined });
+    const body = createFields.parse({ spaceId: fields.spaceId, metadata: fields.metadata, uploadId: fields.uploadId || undefined, auditFindingId: fields.auditFindingId });
     const space = await prisma.sharedSpace.findFirst({ where: { id: body.spaceId, deletedAt: null, provisioningStatus: "ACTIVE" } });
     if (!space) throw notFound("Ortak alan bulunamadı.");
     const subject = await subjectForSpace(auth.userId, space);
@@ -298,9 +301,16 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     requireMountPoint(space);
     const metadata = await resolveErpCompanyMetadata(config, auth.userId, parseDocumentMetadata(parseJsonField(body.metadata)));
     const validated = requireFile(file, config);
-    const result = await createDocument(storage, { request, userId: auth.userId, space, file: validated, metadata, documentId: body.uploadId, source: "UPLOAD", actorRole: describeGrant(grant), scanner: malwareScanner });
+    const findingId = body.auditFindingId;
+    if (findingId) {
+      requirePhotoMime(validated.mime);
+      await requireFindingPhotoWriter(prisma, findingId, space.id, auth.userId);
+    }
+    const result = await createDocument(storage, { request, userId: auth.userId, space, file: validated, metadata, documentId: body.uploadId,
+      source: "UPLOAD", actorRole: describeGrant(grant), scanner: malwareScanner,
+      linkVersion: findingId ? (tx, versionId) => attachFindingPhoto(tx, request, findingId, space.id, versionId) : undefined });
     reply.code(result.replayed ? 200 : 201);
-    return result;
+    return findingId ? { id: result.id, versionId: result.versionId, replayed: result.replayed } : result;
   }));
 
   app.get("/api/dms/documents/:id", { preHandler: [requireAuth] }, async (request) => {

@@ -1,41 +1,54 @@
 "use client";
 import { useState, type FormEvent } from "react";
 import { ClipboardList } from "lucide-react";
-import { formatDateTime, type ApiClient } from "../portal-ui";
+import { formatCalendarDate, formatDateTime, type ApiClient } from "../portal-ui";
 import { postJson, type SpaceOption } from "./shared";
 import { qualityStatusLabels, useQualityChange, useQualityData } from "./quality-hooks";
+import { FindingPhotos, type FindingPhoto, type ProcessPhoto } from "./audit-photos";
 
 type FindingRow = { id: string; number: number; title: string; auditReference: string };
 type Finding = FindingRow & {
   description: string; spaceId: string; spaceName: string; createdAt: string; reporter: { displayName: string };
+  plan: { id: string; number: number; title: string; checklistVersion: { sequence: number; checklist: { title: string } } } | null;
+  question: { position: number; text: string } | null; assignee: { id: string; displayName: string; username: string } | null; dueAt: string | null;
+  photos: FindingPhoto[]; canAddPhoto: boolean;
   canOpenCase: boolean; qualityCase: { id: string; number: number; status: keyof typeof qualityStatusLabels } | null;
 };
 type OpenRecord = (id: string) => void;
 const findingsUrl = "/api/quality/findings";
 
-function NewFinding({ api, space, onOpen, onCancel, refresh }: {
-  api: ApiClient; space: SpaceOption; onOpen: OpenRecord; onCancel: () => void; refresh: () => void;
+export function NewFinding({ api, spaceId, planned, onOpen, onCancel, refresh }: {
+  api: ApiClient; spaceId: string; planned?: { planId: string; question: { position: number; text: string } };
+  onOpen: OpenRecord; onCancel: () => void; refresh: () => void;
 }) {
   const [id] = useState(() => crypto.randomUUID());
   const { busy, error, run } = useQualityChange(refresh);
+  const options = useQualityData<{ users: { id: string; displayName: string }[] }>(api, planned ? "/api/quality/options?spaceId=" + spaceId : "");
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = Object.fromEntries(new FormData(event.currentTarget));
     void run(async () => {
-      const finding = await postJson<{ id: string }>(api, findingsUrl, { ...fields, spaceId: space.id, id });
+      const finding = await postJson<{ id: string }>(api, findingsUrl, { ...fields, spaceId, id,
+        ...(planned && { planId: planned.planId, questionPosition: planned.question.position }) });
       onOpen(finding.id);
     });
   }
   return <form className="quality-panel" onSubmit={save}>
     <h3>Yeni iç denetim bulgusu</h3>
-    {error && <p role="alert" className="dms-notice error">{error}</p>}
+    {(error || options.error) && <p role="alert" className="dms-notice error">{error || options.error}</p>}
+    {planned && <p>Soru {planned.question.position} · {planned.question.text}</p>}
     <div className="dms-form-grid">
-      <label>Denetim referansı<input className="dms-input" name="auditReference" required maxLength={120} /></label>
+      {planned ? <>
+        <label>Bulgu sorumlusu<select className="dms-select" name="assigneeId" required defaultValue="">
+          <option value="">Kişi seçin</option>{options.data?.users.map(u => <option key={u.id} value={u.id}>{u.displayName}</option>)}
+        </select></label>
+        <label>Bulgu hedef tarihi<input className="dms-input" name="dueAt" required type="date" /></label>
+      </> : <label>Denetim referansı<input className="dms-input" name="auditReference" required maxLength={120} /></label>}
       <label>Bulgu başlığı<input className="dms-input" name="title" required maxLength={200} /></label>
       <label className="span-two">Bulgu açıklaması<textarea className="dms-textarea" name="description" required maxLength={4000} /></label>
     </div>
     <div className="dms-inline-actions">
-      <button className="primary-button" disabled={busy}>Bulguyu kaydet</button>
+      <button className="primary-button" disabled={busy || Boolean(planned && !options.data)}>Bulguyu kaydet</button>
       <button type="button" className="secondary-button" onClick={onCancel} disabled={busy}>Vazgeç</button>
     </div>
   </form>;
@@ -50,7 +63,7 @@ function FindingList({ api, space, canCreate, onOpen }: {
   const resource = useQualityData<{ items: FindingRow[]; nextBefore: number | null }>(
     api, findingsUrl + "?spaceId=" + space.id + (before ? "&before=" + before : ""),
   );
-  if (creating && canCreate) return <NewFinding api={api} space={space} onOpen={onOpen} onCancel={() => setCreating(false)} refresh={resource.refresh} />;
+  if (creating && canCreate) return <NewFinding api={api} spaceId={space.id} onOpen={onOpen} onCancel={() => setCreating(false)} refresh={resource.refresh} />;
   const next = resource.data?.nextBefore;
   return <>
     {canCreate && <button type="button" className="secondary-button" onClick={() => setCreating(true)}>Yeni bulgu</button>}
@@ -87,12 +100,13 @@ export function FindingsPanel({ api, spaces, writable, selected, select, onOpen 
   </section>;
 }
 
-export function FindingDetail({ api, id, onBack, openCase }: {
-  api: ApiClient; id: string; onBack: () => void; openCase: OpenRecord;
+export function FindingDetail({ api, id, onBack, openCase, openPlan, processFile }: {
+  api: ApiClient; id: string; onBack: () => void; openCase: OpenRecord; openPlan: OpenRecord; processFile: ProcessPhoto;
 }) {
   const path = findingsUrl + "/" + id;
   const resource = useQualityData<Finding>(api, path);
   const finding = resource.data;
+  const plan = finding?.plan;
   const linked = finding?.qualityCase;
   const options = useQualityData<{ users: { id: string; displayName: string }[] }>(
     api, finding?.canOpenCase ? "/api/quality/options?spaceId=" + finding.spaceId : "",
@@ -113,11 +127,18 @@ export function FindingDetail({ api, id, onBack, openCase }: {
     {finding && <>
       <h2>Bulgu-{finding.number} · {finding.title}</h2><p>{finding.description}</p>
       <dl className="quality-facts">
-        <div><dt>Denetim referansı</dt><dd>{finding.auditReference}</dd></div>
+        <div><dt>Denetim referansı</dt><dd>{plan
+          ? <button className="text-button" onClick={() => openPlan(plan.id)}>Denetim-{plan.number} · {plan.title}</button>
+          : finding.auditReference}</dd></div>
+        {plan && <div><dt>Soru listesi</dt><dd>{plan.checklistVersion.checklist.title} · Sürüm {plan.checklistVersion.sequence}</dd></div>}
+        {finding.question && <div><dt>Denetim sorusu {finding.question.position}</dt><dd>{finding.question.text}</dd></div>}
+        {finding.assignee && <div><dt>Bulgu sorumlusu</dt><dd>{finding.assignee.displayName} ({finding.assignee.username})</dd></div>}
+        {finding.dueAt && <div><dt>Bulgu hedef tarihi</dt><dd>{formatCalendarDate(finding.dueAt)}</dd></div>}
         <div><dt>Ortak alan</dt><dd>{finding.spaceName}</dd></div>
         <div><dt>Bildiren</dt><dd>{finding.reporter.displayName}</dd></div>
         <div><dt>Kayıt zamanı</dt><dd>{formatDateTime(finding.createdAt)}</dd></div>
       </dl>
+      {plan && <FindingPhotos api={api} finding={finding} processFile={processFile} refresh={resource.refresh} />}
       <h3>Bağlantılı DÖF</h3>
       {linked ? <div className="dms-inline-actions">
         <button className="text-button" onClick={() => openCase(linked.id)}>DÖF-{linked.number} kaydını görüntüle</button>
@@ -125,10 +146,10 @@ export function FindingDetail({ api, id, onBack, openCase }: {
       </div> : <p>Bu bulgu için henüz DÖF açılmadı.</p>}
       {(error || options.error) && <p role="alert" className="dms-notice error">{error || options.error}</p>}
       {finding.canOpenCase && <form className="dms-form-grid" onSubmit={submit}>
-        <label>DÖF sorumlusu<select className="dms-select" name="ownerId" required defaultValue="">
+        <label>DÖF sorumlusu<select className="dms-select" name="ownerId" required defaultValue={finding.assignee?.id ?? ""} key={options.data ? "ready" : "loading"}>
           <option value="">Kişi seçin</option>{options.data?.users.map(u => <option key={u.id} value={u.id}>{u.displayName}</option>)}
         </select></label>
-        <label>DÖF hedef tarihi<input className="dms-input" type="date" name="dueAt" required /></label>
+        <label>DÖF hedef tarihi<input className="dms-input" type="date" name="dueAt" required defaultValue={finding.dueAt?.slice(0, 10)} /></label>
         <button className="primary-button" disabled={busy || !options.data}>DÖF aç</button>
       </form>}
     </>}

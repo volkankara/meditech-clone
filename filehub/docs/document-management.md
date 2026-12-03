@@ -2,6 +2,10 @@
 
 ## Kalite Merkezi
 
+**Yıllık iç denetim planı.** Kalite Merkezi’nde **Yıllık iç denetim planı** bölümünü açıp alanı ve yılı seçin. Alan düzenleme yetkisiyle **Yeni soru listesi** üzerinden her soruyu ayrı satıra yazıp ilk sürümü yayımlayabilirsiniz. **Denetim planla** ile adı, kapsamı, tarihi, denetçiyi ve yayımlanmış listeyi seçin. Her denetim planlandığı gün seçilen sürümü kullanır. Listede **Yeni sürüm hazırla** ile değişiklik yayımlayabilir ve **Önceki sürüm** ile eski sorulara dönebilirsiniz.
+
+Denetim kaydını açın. Atanmış denetçi veya alanda düzenleme ve yükleme yetkisi olan kişi, ilgili sorudaki **Bulgu ekle** ile gözlemi, sorumluyu ve hedef tarihi kaydeder. Bulgu ekranında **Kanıt fotoğrafı** ile telefondan veya bilgisayardan bir görüntü seçip **Fotoğrafı bulguya ekle** düğmesini kullanabilirsiniz. Bu işlem alanda belge oluşturma ve dosyayı görüntüleme yetkisi gerektirir. Her fotoğraf Belge Merkezi’ndeki dosya sürümüne bağlanır. Denetim ekranında her bulgunun bağlı DÖF’ünü, durumunu ve son işlemini görebilirsiniz.
+
 **İç denetim bulgusundan DÖF açma.** **İç denetim bulguları** bölümünde ortak alanınızı seçin. Alanda yükleme yetkiniz varsa **Yeni bulgu** ile denetim referansını, başlığı ve gözleminizi kaydedin. Bulgu ekranında DÖF sorumlusunu ve hedef tarihi seçip **DÖF aç** düğmesine basın. DÖF, bulgunun alanını, başlığını ve açıklamasını devralır. Birden fazla kişi aynı bulgudan DÖF açarsa sistem hepsine aynı numaralı kaydı gösterir.
 
 Bulgu ekranında DÖF’ün güncel durumunu ve kayda giden bağlantıyı görürsünüz. DÖF ekranındaki **Kaynak bulgu** bağlantısı sizi denetim referansına götürür. Alanda görüntüleme yetkisi olan kişiler iki kaydı da izleyebilir. Önceden yalnızca kaynak türü **İç denetim** olarak girilmiş DÖF’ler kendi numaraları ve işlem geçmişleriyle açılır.

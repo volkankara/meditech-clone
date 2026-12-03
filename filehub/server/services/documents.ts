@@ -163,6 +163,7 @@ type CreateDocumentInput = {
   file: ValidatedDocumentFile;
   metadata: DocumentMetadata;
   documentId?: string;
+  linkVersion?: (tx: Prisma.TransactionClient, versionId: string) => Promise<void>;
   generation?: { templateVersionId: string; fingerprint: string; render: (number: string) => ValidatedDocumentFile };
   source?: "UPLOAD" | "GMAIL";
   intakeNote?: string;
@@ -197,6 +198,11 @@ export async function createDocument(storage: DocumentStorage, input: CreateDocu
       if (previous.spaceId !== space.id || previous.createdById !== userId || (input.generation ? first?.generationHash !== input.generation.fingerprint || first.generatedFromId !== input.generation.templateVersionId : first?.sha256 !== file.sha256)) {
         throw new AppError(409, "UPLOAD_ID_CONFLICT", "Yükleme kimliği farklı bir dosya için kullanılmış.");
       }
+      const link = input.linkVersion;
+      if (link) {
+        if (generated) await link(generated.tx, first.id);
+        else await prisma.$transaction(tx => link(tx, first.id));
+      }
       return { id: previous.id, versionId: first.id, duplicate: null, replayed: true };
     }
   }
@@ -211,6 +217,7 @@ export async function createDocument(storage: DocumentStorage, input: CreateDocu
         if (existing) {
           const first = existing.versions[0];
           if (existing.spaceId !== space.id || existing.createdById !== userId || first?.generationHash !== input.generation!.fingerprint || first.generatedFromId !== input.generation!.templateVersionId) throw new AppError(409, "UPLOAD_ID_CONFLICT", "İşlem kimliği başka bir belge için kullanılmış.");
+          await input.linkVersion?.(tx, first.id);
           return { id: existing.id, versionId: first.id, duplicate: null, replayed: true };
         }
         const template = await tx.$queryRaw<Array<{ id: string }>>`
@@ -280,6 +287,7 @@ export async function createDocument(storage: DocumentStorage, input: CreateDocu
         },
       });
       await tx.document.update({ where: { id: documentId }, data: { currentVersionId: versionId } });
+      await input.linkVersion?.(tx, versionId);
       await tx.documentJob.create({ data: { versionId } });
       await completeStorageOperation(tx, operation);
       await adjustSpaceUsage(tx, space.id, BigInt(file.size));

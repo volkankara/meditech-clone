@@ -7,6 +7,7 @@ import { DocumentDetailModal } from "./document-detail";
 import { useDocumentProcessor, type Notify } from "./documents-view";
 import { qualityStatusLabels as labels, useQualityChange, useQualityData } from "./quality-hooks";
 import { FindingDetail, FindingsPanel } from "./audit-findings";
+import { AuditPlanDetail, AuditProgram } from "./audit-plans";
 
 type Person = { id: string; displayName: string };
 type Options = { users: Person[]; versions: { id: string; title: string; number: string; sequence: number }[]; canCreate: boolean };
@@ -125,9 +126,10 @@ function CasePanel({ api, id, onBack, onChange, openDoc, openFinding }: { api: A
 export function QualityCenter({ api, spaces, settings, notify, reloadSpaces }: {
   api: ApiClient; spaces: SpaceOption[]; settings: DmsSettings | null; notify: Notify; reloadSpaces: () => Promise<void>;
 }) {
-  const [view, setView] = useState<{ kind: "overview" | "new-case" } | { kind: "case" | "finding"; id: string }>({ kind: "overview" });
+  const [view, setView] = useState<{ kind: "overview" | "new-case" } | { kind: "case" | "finding" | "audit-plan"; id: string }>({ kind: "overview" });
   const [detailTick, setDetailTick] = useState(0);
   const [findingSpace, setFindingSpace] = useState("");
+  const [auditYear, setAuditYear] = useState(() => new Intl.DateTimeFormat("en", { year: "numeric", timeZone: "Europe/Istanbul" }).format(new Date()));
   const [scope, setScope] = useState("");
   const [filter, setFilter] = useState("all");
   const [doc, setDoc] = useState<OpenDoc | null>(null);
@@ -137,25 +139,29 @@ export function QualityCenter({ api, spaces, settings, notify, reloadSpaces }: {
   const shared = spaces.map(s => s.membershipAccess ? { ...s, ...s.membershipAccess } : s).filter(s =>
     s.kind === "SHARED" && (s.provisioningStatus ?? "ACTIVE") === "ACTIVE" && (s.isOwner || (!s.closedAt && s.permissions?.includes("VIEW"))));
   const writable = shared.filter(s => !s.closedAt && (s.isOwner || s.permissions?.includes("UPLOAD")));
+  const auditSpace = shared.find(s => s.id === findingSpace) ?? writable[0] ?? shared[0];
   const rows = list.data ?? [];
   const visible = rows.filter(r => filter === "all" || (filter === "late" ? r.overdue : filter === "open" ? r.status !== "CLOSED" : r.status === "CLOSED"));
   const refresh = () => { list.refresh(); readings.refresh(); };
   const overview = () => { setView({ kind: "overview" }); refresh(); };
   const openCase = (id: string) => setView({ kind: "case", id });
   const openFinding = (id: string) => setView({ kind: "finding", id });
+  const openPlan = (id: string) => setView({ kind: "audit-plan", id });
   const refreshPage = () => {
     refresh();
     setDetailTick(n => n + 1);
     void reloadSpaces().catch(error => notify("error", errorMessage(error, "Ortak alanlar yenilenemedi.")));
   };
   return <section className="content dms-content quality-center"><header className="page-heading"><div><h1>Kalite Merkezi</h1>
-    <p>Size dağıtılan belge sürümlerini, iç denetim bulgularını ve DÖF kayıtlarını takip edin.</p></div><div className="heading-actions">
+    <p>Belge dağıtımlarını, iç denetim planlarını, bulguları ve DÖF kayıtlarını takip edin.</p></div><div className="heading-actions">
     <button className="secondary-button" onClick={refreshPage}><RefreshCw size={16} />Yenile</button>
     {writable.length > 0 && <button className="primary-button" onClick={() => setView({ kind: "new-case" })}><Plus size={16} />Uygunsuzluk aç</button>}
   </div></header>
     {view.kind === "new-case" ? <CaseForm api={api} spaces={writable} onCancel={overview} onCreated={openCase} /> :
     view.kind === "case" ? <CasePanel key={view.id + detailTick} api={api} id={view.id} onBack={overview} onChange={list.refresh} openDoc={setDoc} openFinding={openFinding} /> :
-    view.kind === "finding" ? <FindingDetail key={view.id + detailTick} api={api} id={view.id} onBack={overview} openCase={openCase} /> : <>
+    view.kind === "finding" ? <FindingDetail key={view.id + detailTick} api={api} id={view.id} onBack={overview} openCase={openCase} openPlan={openPlan} processFile={processFile} /> :
+    view.kind === "audit-plan" ? <AuditPlanDetail key={view.id + detailTick} api={api} id={view.id} openFinding={openFinding} openCase={openCase}
+      onBack={(spaceId, year) => { if (spaceId && year) { setFindingSpace(spaceId); setAuditYear(year); } overview(); }} /> : <>
       <section className="management-card dms-panel quality-panel"><h2><BookOpenCheck size={20} /> Okuma ve gözden geçirme</h2>
         {readings.error && <p role="alert" className="dms-notice error">{readings.error}</p>}
         {!readings.data && !readings.error && <p role="status">Okuma atamaları yükleniyor…</p>}
@@ -164,6 +170,8 @@ export function QualityCenter({ api, spaces, settings, notify, reloadSpaces }: {
           <span>{r.mine ? "Okuma teyidiniz bekleniyor" : `${r.pending} teyit bekliyor`}</span>{r.nextReviewAt && <span>Gözden geçirme · {formatDate(r.nextReviewAt)}</span>}</div>)}
       </section>
       <FindingsPanel key={detailTick} api={api} spaces={shared} writable={writable} selected={findingSpace} select={setFindingSpace} onOpen={openFinding} />
+      {auditSpace && <AuditProgram key={auditSpace.id + detailTick} api={api} space={auditSpace} spaces={shared}
+        select={setFindingSpace} year={auditYear} setYear={setAuditYear} onOpen={openPlan} />}
       <section className="management-card dms-panel quality-panel"><h2><ClipboardCheck size={20} /> Uygunsuzluk ve DÖF kayıtları</h2>
         <div className="quality-filters"><label className="dms-inline-label">Ortak alan <select className="dms-select" value={scope} onChange={e => setScope(e.target.value)}><option value="">Tüm alanlar</option>{shared.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
         <label className="dms-inline-label">Kayıt durumu <select className="dms-select" value={filter} onChange={e => setFilter(e.target.value)}><option value="all">Tüm durumlar</option><option value="open">Açık kayıtlar</option><option value="late">Gecikenler</option><option value="closed">Kapalı</option></select></label>
