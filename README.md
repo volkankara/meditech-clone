@@ -2,6 +2,16 @@
 
 Türkçe insan kaynakları ve doküman yönetimi uygulaması. React ve Express aynı adresi kullanır. PostgreSQL, personel kayıtlarının, kararların, oturumların ve yüklenen dosya sürümlerinin kalıcı kaynağıdır.
 
+## FileHub Kalite Merkezi
+
+Bu dalda Buray Kurumsal Portal depo kökünde, FileHub ise `filehub/` dizininde bulunur. FileHub komutlarını bu dizinde çalıştırın. [FileHub kurulumu](filehub/README.md)
+
+Kalite Merkezi, yayımlanmış belge sürümlerinin dağıtımını ve kişi bazında okuma teyidini izler. Uygunsuzluklar için kök neden, aksiyon, kanıt, etkinlik kontrolü ve bağımsız kapanış aynı kayıtta tutulur. [İki sürecin kullanım kılavuzu](filehub/docs/document-management.md#kalite-merkezi)
+
+- [Önce ve sonra karşılaştırması (PDF)](filehub/artifacts/documents/FileHub-Kalite-Merkezi-Oncesi-Sonrasi.pdf) ve [etkileşimli sürümü (HTML)](filehub/artifacts/documents/FileHub-Kalite-Merkezi-Oncesi-Sonrasi.html)
+- [İSG örnek talimatı (PDF)](filehub/artifacts/documents/ISG-Katilim-Kontrol-Talimati.pdf)
+- [QDMS karşılaştırması, İSG kayıtlarının durumu ve geliştirme sırası](filehub/docs/reports/2026-12-02-filehub-qdms-denetimi.md) · [Denetim kanıtları (JSON)](filehub/docs/reports/2026-12-02-filehub-qdms-kanit.json)
+
 ## Yerel kullanım
 
 Node.js 22.13 veya üstü ve npm gerekir. Proje dizininde çalıştırın.

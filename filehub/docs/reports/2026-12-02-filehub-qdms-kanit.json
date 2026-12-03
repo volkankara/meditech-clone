@@ -1,0 +1,635 @@
+{
+  "schemaVersion": 1,
+  "auditDate": "2026-12-02",
+  "scope": "FileHub kişisel dalı ve QDMS kalan yol haritası",
+  "source": {
+    "branch": "volkankara",
+    "applicationCommit": "bae8a36c7d47f6d9c2d39208b66b67d8682da7c5",
+    "packageLockSha256": "a1fb7bf94d617fa915f9efdff60b510abd69dc27b36cfc692c1d6f3b3fc4a0b4"
+  },
+  "methods": [
+    "first-party-product-documentation",
+    "review-of-schema-routes-service-and-ui",
+    "read-only-repeatable-read-snapshot",
+    "isolated-automated-tests",
+    "package-lock-registry-audit",
+    "existing-migration-evidence-hash-comparison"
+  ],
+  "firstLiveCheck": "2026-12-02 16:27:44",
+  "latestLiveRead": {
+    "branch": "volkankara",
+    "commit": "bae8a36c7d47f6d9c2d39208b66b67d8682da7c5",
+    "checked": "2026-12-02 16:47:05",
+    "timezone": "Europe/Istanbul",
+    "pg": "18.4",
+    "readOnly": "on",
+    "port": 5443,
+    "health": {
+      "portal": 200,
+      "api": 200
+    },
+    "migrations": {
+      "repo": 38,
+      "completed": 38,
+      "unfinished": 0,
+      "pending": [],
+      "unexpected": [],
+      "qualityChecksum": true
+    },
+    "receipt": [
+      {
+        "username": "volkankara",
+        "number": "BRY-2026-000001",
+        "title": "Örnek talimat - İSG bilgilendirmesinde katılım kontrolü",
+        "sequence": 1,
+        "current": true,
+        "issued": "2026-12-02 15:04:54",
+        "acknowledged": null,
+        "withdrawn": null
+      },
+      {
+        "username": "volkankara.admin",
+        "number": "BRY-2026-000001",
+        "title": "Örnek talimat - İSG bilgilendirmesinde katılım kontrolü",
+        "sequence": 1,
+        "current": true,
+        "issued": "2026-12-02 15:54:44",
+        "acknowledged": null,
+        "withdrawn": null
+      }
+    ],
+    "case": {
+      "number": 1,
+      "title": "Örnek uygunsuzluk - İSG katılım formunda eksik teyit",
+      "status": "CLOSED",
+      "closed": "2026-12-02 16:13:23",
+      "owner": "isg.uzman1",
+      "actions": 1,
+      "completed": 1
+    },
+    "events": [
+      {
+        "kind": "Açıldı",
+        "username": "isg.uzman1",
+        "at": "2026-12-02 15:05:36"
+      },
+      {
+        "kind": "Aksiyon planlandı",
+        "username": "isg.uzman1",
+        "at": "2026-12-02 15:05:36"
+      },
+      {
+        "kind": "Aksiyon tamamlandı",
+        "username": "isg.asistan",
+        "at": "2026-12-02 15:05:36"
+      },
+      {
+        "kind": "Etkinlik kontrolüne gönderildi",
+        "username": "isg.uzman1",
+        "at": "2026-12-02 15:05:36"
+      },
+      {
+        "kind": "Etkinliği doğrulandı ve kapatıldı",
+        "username": "volkankara.admin",
+        "at": "2026-12-02 16:13:23"
+      }
+    ],
+    "role": {
+      "username": "volkankara.admin",
+      "role": "REVIEWER",
+      "permissions": 67,
+      "name": "İSG"
+    },
+    "integrity": {
+      "cases": 1,
+      "actions": 1,
+      "plans": 1,
+      "receipts": 2,
+      "copies": 0,
+      "reviews": 0,
+      "status_time_mismatch": 0,
+      "incomplete_in_verification_or_closed": 0,
+      "missing_closure_event": 0
+    }
+  },
+  "migrationArchive": {
+    "reference": "FileHub-volkankara/yedekler/20261202115050Z",
+    "inputs": [
+      "before.json",
+      "after.json",
+      "dosya-dogrulamasi.json",
+      "SHA256.txt",
+      "FileHub-veri-oncesi.tar"
+    ],
+    "common": 58,
+    "matched": 58,
+    "diffCount": 0,
+    "rows": 2011,
+    "documents": 22,
+    "versions": 36,
+    "storage": {
+      "versions": 36,
+      "matched": 36,
+      "missing": 0,
+      "different": 0
+    },
+    "archiveDigestMatches": true,
+    "archiveBytes": 154247680,
+    "archiveSha256": "e54ba2f194b3440127b14e6740cdfcce5ed00fce9f53a9002ed4efbf04d77a86"
+  },
+  "testEnvironment": {
+    "os": "Windows",
+    "node": "26.8.2",
+    "npm": "11.19.1",
+    "browser": "Chrome (Playwright)",
+    "scope": "Geçici kopya, ayrı PostgreSQL ve depolama test çifti. ERP hizmeti sentetik.",
+    "integrationFiles": 43,
+    "qualityCases": [
+      "Sekmeye bağlantı, giriş, yenileme ve atamasız kullanıcı",
+      "Kontrollü sürüm yayını, kişi bazında teyit, gözden geçirme ve basılı kopya iadesi",
+      "DÖF planlama, kanıt, iade, düzeltme ve bağımsız kapanış",
+      "Bölüm üyeliği ve sürüm bildiriminin teyitten ayrı kaydı"
+    ],
+    "ocrAssetsVerifiedBySha256": 7
+  },
+  "testRuns": [
+    {
+      "id": "quality",
+      "exit": 0,
+      "signal": null,
+      "start": "2026-12-02T13:26:57.752Z",
+      "seconds": 60,
+      "counts": [
+        "4 passed (35.3s)"
+      ],
+      "failures": [],
+      "interpretation": "Son koşu"
+    },
+    {
+      "id": "unit",
+      "exit": 1,
+      "signal": null,
+      "start": "2026-12-02T13:27:57.783Z",
+      "seconds": 790,
+      "counts": [
+        "ℹ tests 175",
+        "ℹ suites 0",
+        "ℹ pass 167",
+        "ℹ fail 0",
+        "ℹ cancelled 1",
+        "ℹ skipped 7",
+        "ℹ todo 0",
+        "ℹ duration_ms 789814.4131"
+      ],
+      "failures": [
+        "✖ server OCR reads Turkish certificate using local traineddata (60010.872ms)",
+        "✖ failing tests:",
+        "✖ server OCR reads Turkish certificate using local traineddata (60010.872ms)"
+      ],
+      "interpretation": "İlk koşu, geçici kopya OCR varlıkları eksik. Tam tekrar unit-prepared ile başarılı."
+    },
+    {
+      "id": "typescript",
+      "exit": 0,
+      "signal": null,
+      "start": "2026-12-02T13:41:07.734Z",
+      "seconds": 10,
+      "counts": [],
+      "failures": [],
+      "interpretation": "Son koşu"
+    },
+    {
+      "id": "lint",
+      "exit": 0,
+      "signal": null,
+      "start": "2026-12-02T13:41:17.916Z",
+      "seconds": 18,
+      "counts": [],
+      "failures": [],
+      "interpretation": "Son koşu"
+    },
+    {
+      "id": "build",
+      "exit": 0,
+      "signal": null,
+      "start": "2026-12-02T13:41:35.954Z",
+      "seconds": 6,
+      "counts": [],
+      "failures": [],
+      "interpretation": "Son koşu"
+    },
+    {
+      "id": "render",
+      "exit": 0,
+      "signal": null,
+      "start": "2026-12-02T13:41:41.703Z",
+      "seconds": 0,
+      "counts": [
+        "ℹ tests 2",
+        "ℹ suites 0",
+        "ℹ pass 2",
+        "ℹ fail 0",
+        "ℹ cancelled 0",
+        "ℹ skipped 0",
+        "ℹ todo 0",
+        "ℹ duration_ms 283.2572"
+      ],
+      "failures": [],
+      "interpretation": "Son koşu"
+    },
+    {
+      "id": "integration",
+      "exit": 0,
+      "signal": null,
+      "start": "2026-12-02T13:41:42.037Z",
+      "seconds": 238,
+      "counts": [
+        "ℹ tests 67",
+        "ℹ suites 0",
+        "ℹ pass 66",
+        "ℹ fail 0",
+        "ℹ cancelled 0",
+        "ℹ skipped 1",
+        "ℹ todo 0",
+        "ℹ duration_ms 224676.8243"
+      ],
+      "failures": [],
+      "interpretation": "Son koşu"
+    },
+    {
+      "id": "erp-templates-worker",
+      "exit": 0,
+      "signal": null,
+      "start": "2026-12-02T13:45:39.583Z",
+      "seconds": 48,
+      "counts": [
+        "7 passed (32.3s)"
+      ],
+      "failures": [],
+      "interpretation": "Son koşu"
+    },
+    {
+      "id": "unit-prepared",
+      "exit": 0,
+      "signal": null,
+      "start": "2026-12-02T13:41:23.714Z",
+      "seconds": 4,
+      "counts": [
+        "ℹ tests 175",
+        "ℹ pass 168",
+        "ℹ fail 0",
+        "ℹ cancelled 0",
+        "ℹ skipped 7",
+        "ℹ todo 0"
+      ],
+      "failures": [],
+      "interpretation": "İşlemci ve dil kaynakları tamamlandıktan sonra tüm birim testlerinin tekrarı"
+    },
+    {
+      "id": "built-portal",
+      "start": "2026-12-02T13:46:19.395Z",
+      "startupTest": true,
+      "html": true,
+      "loginHeading": true,
+      "hydration": true,
+      "seconds": 1,
+      "exit": 0
+    }
+  ],
+  "dependencyAudit": {
+    "asOf": "2026-12-02",
+    "registry": "https://registry.npmjs.org",
+    "mode": "npm audit --json --package-lock-only --ignore-scripts (ayrıca --omit=dev)",
+    "unit": "npm tarafından raporlanan etkilenen paketler",
+    "lockVersions": {
+      "react-server-dom-webpack": "19.2.8",
+      "cross-spawn": "7.0.6",
+      "zod": "4.4.3",
+      "effect": "3.21.0",
+      "vinext": "1.0.1",
+      "braces": "3.0.3"
+    },
+    "profiles": [
+      {
+        "profile": "full",
+        "exit": 1,
+        "counts": {
+          "info": 0,
+          "low": 1,
+          "moderate": 13,
+          "high": 12,
+          "critical": 2,
+          "total": 28
+        },
+        "packages": [
+          {
+            "name": "@cloudflare/vite-plugin",
+            "severity": "high",
+            "direct": true
+          },
+          {
+            "name": "@prisma/config",
+            "severity": "high",
+            "direct": false
+          },
+          {
+            "name": "@typescript-eslint/eslint-plugin",
+            "severity": "moderate",
+            "direct": false
+          },
+          {
+            "name": "@typescript-eslint/parser",
+            "severity": "moderate",
+            "direct": false
+          },
+          {
+            "name": "@typescript-eslint/type-utils",
+            "severity": "moderate",
+            "direct": false
+          },
+          {
+            "name": "@typescript-eslint/typescript-estree",
+            "severity": "moderate",
+            "direct": false
+          },
+          {
+            "name": "@typescript-eslint/utils",
+            "severity": "moderate",
+            "direct": false
+          },
+          {
+            "name": "archiver",
+            "severity": "moderate",
+            "direct": true
+          },
+          {
+            "name": "cross-spawn",
+            "severity": "critical",
+            "direct": false,
+            "advisories": [
+              "https://github.com/advisories/GHSA-ghv9-86vm-4v8m"
+            ]
+          },
+          {
+            "name": "effect",
+            "severity": "high",
+            "direct": false,
+            "advisories": [
+              "https://github.com/advisories/GHSA-7589-6fvf-x4pw"
+            ]
+          },
+          {
+            "name": "fast-uri",
+            "severity": "moderate",
+            "direct": false,
+            "advisories": [
+              "https://github.com/advisories/GHSA-333x-w4r6-6crp",
+              "https://github.com/advisories/GHSA-w74x-v6f9-j3xg",
+              "https://github.com/advisories/GHSA-wjr9-j795-jxcr",
+              "https://github.com/advisories/GHSA-xhq7-xmqj-769h"
+            ]
+          },
+          {
+            "name": "fast-xml-parser",
+            "severity": "moderate",
+            "direct": true,
+            "advisories": [
+              "https://github.com/advisories/GHSA-474x-hrwr-fgx4",
+              "https://github.com/advisories/GHSA-7cfw-w2rf-f3jc"
+            ]
+          },
+          {
+            "name": "fastify",
+            "severity": "low",
+            "direct": true,
+            "advisories": [
+              "https://github.com/advisories/GHSA-389g-gv7q-r4x8"
+            ]
+          },
+          {
+            "name": "ip-address",
+            "severity": "moderate",
+            "direct": false,
+            "advisories": [
+              "https://github.com/advisories/GHSA-rxp7-6hxx-x8q5"
+            ]
+          },
+          {
+            "name": "miniflare",
+            "severity": "high",
+            "direct": false
+          },
+          {
+            "name": "minimatch",
+            "severity": "moderate",
+            "direct": false,
+            "advisories": [
+              "https://github.com/advisories/GHSA-c859-jr93-m5j4",
+              "https://github.com/advisories/GHSA-g3hv-75wg-m249"
+            ]
+          },
+          {
+            "name": "prisma",
+            "severity": "high",
+            "direct": true
+          },
+          {
+            "name": "react-server-dom-webpack",
+            "severity": "critical",
+            "direct": true,
+            "advisories": [
+              "https://github.com/advisories/GHSA-xqc2-xf4c-x3h3"
+            ]
+          },
+          {
+            "name": "readdir-glob",
+            "severity": "moderate",
+            "direct": false
+          },
+          {
+            "name": "sharp",
+            "severity": "high",
+            "direct": false,
+            "advisories": [
+              "https://github.com/advisories/GHSA-wq5f-xc86-pv6w"
+            ]
+          },
+          {
+            "name": "source-map-js",
+            "severity": "high",
+            "direct": false,
+            "advisories": [
+              "https://github.com/advisories/GHSA-68fv-2mgg-jv7q"
+            ]
+          },
+          {
+            "name": "terser",
+            "severity": "moderate",
+            "direct": false,
+            "advisories": [
+              "https://github.com/advisories/GHSA-6jpm-p5cq-9q44"
+            ]
+          },
+          {
+            "name": "typescript-eslint",
+            "severity": "moderate",
+            "direct": true
+          },
+          {
+            "name": "undici",
+            "severity": "high",
+            "direct": false,
+            "advisories": [
+              "https://github.com/advisories/GHSA-2m5v-pch6-74hx",
+              "https://github.com/advisories/GHSA-4qv8-2p9j-2685",
+              "https://github.com/advisories/GHSA-4w7w-5xrc-9h26",
+              "https://github.com/advisories/GHSA-55wc-3pg8-jfw6",
+              "https://github.com/advisories/GHSA-9fm3-97px-rjf6",
+              "https://github.com/advisories/GHSA-f72v-6w45-q472",
+              "https://github.com/advisories/GHSA-qrxm-fqhp-jwvm",
+              "https://github.com/advisories/GHSA-xjj6-f33q-929c"
+            ]
+          },
+          {
+            "name": "vite",
+            "severity": "high",
+            "direct": true,
+            "advisories": [
+              "https://github.com/advisories/GHSA-587h-7wmj-h5pm",
+              "https://github.com/advisories/GHSA-698v-4r3x-3vcv",
+              "https://github.com/advisories/GHSA-9jrq-w75r-8gcw",
+              "https://github.com/advisories/GHSA-r825-w8mm-5pxw",
+              "https://github.com/advisories/GHSA-rq7h-c2jc-7f22",
+              "https://github.com/advisories/GHSA-vfpm-58rq-9qcg"
+            ]
+          },
+          {
+            "name": "wrangler",
+            "severity": "high",
+            "direct": true
+          },
+          {
+            "name": "ws",
+            "severity": "high",
+            "direct": false,
+            "advisories": [
+              "https://github.com/advisories/GHSA-37g9-w4hg-h9qr"
+            ]
+          },
+          {
+            "name": "zod",
+            "severity": "high",
+            "direct": true,
+            "advisories": [
+              "https://github.com/advisories/GHSA-mrhx-c7xc-m3w5"
+            ]
+          }
+        ]
+      },
+      {
+        "profile": "production",
+        "exit": 1,
+        "counts": {
+          "info": 0,
+          "low": 1,
+          "moderate": 6,
+          "high": 4,
+          "critical": 0,
+          "total": 11
+        },
+        "packages": [
+          {
+            "name": "@prisma/config",
+            "severity": "high",
+            "direct": false
+          },
+          {
+            "name": "archiver",
+            "severity": "moderate",
+            "direct": true
+          },
+          {
+            "name": "effect",
+            "severity": "high",
+            "direct": false,
+            "advisories": [
+              "https://github.com/advisories/GHSA-7589-6fvf-x4pw"
+            ]
+          },
+          {
+            "name": "fast-uri",
+            "severity": "moderate",
+            "direct": false,
+            "advisories": [
+              "https://github.com/advisories/GHSA-333x-w4r6-6crp",
+              "https://github.com/advisories/GHSA-w74x-v6f9-j3xg",
+              "https://github.com/advisories/GHSA-wjr9-j795-jxcr",
+              "https://github.com/advisories/GHSA-xhq7-xmqj-769h"
+            ]
+          },
+          {
+            "name": "fast-xml-parser",
+            "severity": "moderate",
+            "direct": true,
+            "advisories": [
+              "https://github.com/advisories/GHSA-474x-hrwr-fgx4",
+              "https://github.com/advisories/GHSA-7cfw-w2rf-f3jc"
+            ]
+          },
+          {
+            "name": "fastify",
+            "severity": "low",
+            "direct": true,
+            "advisories": [
+              "https://github.com/advisories/GHSA-389g-gv7q-r4x8"
+            ]
+          },
+          {
+            "name": "ip-address",
+            "severity": "moderate",
+            "direct": false,
+            "advisories": [
+              "https://github.com/advisories/GHSA-rxp7-6hxx-x8q5"
+            ]
+          },
+          {
+            "name": "minimatch",
+            "severity": "moderate",
+            "direct": false,
+            "advisories": [
+              "https://github.com/advisories/GHSA-c859-jr93-m5j4",
+              "https://github.com/advisories/GHSA-g3hv-75wg-m249"
+            ]
+          },
+          {
+            "name": "prisma",
+            "severity": "high",
+            "direct": true
+          },
+          {
+            "name": "readdir-glob",
+            "severity": "moderate",
+            "direct": false
+          },
+          {
+            "name": "zod",
+            "severity": "high",
+            "direct": true,
+            "advisories": [
+              "https://github.com/advisories/GHSA-mrhx-c7xc-m3w5"
+            ]
+          }
+        ]
+      }
+    ],
+    "withdrawnReference": "https://github.com/advisories/GHSA-vfj7-8cjw-p6xm"
+  },
+  "untested": [
+    "Gerçek ERP ve kurum kimliği",
+    "Bu sürümle üretim Nextcloud ve ClamAV",
+    "Üretim imajından tam geri yükleme ve süreleri",
+    "Hacim ve gecikme ölçümü",
+    "Windows’ta atlanan 7 birim ve 1 entegrasyon senaryosu",
+    "Lisanslı QDMS ortamı ve lisans kapsamı"
+  ]
+}
