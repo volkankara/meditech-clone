@@ -9,7 +9,7 @@ import { prisma } from "../lib/prisma.js";
 import { effectivePermissions } from "./access.js";
 import { auditEntry, createActivityAudit, type AuditRequestContext } from "./audit.js";
 
-export const person = { id: true, displayName: true } as const;
+export const person = { id: true, displayName: true, username: true } as const;
 const versionInfo = { id: true, sequence: true, metadata: true, document: { select: { id: true, title: true, number: true } } } as const;
 type DB = Prisma.TransactionClient;
 
@@ -37,7 +37,7 @@ export async function requireQualityWriter(db: DB, spaceId: string, actor: strin
 }
 
 export async function recordCaseOpening(db: DB, request: AuditRequestContext,
-  record: { id: string; spaceId: string; description: string; reporterId: string }, source?: { findingId: string } | { complaintId: string }) {
+  record: { id: string; spaceId: string; description: string; reporterId: string }, source?: { findingId: string } | { complaintId: string } | { calibrationId: string }) {
   await db.qualityEvent.create({ data: {
     caseId: record.id, actorId: record.reporterId, kind: "Açıldı", note: record.description,
   } });
@@ -142,7 +142,8 @@ export async function caseDetail(id: string, actor: string) {
   const { record, canPlan, canVerify } = await caseAccess(prisma, id, actor);
   const events = await prisma.qualityEvent.findMany({ where: { caseId: id }, include: { actor: { select: person } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
   const withEvidence = await visibleQualityEvidence(record.spaceId, actor, [...record.actions, ...events]);
-  return { ...record, version: record.version && releasedVersion(record.version),
+  const calibration = await prisma.qualityCalibration.findUnique({ where: { caseId: id }, select: { id: true, device: { select: { id: true, name: true, serial: true } } } });
+  return { ...record, calibration, version: record.version && releasedVersion(record.version),
     actions: record.actions.map(withEvidence), events: events.map(withEvidence), canPlan, canVerify, actor };
 }
 

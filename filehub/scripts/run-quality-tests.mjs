@@ -19,7 +19,7 @@ try {
   await runStep("quality-admin", [cli.tsx, "server/scripts/create-admin.ts", stack.settings.adminUsername, "Kalite Test Yöneticisi", stack.settings.adminPassword], stack.env);
   await runStep("quality-integration", [cli.tsx, "--test", "--test-concurrency=1",
     "tests/integration/quality-finding-migration.test.ts", "tests/integration/audit-plan-migration.test.ts", "tests/integration/complaint-erp.test.ts"], stack.env, { echo: true });
-  await runStep("quality-browser", [cli.playwright, "test", "tests/e2e/quality.spec.ts", "tests/e2e/audit-program.spec.ts", "tests/e2e/complaints.spec.ts",
+  await runStep("quality-browser", [cli.playwright, "test", "tests/e2e/quality.spec.ts", "tests/e2e/audit-program.spec.ts", "tests/e2e/complaints.spec.ts", "tests/e2e/quality-registers.spec.ts",
     ...process.argv.slice(2), "--output=" + path.join(dir, "browser")], {
     ...stack.env, PLAYWRIGHT_BASE_URL: stack.urls.web, E2E_ADMIN_USERNAME: stack.settings.adminUsername, E2E_ADMIN_PASSWORD: stack.settings.adminPassword,
   }, { echo: true });

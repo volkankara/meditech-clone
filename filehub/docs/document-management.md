@@ -2,6 +2,14 @@
 
 ## Kalite Merkezi
 
+**Okuma terminleri ve gecikmeler.** Belgenin **Dağıtım ve okuma** sekmesinde yeni atamalar için süreyi gün olarak belirleyin. Var olan bir atamanın son gününü alıcının satırında değiştirebilirsiniz. Son gün Türkiye takvimine göre dahildir. Gün dolunca alıcıya veya DÖF aksiyon sorumlusuna bir portal bildirimi açılır. Üç gün geciken okuma alan sahibine, aksiyon ise DÖF sorumlusuna da görünür. Aynı kişi ve termin için tek uyarı gösterilir. Teyidi verilmiş, geri çekilmiş ya da eski sürümde kalmış okumalar ve tamamlanmış aksiyonlar açık bildirimlerden düşer. İşlem geçmişinde kullanıcı adı ve saniyesiyle Türkiye saati görünür.
+
+**Kalite göstergeleri.** Ortak alanı seçin ve bir göstergenin başlığını açın. Bekleyen teyit sayısı geçerli sürümdeki kişi atamalarını, geciken aksiyon sayısı süresi geçen açık aksiyonları sayar. Ortalama ilk müşteri yanıtı, yanıt kaydı olan şikâyetlerde alım ile en erken yanıt arasındaki takvim günlerinin ortalamasıdır. Her satırdan dayanak kayda gidebilirsiniz.
+
+**Cihaz ve kalibrasyon.** Seri numarası, konum, sorumlu, ölçü birimi, alt ve üst limit, ilk termin ve kalibrasyon aralığıyla cihazı kaydedin. Her ölçüm için gün, değer, kullanım kararı ve yayımlanmış sertifika sürümü seçin. Güncel termin en son ölçüm gününe kalibrasyon aralığı eklenerek hesaplanır. Limit dışı ölçümde cihazı kullanım dışına alın ve ölçüm satırından DÖF açın. Sertifikanın sonraki revizyonunda geçmiş ölçüm özgün sürümünü açar.
+
+**Tedarikçi kalitesi.** Alan düzenleyicisi, ağırlıkları toplam yüzde 100 olan ölçütleri, yürürlük gününü ve iki karar eşiğini yayımlar. Tedarikçinin dönem sonu hangi sürümün uygulanacağını belirler. Her ölçüte 0–100 puan verin ve dayanak DÖF kayıtlarını seçin. Eşikler ve ağırlıklar sonraki sürümlerde değişse de her değerlendirme kendi hesabını saklar. **Onaylı liste tarihi** alanı, seçilen gün itibarıyla her tedarikçinin son kararını kullanır.
+
 **Müşteri şikâyetleri.** **Kalite Merkezi → Müşteri şikâyetleri** bölümünde ortak alanı seçip **Yeni şikâyet** ile kayıt açın. Firma adını girin veya kurumunuzda ERP bağlantısı açıksa firmayı dizinden seçin. Proje veya ürün referansını, alım kanalını, alım ve son yanıt tarihlerini, sorumluyu ve varsa çözüm ekibini kaydedin. Sistem şikâyete bir takip numarası verir.
 
 Şikâyet sorumlusu, çözüm ekibi veya alan düzenleyicisi **Müşteri yanıtı ekle** ile müşteriye hangi gün ne iletildiğini kaydeder. Yanıtı kaydeden kullanıcı ve kayıt saati geçmişte görünür. **Yanıtı gecikenler**, Türkiye tarihine göre hedef günü geçmiş ve henüz yanıtı kaydedilmemiş şikâyetleri gösterir. İlk yanıt süresi, alım günü ile en erken müşteri yanıtı arasındaki takvim günü farkıdır. Sonraki yanıtlar da geçmişte saklanır.

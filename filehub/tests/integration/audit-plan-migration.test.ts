@@ -20,7 +20,7 @@ async function snapshot(db: PrismaClient) {
     cases: await db.$queryRaw`SELECT to_jsonb(q) - 'complaintId' AS data FROM "QualityCase" q ORDER BY number`,
     actions: await db.$queryRaw`SELECT * FROM "QualityAction" ORDER BY id`,
     events: await db.$queryRaw`SELECT * FROM "QualityEvent" ORDER BY id`,
-    receipts: await db.$queryRaw`SELECT * FROM "ReleaseReadReceipt" ORDER BY "versionId", "userId"`,
+    receipts: await db.$queryRaw`SELECT to_jsonb(r) - 'dueOn' AS data FROM "ReleaseReadReceipt" r ORDER BY "versionId", "userId"`,
     audit: await db.$queryRaw`SELECT * FROM "ActivityLog" ORDER BY id`,
   };
 }
@@ -61,7 +61,7 @@ test("audit and complaint upgrades preserve legacy quality history and enforce i
     await db.documentVersion.create({ data: { id: version, documentId: doc, sequence: 1, storagePath: "test/talimat.txt", filename: "talimat.txt",
       mime: "text/plain", size: 1n, sha256: "0".repeat(64), metadata: {}, createdById: owner } });
     await db.document.update({ where: { id: doc }, data: { currentVersionId: version, releasedVersionId: version } });
-    await db.releaseReadReceipt.create({ data: { versionId: version, userId: owner, issuedAt: recorded, acknowledgedAt: closed } });
+    await db.releaseReadReceipt.createMany({ data: [{ versionId: version, userId: owner, issuedAt: recorded, acknowledgedAt: closed }] });
     await db.$executeRaw`INSERT INTO "InternalAuditFinding" (id, "spaceId", "reporterId", "auditReference", title, description, "createdAt")
       VALUES (${finding}::uuid, ${space}::uuid, ${owner}::uuid, 'İD-ÖRNEK', 'Kayıt eksik', 'Eski denetim bulgusu', ${recorded})`;
     const shared = { spaceId: space, source: "İç denetim", title: "DÖF örneği", description: "Geçmiş kayıt", ownerId: owner, reporterId: owner, dueAt: closed };
@@ -121,6 +121,12 @@ test("audit and complaint upgrades preserve legacy quality history and enforce i
     await deploy();
     assert.deepEqual(await ledger(), withComplaints);
     assert.deepEqual(await snapshot(db), before);
+    for(const name of ["20261203000400_quality_deadlines","20261203000500_quality_calibration","20261203000600_supplier_quality"]) await copyMigration(name);
+    await deploy();
+    assert.deepEqual(await snapshot(db),before);
+    assert.equal((await db.releaseReadReceipt.findFirstOrThrow()).dueOn,null);
+    assert.equal(await db.qualityDevice.count(),0);
+    assert.equal(await db.supplierAssessment.count(),0);
   } finally {
     await db.$disconnect();
     await prisma.$executeRawUnsafe('DROP SCHEMA "' + schema + '" CASCADE');

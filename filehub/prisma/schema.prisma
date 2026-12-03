@@ -183,6 +183,12 @@ model User {
   qualityActions  QualityAction[]
   qualityEvents   QualityEvent[]
   releaseReceipts ReleaseReadReceipt[]
+  qualityDevices QualityDevice[]
+  calibrationsRecorded QualityCalibration[]
+  supplierRubrics SupplierRubric[]
+  supplierAssessments SupplierAssessment[]
+  deadlineNotifications QualityDeadlineNotice[] @relation("DeadlineRecipient")
+  assignedDeadlines QualityDeadlineNotice[] @relation("DeadlineAssignee")
   releaseReviews  ReleaseReview[]
   id                String      @id @default(uuid()) @db.Uuid
   username          String      @unique @db.VarChar(64)
@@ -338,6 +344,9 @@ model SharedSpace {
   auditChecklists       AuditChecklist[]
   auditFindings         InternalAuditFinding[]
   qualityCases          QualityCase[]
+  qualityDevices        QualityDevice[]
+  qualitySuppliers      QualitySupplier[]
+  supplierRubrics       SupplierRubric[]
   id                    String             @id @default(uuid()) @db.Uuid
   name                  String             @db.VarChar(120)
   description           String?            @db.VarChar(500)
@@ -731,6 +740,7 @@ model DocumentVersion {
   comments        DocumentComment[]
   taskBatches     DocumentTaskBatch[]
   readReceipts    ReleaseReadReceipt[]
+  calibrationCertificates QualityCalibration[]
   qualityCases    QualityCase[]
   qualityEvidence QualityAction[]
   eventEvidence   QualityEvent[]
@@ -931,8 +941,11 @@ model QualityCase {
   reporter    User @relation("QualityReporter", fields: [reporterId], references: [id], onDelete: Restrict)
   actions     QualityAction[]
   events      QualityEvent[]
+  calibrations QualityCalibration[]
+  supplierSources SupplierAssessmentCase[]
   @@unique([findingId, spaceId])
   @@unique([complaintId, spaceId])
+  @@unique([id, spaceId])
   @@index([spaceId, status, dueAt])
 }
 
@@ -972,11 +985,118 @@ model QualityEvent {
   @@index([caseId, createdAt])
 }
 
+model QualityDevice {
+  id            String @id @default(uuid()) @db.Uuid
+  spaceId       String @db.Uuid
+  name          String @db.VarChar(160)
+  serial        String @db.VarChar(100)
+  location      String @db.VarChar(160)
+  ownerId       String @db.Uuid
+  unit          String @db.VarChar(40)
+  lowerLimit    Decimal @db.Decimal(16,6)
+  upperLimit    Decimal @db.Decimal(16,6)
+  intervalDays  Int
+  firstDueOn    DateTime @db.Date
+  createdAt     DateTime @default(now())
+  calibrations  QualityCalibration[]
+  owner         User @relation(fields:[ownerId],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  space         SharedSpace @relation(fields:[spaceId],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  @@unique([spaceId, serial])
+  @@unique([id, spaceId])
+}
+
+model QualityCalibration {
+  id             String @id @default(uuid()) @db.Uuid
+  spaceId        String @db.Uuid
+  deviceId       String @db.Uuid
+  device         QualityDevice @relation(fields: [deviceId, spaceId], references: [id, spaceId], onDelete: Restrict, onUpdate: NoAction)
+  certificate    DocumentVersion @relation(fields:[certificateId],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  actor          User @relation(fields:[actorId],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  qualityCase    QualityCase? @relation(fields:[caseId,spaceId],references:[id,spaceId],onDelete:Restrict,onUpdate:NoAction)
+  measuredOn     DateTime @db.Date
+  value          Decimal @db.Decimal(16,6)
+  withinLimits   Boolean
+  useDecision    String @db.VarChar(8)
+  note           String @db.VarChar(1500)
+  nextDueOn      DateTime @db.Date
+  certificateId  String @db.Uuid
+  actorId        String @db.Uuid
+  caseId         String? @unique @db.Uuid
+  createdAt      DateTime @default(now())
+  @@index([deviceId, measuredOn, createdAt])
+}
+
+model QualitySupplier {
+  id           String @id @default(uuid()) @db.Uuid
+  spaceId      String @db.Uuid
+  name         String @db.VarChar(250)
+  code         String @db.VarChar(80)
+  erpCompanyId String? @db.Uuid
+  erpTenantId  String? @db.Uuid
+  erpSource    String? @db.VarChar(20)
+  createdAt    DateTime @default(now())
+  space        SharedSpace @relation(fields:[spaceId],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  assessments  SupplierAssessment[]
+  @@unique([spaceId, code])
+  @@unique([id, spaceId])
+  @@unique([spaceId, erpTenantId, erpSource, erpCompanyId])
+}
+
+model SupplierRubric {
+  id          String @id @default(uuid()) @db.Uuid
+  spaceId     String @db.Uuid
+  version     Int
+  validFrom   DateTime @db.Date
+  criteria    Json
+  approveAt   Int
+  conditionAt Int
+  authorId    String @db.Uuid
+  createdAt   DateTime @default(now())
+  space       SharedSpace @relation(fields:[spaceId],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  author      User @relation(fields:[authorId],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  assessments SupplierAssessment[]
+  @@unique([spaceId, version])
+  @@unique([id, spaceId])
+}
+
+model SupplierAssessment {
+  id           String @id @default(uuid()) @db.Uuid
+  spaceId      String @db.Uuid
+  supplierId   String @db.Uuid
+  rubricId     String @db.Uuid
+  periodStart  DateTime @db.Date
+  periodEnd    DateTime @db.Date
+  decidedOn    DateTime @db.Date
+  scores       Json
+  hundredths   Int
+  decision     String @db.VarChar(12)
+  note         String @db.VarChar(2000)
+  authorId     String @db.Uuid
+  createdAt    DateTime @default(now())
+  supplier     QualitySupplier @relation(fields:[supplierId,spaceId],references:[id,spaceId],onDelete:NoAction,onUpdate:NoAction)
+  rubric       SupplierRubric @relation(fields:[rubricId,spaceId],references:[id,spaceId],onDelete:NoAction,onUpdate:NoAction)
+  author       User @relation(fields:[authorId],references:[id],onDelete:NoAction,onUpdate:NoAction)
+  sources      SupplierAssessmentCase[]
+  @@unique([id, spaceId])
+  @@unique([supplierId, periodStart, periodEnd])
+  @@index([spaceId, supplierId, decidedOn])
+}
+
+model SupplierAssessmentCase {
+  assessmentId String @db.Uuid
+  caseId       String @db.Uuid
+  spaceId      String @db.Uuid
+  assessment   SupplierAssessment @relation(fields:[assessmentId,spaceId],references:[id,spaceId],onDelete:NoAction,onUpdate:NoAction)
+  qualityCase  QualityCase @relation(fields:[caseId,spaceId],references:[id,spaceId],onDelete:NoAction,onUpdate:NoAction)
+  @@id([assessmentId, caseId])
+}
+
 model DocumentDistribution {
   documentId   String @id @db.Uuid
   userIds      String[] @db.Uuid
   unitIds      String[] @db.Uuid
   reviewDays   Int?
+  readDays     Int?
   nextReviewAt DateTime? @db.Date
   document     Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
 }
@@ -985,12 +1105,27 @@ model ReleaseReadReceipt {
   versionId      String @db.Uuid
   userId         String @db.Uuid
   issuedAt       DateTime @default(now())
+  dueOn          DateTime? @db.Date
   acknowledgedAt DateTime?
   withdrawnAt    DateTime?
   version        DocumentVersion @relation(fields: [versionId], references: [id], onDelete: Restrict)
   user           User @relation(fields: [userId], references: [id], onDelete: Restrict)
   @@id([versionId, userId])
   @@index([userId, acknowledgedAt])
+}
+
+model QualityDeadlineNotice {
+  id          String @id @default(uuid()) @db.Uuid
+  recipientId String @db.Uuid
+  sourceId    String @db.Uuid
+  assigneeId  String @db.Uuid
+  kind        String @db.VarChar(10)
+  dueOn       DateTime @db.Date
+  createdAt   DateTime @default(now())
+  recipient   User @relation("DeadlineRecipient",fields:[recipientId],references:[id],onDelete:Cascade,onUpdate:NoAction)
+  assignee    User @relation("DeadlineAssignee",fields:[assigneeId],references:[id],onDelete:Cascade,onUpdate:NoAction)
+  @@unique([kind, sourceId, assigneeId, recipientId, dueOn])
+  @@index([recipientId, createdAt])
 }
 
 model ReleasePaperCopy {

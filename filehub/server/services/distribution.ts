@@ -24,12 +24,13 @@ export function audience(plan: Pick<DocumentDistribution, "userIds" | "unitIds">
 }
 
 // The document row is locked by both the publisher and the distribution editor.
-export async function issueReadReceipts(tx: Prisma.TransactionClient, documentId: string, versionId: string, users: string[]) {
+export async function issueReadReceipts(tx: Prisma.TransactionClient, documentId: string, versionId: string, users: string[], readDays: number | null) {
   if (!users.length) return;
+  const dueOn = nextReview(readDays);
   const notificationKey = (userId: string) => `notification:release:${versionId}:${userId}`;
   const restored = await tx.releaseReadReceipt.updateManyAndReturn({
     where: { versionId, userId: { in: users }, withdrawnAt: { not: null }, acknowledgedAt: null },
-    data: { withdrawnAt: null }, select: { userId: true },
+    data: { withdrawnAt: null, dueOn }, select: { userId: true },
   });
   if (restored.length) {
     const existing = await tx.dmsOutbox.updateManyAndReturn({
@@ -40,7 +41,7 @@ export async function issueReadReceipts(tx: Prisma.TransactionClient, documentId
     await tx.notification.updateMany({ where: { eventId: { in: existing.map(e => e.id) } }, data: { readAt: null } });
   }
   const added = await tx.releaseReadReceipt.createManyAndReturn({
-    data: users.map(userId => ({ versionId, userId })), skipDuplicates: true, select: { userId: true },
+    data: users.map(userId => ({ versionId, userId, dueOn })), skipDuplicates: true, select: { userId: true },
   });
   if (!added.length) return;
   await tx.dmsOutbox.createMany({ data: added.map(({ userId }) => ({
@@ -55,7 +56,7 @@ export async function distributeOnApproval(tx: Prisma.TransactionClient, access:
   // Publication clears the workflow assignee. Evaluate recipients against that new state.
   const published: DocumentAccess = { ...access, document: { ...access.document, status: "APPROVED", assigneeId: null } };
   const candidates = await taskCandidates(published, null, tx);
-  await issueReadReceipts(tx, plan.documentId, versionId, audience(plan, candidates));
+  await issueReadReceipts(tx, plan.documentId, versionId, audience(plan, candidates), plan.readDays);
   await tx.documentDistribution.update({ where: { documentId: plan.documentId }, data: { nextReviewAt: nextReview(plan.reviewDays) } });
 }
 

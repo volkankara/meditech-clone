@@ -6,6 +6,8 @@ import { NextcloudClient } from "../nextcloud/client.js";
 import { DocumentWorker } from "../services/document-worker.js";
 import { deliverDocumentNotificationsOnce, enqueueExpiryRemindersOnce } from "../services/notifications.js";
 
+import { enqueueQualityDeadlines } from "../services/quality-deadlines.js";
+
 const config = loadConfig();
 if (!config.DMS_SERVER_PROCESSING_ENABLED) throw new Error("DMS_SERVER_PROCESSING_ENABLED gerekli.");
 const worker = new DocumentWorker(config, new DocumentStorage(new NextcloudClient(config)));
@@ -19,8 +21,8 @@ try {
   do {
     try {
       if (Date.now() >= nextReminderScan) {
-        const scheduled = await enqueueExpiryRemindersOnce();
-        nextReminderScan = scheduled < 50 ? Date.now() + 60_000 : 0;
+        const [scheduled, quality] = await Promise.all([enqueueExpiryRemindersOnce(), enqueueQualityDeadlines()]);
+        nextReminderScan = scheduled < 50 && quality < 250 ? Date.now() + 60_000 : 0;
       }
       const processed = await worker.runOnce();
       const notified = await deliverDocumentNotificationsOnce(undefined, config.DMS_PROCESSING_MAX_ATTEMPTS);

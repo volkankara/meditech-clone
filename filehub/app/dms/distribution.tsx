@@ -1,17 +1,17 @@
 "use client";
 import { useState, type FormEvent } from "react";
-import { formatDate, formatDateTime, type ApiClient } from "../portal-ui";
+import { formatCalendarDate, formatDate, formatQualityTime, type ApiClient } from "../portal-ui";
 import { documentFileUrl, postJson, type DocumentCore, type PageRow, type VersionRow } from "./shared";
 import { DocumentPreview } from "./document-preview";
 import { useQualityChange, useQualityData } from "./quality-hooks";
 
-type Person = { id: string; displayName: string };
+type Person = { id: string; displayName: string; username: string };
 type Release = { id: string; sequence: number };
 type Distribution = {
   actor: string; manages: boolean; active: boolean; canReturnCopy: boolean;
-  plan: { userIds: string[]; unitIds: string[]; reviewDays: number | null; nextReviewAt: string | null } | null;
+  plan: { userIds: string[]; unitIds: string[]; reviewDays: number | null; readDays: number | null; nextReviewAt: string | null } | null;
   candidates: { users: Person[]; groups: Array<{ id: string; name: string }> };
-  receipts: Array<{ userId: string; user: Person; version: Release; issuedAt: string; acknowledgedAt: string | null; withdrawnAt: string | null }>;
+  receipts: Array<{ userId: string; user: Person; version: Release; issuedAt: string; dueOn: string | null; acknowledgedAt: string | null; withdrawnAt: string | null }>;
   copies: Array<{ id: string; label: string; location: string; version: Release; returnedAt: string | null }>;
   reviews: Array<{ id: string; version: Release; createdAt: string; note: string; reviewer: Person }>;
 };
@@ -42,21 +42,29 @@ export function DistributionPanel({ api, document, versions, canDownload, onChan
       {canDownload && <a className="text-button" href={documentFileUrl(document.id,published.id)}>Yayımlanmış dosyayı indir</a>}
     </div>}
     {published && opened === published.id && preview.data && <DocumentPreview key={published.id} url={documentFileUrl(document.id,published.id,true)} mime={published.mime} pages={preview.data} />}
-    {mine && (mine.acknowledgedAt ? <p role="status">Okuma teyidiniz kaydedildi · {formatDateTime(mine.acknowledgedAt)}</p> :
+    {mine && (mine.acknowledgedAt ? <p role="status">Okuma teyidiniz kaydedildi · {mine.user.username} · {formatQualityTime(mine.acknowledgedAt)}</p> :
       data.active && <button type="button" className="primary-button" disabled={busy || opened !== published?.id || !preview.data} onClick={() => void run(() => postJson(api, path + "/acknowledge", { versionId: mine.version.id }))}>Sürüm {mine.version.sequence} için okuduğumu teyit ediyorum</button>)}
     {data.manages && data.active && <form className="dms-form-grid" key={JSON.stringify(data.plan)} onSubmit={e => submit(e, async f => {
-      await postJson(api, path, { revision: document.revision, userIds: f.getAll("user"), unitIds: f.getAll("unit"), reviewDays: f.get("days") ? Number(f.get("days")) : null });
+      await postJson(api, path, { revision: document.revision, userIds: f.getAll("user"), unitIds: f.getAll("unit"),
+        readDays: f.get("readDays") ? Number(f.get("readDays")) : null, reviewDays: f.get("days") ? Number(f.get("days")) : null });
       await onChanged();
     })}>
       <fieldset><legend>Dağıtılacak kişiler</legend>{data.candidates.users.map(u => <label className="dms-task-choice" key={u.id}><input type="checkbox" name="user" value={u.id} defaultChecked={data.plan?.userIds.includes(u.id)} />{u.displayName}</label>)}</fieldset>
       <fieldset><legend>Dağıtılacak departmanlar</legend>{data.candidates.groups.map(g => <label className="dms-task-choice" key={g.id}><input type="checkbox" name="unit" value={g.id} defaultChecked={data.plan?.unitIds.includes(g.id)} />{g.name}</label>)}{!data.candidates.groups.length && <p>Bu belgeye erişebilen departman grubu yok.</p>}</fieldset>
       <label>Gözden geçirme periyodu (gün)<input type="number" name="days" min="1" max="3650" defaultValue={data.plan?.reviewDays ?? ""} /></label>
+      <label>Yeni okuma atamalarının süresi (gün)<input type="number" name="readDays" min="1" max="3650" defaultValue={data.plan?.readDays ?? ""} /></label>
       <div><button disabled={busy} className="primary-button">Dağıtım listesini kaydet</button></div>
     </form>}
     <h4>Revizyon bazlı okuma kayıtları</h4>
-    {data.receipts.length ? <div className="quality-scroll"><table className="management-table"><thead><tr><th>Sürüm</th><th>Alıcı</th><th>Dağıtım</th><th>Okuma teyidi</th></tr></thead><tbody>
-      {data.receipts.map(r => <tr key={r.version.id + r.userId}><td>{r.version.sequence}</td><td>{r.user.displayName}</td><td>{formatDateTime(r.issuedAt)}</td>
-        <td>{r.acknowledgedAt ? formatDateTime(r.acknowledgedAt) : r.withdrawnAt ? "Geri çekildi" : r.version.id === published?.id && data.active ? "Bekliyor" : "Teyitsiz kapanmış"}</td></tr>)}
+    {data.receipts.length ? <div className="quality-scroll"><table className="management-table"><thead><tr><th>Sürüm</th><th>Alıcı</th><th>Dağıtım</th><th>Son teyit tarihi</th><th>Okuma teyidi</th></tr></thead><tbody>
+      {data.receipts.map(r => <tr key={r.version.id + r.userId}><td>{r.version.sequence}</td><td>{r.user.displayName} ({r.user.username})</td><td>{formatQualityTime(r.issuedAt)}</td>
+        <td>{data.manages && data.active && published?.id === r.version.id && !r.acknowledgedAt && !r.withdrawnAt
+          ? <form className="dms-inline-actions" key={r.dueOn} onSubmit={e => submit(e, f => postJson(api, path + "/deadline", {
+            versionId: r.version.id, userId: r.userId, previousDueOn: r.dueOn?.slice(0,10) ?? null, dueOn: f.get("dueOn") || null,
+          }))}><input aria-label={r.user.username + " son teyit tarihi"} type="date" name="dueOn" defaultValue={r.dueOn?.slice(0,10)} />
+            <button className="text-button" disabled={busy}>Tarihi kaydet</button></form>
+          : r.dueOn ? formatCalendarDate(r.dueOn) : "—"}</td>
+        <td>{r.acknowledgedAt ? formatQualityTime(r.acknowledgedAt) : r.withdrawnAt ? "Geri çekildi" : r.version.id === published?.id && data.active ? "Bekliyor" : "Teyitsiz kapanmış"}</td></tr>)}
     </tbody></table></div> : <p>Bu belge için dağıtım kaydı bulunmuyor.</p>}
     {data.manages && <details><summary>Periyodik gözden geçirme ve basılı kopyalar</summary>
       {data.plan?.nextReviewAt && <p>Sonraki gözden geçirme · {formatDate(data.plan.nextReviewAt)}</p>}

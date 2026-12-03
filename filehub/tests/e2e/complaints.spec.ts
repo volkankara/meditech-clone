@@ -116,6 +116,15 @@ test("a team member records the customer's dated reply, resolves directly and at
   expect(state.events.map((row: { kind: string }) => row.kind)).toEqual(["RESPONSE", "RESOLUTION", "NOTE"]);
   expect(state.events[0]).toMatchObject({ respondedOn: "2020-01-04T00:00:00.000Z", actor: { username: staff.agent.username } });
   expect(state.events[2].evidenceDocument).toMatchObject({ id: proof.versionId, document: { id: proof.id } });
+  const indicators=await (await staff.agentApi.get("/api/quality/indicators?spaceId="+area.id)).json();
+  expect(indicators.averageDays).toBe(3);
+  expect(indicators.responses).toEqual([{id:saved.id,title:input.title,number:saved.number,days:3}]);
+  await page.getByRole("button",{name:"Şikâyet listesine dön"}).click();
+  await page.getByLabel("Gösterge alanı").selectOption(area.id);
+  const metrics=page.locator("section").filter({has:page.getByRole("heading",{name:"Kalite göstergeleri",exact:true})}).last();
+  await metrics.getByText("Ortalama ilk müşteri yanıtı · 3 gün · 1 yanıtlı şikâyet").click();
+  await metrics.getByRole("button",{name:label}).click();
+  await expect(page.getByRole("heading",{name:new RegExp(input.title)})).toBeVisible();
   await status(await staff.ownerApi.post(record + "/case", { ownerId: staff.owner.id, dueAt: complaintToday() }), 409);
 });
 

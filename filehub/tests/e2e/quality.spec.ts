@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { enqueueQualityDeadlines } from "../../server/services/quality-deadlines";
 import type { Browser, Page, PlaywrightWorkerArgs } from "@playwright/test";
 import { adminCredentials, apiClient, createReadyUser, createSpace, expect, expectLoggedIn, loginViaUi, test, textFile, uniqueSuffix, type ApiClient } from "./support";
 
@@ -84,6 +85,7 @@ test("controlled publication distributes each approved revision, records individ
     await detail.getByRole("checkbox", {name:"Saha " + f.suffix}).check();
     await detail.getByRole("checkbox", {name:"Kontrol " + f.suffix}).check();
     await detail.getByLabel("Gözden geçirme periyodu (gün)").fill("30");
+    await detail.getByLabel("Yeni okuma atamalarının süresi (gün)").fill("7");
     await detail.getByRole("button", {name:"Dağıtım listesini kaydet"}).click();
     const info = async () => (await (await f.admin.get(f.path + "/distribution")).json());
     await expect.poll(async () => (await info()).plan?.userIds.length).toBe(2);
@@ -94,6 +96,24 @@ test("controlled publication distributes each approved revision, records individ
     await verifierDetail.getByRole("button",{name:"Onayla",exact:true}).click();
     await expect.poll(async () => (await info()).receipts.length).toBe(2);
     await detail.getByRole("button",{name:"Kapat",exact:true}).click();
+    const assigned = await openDocument(ownerPage, f.title);
+    await assigned.getByRole("tab",{name:"Dağıtım ve okuma"}).click();
+    const deadline = assigned.getByLabel(f.worker.username + " son teyit tarihi");
+    await expect(deadline).toHaveValue(/^\d{4}-\d{2}-\d{2}$/);
+    await deadline.fill("2020-01-01");
+    await assigned.getByRole("row").filter({hasText:f.worker.username}).getByRole("button",{name:"Tarihi kaydet"}).click();
+    await expect.poll(async () => (await info()).receipts.find((r:{userId:string})=>r.userId===f.worker.id).dueOn.slice(0,10)).toBe("2020-01-01");
+    await Promise.all([enqueueQualityDeadlines(),enqueueQualityDeadlines()]);
+    const notices=async ()=>(await (await f.workerApi.get("/api/quality/reminders")).json()).filter((n:{target:string})=>n.target===f.doc.id);
+    const indicators=async ()=>(await (await f.admin.get("/api/quality/indicators?spaceId="+f.space.id)).json());
+    expect(await notices()).toHaveLength(1);
+    expect((await (await f.workerApi.get("/api/notifications")).json()).qualityCount).toBe(1);
+    const edit={versionId:f.doc.versionId,userId:f.worker.id,previousDueOn:null,dueOn:null};
+    expect((await f.workerApi.post(f.path+"/distribution/deadline",edit)).status()).toBe(403);
+    expect((await f.admin.post(f.path+"/distribution/deadline",edit)).status()).toBe(409);
+    expect((await indicators()).pending).toBe(2);
+    expect((await f.outsideApi.get("/api/quality/indicators?spaceId="+f.space.id)).status()).toBe(404);
+    await assigned.getByRole("button",{name:"Kapat",exact:true}).click();
 
     await readerPage.getByRole("button",{name:"Kalite Merkezi",exact:true}).click();
     await readerPage.getByRole("button",{name:f.title + " · Sürüm 1",exact:true}).click();
@@ -104,6 +124,10 @@ test("controlled publication distributes each approved revision, records individ
     await expect(readerDetail.locator(".dms-text-preview")).toContainText("Montaj");
     await acknowledge.click();
     await expect(readerDetail.getByRole("status")).toContainText("Okuma teyidiniz kaydedildi");
+    await expect(readerDetail.getByRole("status")).toContainText(f.worker.username);
+    await expect(readerDetail.getByRole("status")).toContainText(/\d{2}:\d{2}:\d{2} TSİ/);
+    expect(await notices()).toHaveLength(0);
+    expect((await indicators()).pending).toBe(1);
     const prior = (await info()).receipts.find((r:{userId:string}) => r.userId === f.worker.id).acknowledgedAt;
     const repeat = await f.workerApi.post(f.path + "/distribution/acknowledge",{versionId:f.doc.versionId});
     expect((await repeat.json()).acknowledgedAt).toBe(prior);
@@ -185,6 +209,11 @@ test("nonconformity is planned, evidenced, returned, corrected and independently
     await reporterPage.getByRole("button",{name:"Aksiyon planını kaydet"}).click();
     await expect(reporterPage.getByRole("button",{name:"Etkinlik kontrolüne gönder"})).toBeDisabled();
     const started = await state();
+    await Promise.all([enqueueQualityDeadlines(),enqueueQualityDeadlines()]);
+    const reminders=async ()=>(await (await f.workerApi.get("/api/quality/reminders")).json()).filter((n:{target:string})=>n.target===row.id);
+    expect(await reminders()).toHaveLength(1);
+    const indicator=async ()=>(await (await f.workerApi.get("/api/quality/indicators?spaceId="+f.space.id)).json());
+    expect((await indicator()).actions.map((a:{id:string})=>a.id)).toEqual([started.actions[0].id]);
     const stale = await f.admin.post(path + "/transitions",{kind:"submit",revision:1});
     expect(stale.status()).toBe(409);
     expect((await f.admin.post(path + "/transitions",{kind:"submit",revision:started.revision})).status()).toBe(409);
@@ -242,6 +271,11 @@ test("nonconformity is planned, evidenced, returned, corrected and independently
     await openCase(verifyPage);
     await expect(verifyPage.getByText("Kapalı",{exact:true})).toBeVisible();
     const closed = await state();
+    const closeEvent=verifyPage.locator(".quality-events li").filter({hasText:"Etkinliği doğrulandı ve kapatıldı"});
+    await expect(closeEvent).toContainText(f.verifier.username);
+    await expect(closeEvent).toContainText(/\d{2}:\d{2}:\d{2} TSİ/);
+    expect(await reminders()).toHaveLength(0);
+    expect((await indicator()).actions).toHaveLength(0);
     expect(closed.closedAt).toBeTruthy();
     expect(closed.actions.map((a:{actionType:string}) => a.actionType).sort()).toEqual(["CORRECTIVE", "PREVENTIVE"]);
     expect(closed.actions.find((a:{id:string}) => a.id === firstAction).evidenceDocument.id).toBe(f.doc.versionId);
@@ -430,6 +464,7 @@ test("department distribution takes a new membership snapshot on approval and no
       return page.notifications.filter((n:{documentId:string;kind:string})=>n.documentId===f.doc.id && n.kind==="READ_REQUESTED");
     };
     await setUnits([]);
+    expect((await (await f.admin.get("/api/quality/indicators?spaceId="+f.space.id)).json()).pending).toBe(0);
     expect((await info()).receipts[0].withdrawnAt).toBeTruthy();
     expect(await readNotices()).toHaveLength(0);
     expect((await f.workerApi.post(f.path+"/distribution/acknowledge",{versionId:f.doc.versionId})).status()).toBe(403);

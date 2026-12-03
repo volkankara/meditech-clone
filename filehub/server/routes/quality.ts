@@ -7,6 +7,10 @@ import { requireAuth, requireCsrf } from "../services/auth.js";
 import { auditEntry, createActivityAudit } from "../services/audit.js";
 import { caseAccess, caseCandidates, caseDetail, caseList, qualitySpace, recordCaseOpening, releasedChoices, requireCandidate, requireQualityWriter, versionAccess } from "../services/quality.js";
 
+import type { AppConfig } from "../config.js";
+import { enqueueQualityDeadlines, qualityDeadlines } from "../services/quality-deadlines.js";
+import { qualityIndicators } from "../services/quality-indicators.js";
+
 const read = { preHandler: [requireAuth] };
 const write = { preHandler: [requireAuth, requireCsrf] };
 const params = z.object({ id: z.uuid() });
@@ -24,7 +28,16 @@ const transition = z.discriminatedUnion("kind", [
 ]);
 const conflict = (message: string) => new AppError(409, "QUALITY_STATE", message);
 
-export async function qualityRoutes(app: FastifyInstance) {
+export async function qualityRoutes(app: FastifyInstance, config: AppConfig) {
+  app.get("/api/quality/reminders", read, async request => {
+    const actor = request.auth!.userId;
+    if (!config.DMS_SERVER_PROCESSING_ENABLED) await enqueueQualityDeadlines(new Date(), actor);
+    return qualityDeadlines(actor);
+  });
+  app.get("/api/quality/indicators", read, request => {
+    const { spaceId } = z.object({ spaceId: z.uuid() }).parse(request.query);
+    return qualityIndicators(request.auth!.userId, spaceId);
+  });
   app.get("/api/quality/options", read, async request => {
     const { spaceId, versionId } = z.object({ spaceId: z.uuid(), versionId: z.uuid().optional() }).parse(request.query);
     const actor = request.auth!.userId;

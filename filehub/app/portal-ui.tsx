@@ -37,6 +37,13 @@ export function formatDateTime(value: string | null | undefined): string {
   return Number.isNaN(date.getTime()) ? "—" : new Intl.DateTimeFormat("tr-TR", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(date);
 }
 
+const qualityTime = new Intl.DateTimeFormat("tr-TR", {
+  day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: "Europe/Istanbul",
+});
+export function formatQualityTime(value: string) {
+  return qualityTime.format(new Date(value)) + " TSİ";
+}
+
 export function errorMessage(error: unknown, fallback = "İşlem tamamlanamadı."): string {
   return error instanceof Error ? error.message : fallback;
 }

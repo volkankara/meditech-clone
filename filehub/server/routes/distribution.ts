@@ -16,10 +16,11 @@ const version = z.object({ versionId: z.uuid() }).strict();
 const config = z.object({
   revision: z.number().int().positive(), userIds: z.array(z.uuid()).max(500), unitIds: z.array(z.uuid()).max(100),
   reviewDays: z.number().int().min(1).max(3650).nullable(),
+  readDays: z.number().int().min(1).max(3650).nullable().optional(),
 }).strict();
 const mutate = { preHandler: [requireAuth, requireCsrf] };
 const read = { preHandler: [requireAuth] };
-const who = { id: true, displayName: true };
+const who = { id: true, displayName: true, username: true };
 const seq = { id: true, sequence: true };
 
 function manager(access: DocumentAccess) {
@@ -68,17 +69,33 @@ export async function distributionRoutes(app: FastifyInstance) {
       if (input.userIds.some(key => !candidates.users.some(u => u.id === key)) ||
           input.unitIds.some(key => !candidates.groups.some(g => g.id === key))) throw forbidden("Seçilen alıcıların güncel belge erişimi gerekiyor.");
       const prior = await tx.documentDistribution.findUnique({ where: { documentId: id } });
-      const values = { userIds: [...new Set(input.userIds)], unitIds: [...new Set(input.unitIds)], reviewDays: input.reviewDays };
+      const readDays = input.readDays === undefined ? prior?.readDays ?? null : input.readDays;
+      const values = { userIds: [...new Set(input.userIds)], unitIds: [...new Set(input.unitIds)], reviewDays: input.reviewDays, readDays };
       const nextReviewAt = prior?.reviewDays === input.reviewDays ? prior.nextReviewAt : releasedVersionId ? nextReview(input.reviewDays) : null;
       await tx.documentDistribution.upsert({ where: { documentId: id }, create: { documentId: id, ...values, nextReviewAt }, update: { ...values, nextReviewAt } });
       if (releasedVersionId) {
         const recipients = audience(values, candidates);
         const pending = { versionId: releasedVersionId, acknowledgedAt: null };
         await tx.releaseReadReceipt.updateMany({ where: { ...pending, withdrawnAt: null, userId: { notIn: recipients } }, data: { withdrawnAt: new Date() } });
-        await issueReadReceipts(tx, id, releasedVersionId, recipients);
+        await issueReadReceipts(tx, id, releasedVersionId, recipients, readDays);
       }
       await tx.document.update({ where: { id }, data: { revision: { increment: 1 } } });
       await createActivityAudit(auditEntry(request, { action: "DISTRIBUTION_CONFIGURED", objectId: id, spaceId: access.space.id, metadata: values }), tx);
+      return { ok: true };
+    });
+  });
+
+  app.post(path + "/deadline", mutate, async request => {
+    const input = version.extend({ userId: z.uuid(), dueOn: z.iso.date().nullable(), previousDueOn: z.iso.date().nullable() }).parse(request.body);
+    return change(request, async (tx, access) => {
+      manager(access);
+      currentRelease(access, input.versionId);
+      const updated = await tx.releaseReadReceipt.updateMany({
+        where: { versionId: input.versionId, userId: input.userId, withdrawnAt: null, acknowledgedAt: null, dueOn: input.previousDueOn ? new Date(input.previousDueOn) : null },
+        data: { dueOn: input.dueOn ? new Date(input.dueOn) : null },
+      });
+      if (!updated.count) throw new AppError(409, "RECEIPT_CHANGED", "Atama veya son tarih değişti. Kaydı yenileyin.");
+      await createActivityAudit(auditEntry(request, { action: "READ_DEADLINE_UPDATED", objectId: access.document.id, spaceId: access.space.id, metadata: input }), tx);
       return { ok: true };
     });
   });
