@@ -1,0 +1,55 @@
+{
+  "validatedAt": "2026-10-06",
+  "sourceApplicationRevision": "3c1ffeb",
+  "docx": "artifacts/documents/FileHub-Egitim-ve-Kullanim-Dokumani.docx",
+  "pdf": "artifacts/documents/FileHub-Egitim-ve-Kullanim-Dokumani.pdf",
+  "docxSha256": "4ee4fdc8c087d1eae92ca7e6cae25bd5ee02ab88ed8af57dd70cc088312d04cb",
+  "pdfSha256": "c3bd6f74edfd140e2fca0d7328e53615ec83a623fcd9ba3180f81f69747b8f24",
+  "referenceSha256": "fc5a0079d541c1319e5402cfc3d909d3a936aa85245aa6131a068c24c872ffca",
+  "coverage": {
+    "chapters": 14,
+    "pdfPages": 141,
+    "screenProcedures": 39,
+    "forms": 21,
+    "distinctScreenshots": 39,
+    "processDiagrams": 4,
+    "figurePlacements": 44,
+    "endToEndScenarios": 8,
+    "troubleshootingEntries": 28,
+    "faqEntries": 24,
+    "glossaryEntries": 46,
+    "quickStartPages": 3,
+    "exampleDepartments": ["İnsan Kaynakları", "Demiryolu Teknik Ofisi"]
+  },
+  "verification": {
+    "renderer": "Bundled LibreOffice through Documents render_docx.py",
+    "pageImages": 141,
+    "allPagesVisuallyReviewedAtOriginalResolution": true,
+    "visualReviewMethod": "Final pages 1–106 are byte-identical to previously reviewed full-resolution page images; final pages 107–141 were reopened and reviewed at original resolution after pagination changes.",
+    "docxInternalLinks": 146,
+    "pdfInternalLinks": 146,
+    "allLinkTargetsValid": true,
+    "noUnexpectedBlankPages": true,
+    "noReplacementGlyphs": true,
+    "noPlaceholderOrSyntheticPasswordsInDocumentText": true,
+    "referenceStylesNumberingThemeAndFontsPreserved": true,
+    "sectionPropertiesPreserved": true,
+    "automatedDocxAccessibilityFindings": {"high": 0, "medium": 0, "low": 0},
+    "nativeMicrosoftWordAppearanceAndClickBehaviorVerified": false
+  },
+  "dataSafety": {
+    "screensCapturedInSeparateSyntheticLocalEnvironment": true,
+    "liveUserDataUsed": false,
+    "mainLocalUserDataChanged": false,
+    "applicationSourceChanged": false,
+    "productionChanged": false,
+    "previousGuidesAndPresentationsPreserved": true
+  },
+  "documentedLimitations": [
+    "Production AI and Gmail integration are not presented as enabled.",
+    "OCR availability depends on server configuration.",
+    "This release does not physically destroy documents.",
+    "Synthetic document types, codes, roles and retention durations are not institutional policy.",
+    "Existing privileged-account exceptions are acknowledged rather than replaced by an unconditional claim that every operation is logged."
+  ]
+}

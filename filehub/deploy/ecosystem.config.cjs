@@ -1,0 +1,46 @@
+module.exports = {
+  apps: [
+    {
+      name: "dosya-merkezi-portal",
+      // Run Node directly: PM2's JS wrapper changes argv[1] and bypasses
+      // the portal's import-safe entrypoint guard.
+      script: process.execPath,
+      args: "--env-file=/etc/filehub/filehub.env scripts/start-portal.mjs --hostname 127.0.0.1 --port 4200",
+      interpreter: "none",
+      cwd: "/opt/filehub/current",
+      instances: 1,
+      exec_mode: "fork",
+      kill_timeout: 30000,
+      max_memory_restart: "768M",
+      env: { WRANGLER_LOG_PATH: "/opt/filehub/logs/wrangler.log" },
+      time: true,
+      merge_logs: true,
+    },
+    {
+      name: "dosya-merkezi-api",
+      script: process.execPath,
+      args: "--env-file=/etc/filehub/filehub.env --import tsx server/index.ts",
+      interpreter: "none",
+      cwd: "/opt/filehub/current",
+      instances: 1,
+      exec_mode: "fork",
+      kill_timeout: 30000,
+      max_memory_restart: "768M",
+      time: true,
+      merge_logs: true,
+    },
+    {
+      name: "dosya-merkezi-dms-worker",
+      script: process.execPath,
+      args: "--env-file=/etc/filehub/filehub.env --import tsx server/scripts/document-worker.ts",
+      interpreter: "none",
+      cwd: "/opt/filehub/current",
+      instances: 1,
+      kill_timeout: 310000,
+      exec_mode: "fork",
+      max_memory_restart: "768M",
+      time: true,
+      merge_logs: true,
+    },
+  ],
+};
