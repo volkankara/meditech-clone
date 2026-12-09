@@ -11,6 +11,11 @@ export class ApiError extends Error {
     super(message);
   }
 }
+export const orgKey = 'portal.organization';
+export const organizationQuery = () => {
+  const org = sessionStorage.getItem(orgKey);
+  return org ? '?org=' + encodeURIComponent(org) : '';
+};
 export async function request<T extends z.ZodType>(
   path: string,
   schema: T,
@@ -19,7 +24,11 @@ export async function request<T extends z.ZodType>(
   const response = await fetch('/api' + path, {
     ...init,
     credentials: 'same-origin',
-    headers: init?.body ? { 'Content-Type': 'application/json' } : undefined,
+    headers: {
+      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(sessionStorage.getItem(orgKey) && !path.startsWith('/auth/login') && !path.startsWith('/auth/demo')
+        ? { 'X-Organization': sessionStorage.getItem(orgKey)! } : {}),
+    },
   });
   if (!response.ok) {
     const reason = z.object({ message: z.string() }).safeParse(await response.json().catch(() => null));
@@ -31,7 +40,7 @@ export async function request<T extends z.ZodType>(
   return schema.parse(data);
 }
 export function useRead<T extends z.ZodType>(path: string, schema: T, enabled = true) {
-  return useQuery({ queryKey: ['portal', path], queryFn: () => request(path, schema), enabled });
+  return useQuery({ queryKey: ['portal', sessionStorage.getItem(orgKey), path], queryFn: () => request(path, schema), enabled });
 }
 export const write = (path: string, data: unknown, method: 'POST' | 'PUT' = 'POST') =>
   request(path, changed, { method, body: JSON.stringify(data) });

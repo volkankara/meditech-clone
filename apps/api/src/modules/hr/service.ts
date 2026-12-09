@@ -124,8 +124,7 @@ export async function saveEmployee(
       await tx.update(employees).set(input).where(eq(employees.id, id)).returning({ id: employees.id }),
     );
     if (input.status === 'inactive') {
-      const linked = tx.select({ id: users.id }).from(users).where(eq(users.employeeId, id));
-      await tx.delete(sessions).where(inArray(sessions.userId, linked));
+      await tx.delete(sessions).where(sql`${sessions.userId} in (select user_id from organization_members where employee_id = ${id})`);
     }
     return card;
   });

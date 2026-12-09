@@ -186,16 +186,17 @@ function eligible(tx: Tx, doc: typeof documents.$inferSelect, q: string, recipie
   return tx
     .select({ id: users.id, name: users.name })
     .from(users)
-    .leftJoin(employees, eq(employees.id, users.employeeId))
+    .innerJoin(sql`organization_members m`, sql`m.user_id = ${users.id}`)
+    .leftJoin(employees, sql`${employees.id} = m.employee_id`)
     .where(
       and(
         recipientId ? eq(users.id, recipientId) : undefined,
         searchFor(q, users.name),
-        or(isNull(users.employeeId), eq(employees.status, 'active')),
+        or(sql`m.employee_id is null`, eq(employees.status, 'active')),
         doc.access === 'company'
           ? undefined
           : or(
-              eq(users.role, 'admin'),
+              sql`m.role = 'admin'`,
               eq(users.id, doc.ownerId),
               doc.access === 'department'
                 ? eq(employees.departmentId, doc.departmentId ?? -1)

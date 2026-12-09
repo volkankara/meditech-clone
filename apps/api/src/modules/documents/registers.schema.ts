@@ -1,3 +1,4 @@
+import { organizationKey } from '../organization/schema';
 import { sql } from 'drizzle-orm';
 import {
   check,
@@ -18,6 +19,7 @@ import { accessEnum, binary, categories, revisions } from './schema';
 export const onlineArchive = pgTable(
   'online_archive',
   {
+    organizationId: organizationKey(),
     id: serial().primaryKey(),
     title: varchar({ length: 180 }).notNull(),
     url: text().notNull(),
@@ -41,6 +43,7 @@ export const onlineArchive = pgTable(
 export const signatures = pgTable(
   'document_signatures',
   {
+    organizationId: organizationKey(),
     id: serial().primaryKey(),
     documentId: integer('document_id').notNull(),
     version: integer().notNull(),
@@ -63,6 +66,7 @@ export const signatures = pgTable(
 export const deliveries = pgTable(
   'document_deliveries',
   {
+    organizationId: organizationKey(),
     id: serial().primaryKey(),
     documentId: integer('document_id').notNull(),
     version: integer().notNull(),

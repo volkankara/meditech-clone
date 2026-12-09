@@ -1,3 +1,4 @@
+import { QualityPage, SafetyPage, WorkplacesPage } from './modules/operations/pages';
 import { StrictMode, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
@@ -5,7 +6,7 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import { session } from '@portal/contracts';
 import '@fontsource-variable/inter/wght.css';
 import './styles.css';
-import { ApiError, authContext, request } from './shared/api';
+import { ApiError, authContext, orgKey, request } from './shared/api';
 import { Boundary, Empty, Result } from './shared/ui';
 import { Layout } from './shared/layout';
 import { Login } from './shared/login';
@@ -22,7 +23,25 @@ const client = new QueryClient({
   },
 });
 function App() {
-  const auth = useQuery({ queryKey: ['auth'], queryFn: () => request('/auth/session', session) });
+  const auth = useQuery({
+    queryKey: ['auth'],
+    queryFn: async () => {
+      async function loadSession() {
+        const result = await request('/auth/session', session);
+        if (result.user) sessionStorage.setItem(orgKey, String(result.user.organizationId));
+        else sessionStorage.removeItem(orgKey);
+        return result;
+      }
+      try {
+        return await loadSession();
+      } catch (error) {
+        if (!(error instanceof ApiError && error.status === 403 && sessionStorage.getItem(orgKey)))
+          throw error;
+        sessionStorage.removeItem(orgKey);
+        return loadSession();
+      }
+    },
+  });
   useEffect(() => {
     const expire = () => {
       client.removeQueries({ queryKey: ['portal'] });
@@ -39,6 +58,9 @@ function App() {
             <Routes>
               <Route element={<Layout />}>
                 {workspaceRoutes}
+                <Route path="/isyerleri" element={<WorkplacesPage />} />
+                <Route path="/isg/:id?" element={<SafetyPage />} />
+                <Route path="/kalite/:id?" element={<QualityPage />} />
                 {hrRoutes}
                 {documentRoutes}
                 <Route

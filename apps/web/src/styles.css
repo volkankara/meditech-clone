@@ -1551,3 +1551,40 @@ input[type='checkbox'] {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Global modules and their current section share one header on desktop. */
+.workspace.portal-workspace { margin-left: 0; }
+.portal-header, .portal-context {
+  display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+  padding-inline: clamp(1rem, 3vw, 3.5rem);
+}
+.portal-header { background: #153e3c; color: white; min-height: 74px; }
+.portal-header .brand { padding: .65rem 0; }
+.portal-header .account { color: #153e3c; background: #fff; padding: .4rem .65rem; }
+.module-nav, .section-nav, .location-controls { display: flex; align-items: center; gap: .35rem; }
+.module-nav a, .section-nav a { padding: .55rem .72rem; border-radius: .45rem; font-size: .88rem; font-weight: 550; white-space: nowrap; }
+.module-nav a:hover, .module-nav a[aria-current] { background: #2f5955; color: #fff; }
+.portal-context { background: white; border-bottom: 1px solid var(--line); padding-block: .58rem; flex-wrap: wrap; }
+.section-nav { max-width: 100%; overflow-x: auto; }
+.section-nav a:hover, .section-nav a[aria-current] { background: #e3f2eb; color: #174e41; }
+.location-controls { color: #495e5c; font-size: .84rem; flex-wrap: wrap; }
+.location-controls select { padding: .35rem; border: 1px solid var(--line); border-radius: .4rem; background: white; }
+.operations-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1.25rem; align-items: start; }
+.ops-card { background: white; border: 1px solid var(--line); border-radius: 14px; padding: clamp(1rem,2vw,1.7rem); max-width: 900px; }
+.ops-card h2 { font-weight: 650; font-size: 1.1rem; }
+.ops-card > * + *, .ops-card form > * + * { margin-top: .9rem; }
+.ops-card p, .ops-row strong { overflow-wrap: anywhere; white-space: pre-wrap; }
+.ops-card small { color: #526764; }
+.ops-row { display: grid; gap: .25rem; padding-block: .7rem; border-top: 1px solid var(--line); }
+.ops-row:hover strong { text-decoration: underline; }
+@media (max-width: 900px) {
+  .portal-header .mobile-nav { display: inline-grid; color: white; }
+  .module-nav { display: none; }
+  .portal-header { min-height: 60px; }
+  .portal-header > a { margin-right: auto; }
+}
+@media (max-width: 760px) {
+  .operations-grid { grid-template-columns: 1fr; }
+  .portal-header .brand { padding: .4rem 0; }
+  .portal-context { gap: .4rem; }
+}

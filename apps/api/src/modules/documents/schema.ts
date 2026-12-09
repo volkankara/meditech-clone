@@ -1,3 +1,4 @@
+import { organizationKey } from '../organization/schema';
 import { sql } from 'drizzle-orm';
 import {
   check,
@@ -22,12 +23,14 @@ export const accessEnum = pgEnum('document_access', access.enum);
 export const stateEnum = pgEnum('revision_state', docStatus.enum);
 export const categories = pgTable(
   'document_categories',
-  { id: serial().primaryKey(), name: varchar({ length: 80 }).notNull() },
-  (t) => [uniqueIndex('category_name_uq').on(sql`lower(${t.name})`)],
+  {
+    organizationId: organizationKey(), id: serial().primaryKey(), name: varchar({ length: 80 }).notNull() },
+  (t) => [uniqueIndex('category_name_uq').on(t.organizationId, sql`lower(${t.name})`)],
 );
 export const documents = pgTable(
   'documents',
   {
+    organizationId: organizationKey(),
     id: serial().primaryKey(),
     ownerId: integer('owner_id')
       .notNull()
@@ -53,6 +56,7 @@ export const documents = pgTable(
 export const revisions = pgTable(
   'document_versions',
   {
+    organizationId: organizationKey(),
     documentId: integer('document_id')
       .notNull()
       .references(() => documents.id),

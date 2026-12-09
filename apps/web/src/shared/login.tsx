@@ -36,15 +36,15 @@ export function Login({ demo }: { demo: boolean }) {
           <ul>
             <li>
               <Users size={19} />
-              İnsan kaynakları
+              İnsan kaynakları ve iş güvenliği
             </li>
             <li>
               <BookOpen size={19} />
-              Doküman yönetimi
+              Kalite ve doküman yönetimi
             </li>
           </ul>
         </div>
-        <p>Buray Demiryolu</p>
+
       </div>
       <section className="login-form">
         <div className="login-card">

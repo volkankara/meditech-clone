@@ -1,12 +1,13 @@
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, basename, resolve } from 'node:path';
 import { createServer } from 'node:http';
 import { createServer as portProbe } from 'node:net';
 import { once } from 'node:events';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import forge from 'node-forge';
 import { makeDetached } from '../apps/web/src/modules/documents/p12';
@@ -66,6 +67,40 @@ test('PostgreSQL üzerinde kurumsal iş akışları', async (t) => {
       /^buray-portal-test-[\w-]+$/.test(basename(root))
     )
       await rm(root, { recursive: true, force: true, maxRetries: 3 });
+  });
+  await t.test('Önceki sürümdeki kayıtlar ilk kuruma ve mevcut hesaba taşınır', async () => {
+    await pool.query('CREATE DATABASE portal_upgrade');
+    const upgradeUrl = new URL(pg.url);
+    upgradeUrl.pathname = '/portal_upgrade';
+    const upgrade = connect(upgradeUrl.href);
+    try {
+      const previous = join(root, 'previous-migrations');
+      await mkdir(join(previous, 'meta'), { recursive: true });
+      const folder = resolve('apps/api/migrations');
+      const journal = JSON.parse(await readFile(join(folder, 'meta/_journal.json'), 'utf8'));
+      journal.entries = journal.entries.slice(0, 2);
+      for (const entry of journal.entries) {
+        await copyFile(join(folder, entry.tag + '.sql'), join(previous, entry.tag + '.sql'));
+      }
+      await writeFile(join(previous, 'meta/_journal.json'), JSON.stringify(journal));
+      await migrate(upgrade.db, { migrationsFolder: previous });
+      await upgrade.pool.query(`
+        INSERT INTO departments (name) VALUES ('Bakım');
+        INSERT INTO employees(code, full_name, email, title, department_id, start_date)
+          VALUES ('001', 'Pilot çalışan', 'test@example.org', 'Uzman', 1, '2025-01-01');
+        INSERT INTO users(email, name, password_hash, role, employee_id)
+          VALUES ('test@example.org', 'Pilot çalışan', 'test', 'member', 1);
+        INSERT INTO leaves(employee_id, type, start_date, end_date, reason, requested_by)
+          VALUES (1, 'annual', '2026-01-01', '2026-01-02', '', 1)`);
+      await migrateDb(upgrade.pool);
+      const migrated = await upgrade.pool.query(`SELECT e.code, l.organization_id, m.role
+        FROM employees e JOIN leaves l ON l.employee_id = e.id
+        JOIN organization_members m ON m.employee_id = e.id AND m.organization_id = l.organization_id`);
+      assert.deepEqual(migrated.rows, [{ code: '001', organization_id: 1, role: 'member' }]);
+      assert.equal((await upgrade.pool.query('select id from employee_workplaces')).rowCount, 0);
+    } finally {
+      await upgrade.pool.end();
+    }
   });
   await migrateDb(pool);
   await migrateDb(pool);
@@ -525,6 +560,68 @@ test('PostgreSQL üzerinde kurumsal iş akışları', async (t) => {
     await read(archive + '/restore', editor, changed, {});
     assert.equal((await send(archive, editor)).status, 404);
     assert.equal((await read(path, editor, docDetail)).versions.length, 2);
+  });
+  await t.test('İşyeri ayrımı, tekrar gönderim ve bağımsız faaliyet kapanışı', async () => {
+    const ctx = await read('/organization/context', admin, z.object({ sites: z.array(changed) }));
+    const central = ctx.sites[0]!.id;
+    const depot = await read('/organization/workplaces', admin, changed, { name: 'Depo' });
+    const reports = '/safety/workplaces/' + depot.id + '/reports';
+    const actions = '/quality/workplaces/' + depot.id + '/actions';
+    assert.equal((await send(reports, member)).status, 404);
+    const expert = (await read('/auth/session', editor, session)).user!;
+    for (const [userId, permission] of [[expert.id, 'safety'], [self.id, 'member']] as const) {
+      await read('/organization/workplace-access', admin, changed, { workplaceId: depot.id, userId, permission }, 'PUT');
+    }
+    const input = { operationId: randomUUID(), description: 'Depo yaya yolu çizgileri silinmiş.' };
+    const replay = await Promise.all([send(reports, member, input), send(reports, member, input)]);
+    assert.deepEqual(replay.map(r => r.status).sort(), [200, 201]);
+    const ids = await Promise.all(replay.map(async r => changed.parse(await r.json()).id));
+    assert.equal(ids[0], ids[1]);
+    assert.equal((await send(reports, member, { ...input, description: 'Farklı olay' })).status, 409);
+    assert.equal((await read(reports, member, z.array(changed))).length, 1);
+    assert.equal((await read('/safety/workplaces/' + central + '/reports', admin, z.array(changed))).length, 0);
+    const review = reports + '/' + ids[0] + '/review';
+    assert.equal((await send(review, member, { assessment: 'Kontrol' }, 'PUT')).status, 403);
+    await read(review, editor, changed, { assessment: 'Çizgiler yenilenmeli.' }, 'PUT');
+    const plan = { reportId: ids[0], assigneeId: self.id, dueDate: '2027-01-10', plan: 'Yaya yolunu yeniden boya.' };
+    const action = await read(actions, editor, changed, plan);
+    assert.equal((await send(actions, editor, plan)).status, 409);
+    await read(actions + '/' + action.id + '/evidence', member, changed, { evidence: 'Saha turunda çizgiler kontrol edildi.' }, 'PUT');
+    assert.equal((await send(actions + '/' + action.id + '/verify', member, { verification: 'Tamam' }, 'PUT')).status, 403);
+    const docs = await read('/documents?status=published', admin, pageOf(docRow));
+    await read(actions + '/' + action.id + '/verify', admin, changed, { verification: 'Sahada doğrulandı.',
+      document: { id: docs.items[0]!.id, version: docs.items[0]!.version } }, 'PUT');
+    const final = await read(actions, member, z.array(z.object({ verification: z.string(), documentVersion: z.number() })));
+    assert.equal(final[0]?.verification, 'Sahada doğrulandı.');
+    await read('/organization/workplaces/' + depot.id + '/revoke', admin, changed, { userId: self.id });
+    assert.equal((await send(actions, member)).status, 404);
+    const assignment = { employeeId: self.employeeId, startDate: '2026-12-01', endDate: null };
+    const path = '/organization/workplaces/' + depot.id + '/employees';
+    const period = await read(path, admin, changed, assignment);
+    assert.equal((await send(path, admin, assignment)).status, 409);
+    await read(path + '/' + period.id + '/end', admin, changed, { endDate: '2026-12-09' }, 'PUT');
+    await read(path, admin, changed, { ...assignment, startDate: '2026-12-10' });
+  });
+  await t.test('Aynı oturumda iki kurumun İK, doküman, işyeri ve onay kayıtları ayrılır', async () => {
+    const adminId = (await read('/auth/session', admin, session)).user!.id;
+    const org = (await pool.query<{ id: number }>("INSERT INTO organizations (name) VALUES ('İkinci kurum') RETURNING id")).rows[0]!.id;
+    await pool.query("INSERT INTO organization_members VALUES ($1, $2, 'admin', NULL)", [org, adminId]);
+    const scope = (path: string) => path + (path.includes('?') ? '&' : '?') + 'org=' + org;
+    assert.equal((await send(scope('/overview'), member)).status, 403);
+    assert.equal((await read(scope('/overview'), admin, overview)).activeEmployees, 0);
+    assert.equal((await read(scope('/approvals'), admin, z.object({ total: z.number() }))).total, 0);
+    assert.equal((await send(scope('/hr/employees/' + self.employeeId), admin)).status, 404);
+    const doc = (await read('/documents?status=published', admin, pageOf(docRow))).items[0]!;
+    assert.equal((await send(scope('/documents/' + doc.id + '/versions/' + doc.version + '/download'), admin)).status, 404);
+    const staff = (await read('/hr/employees', admin, pageOf(employee))).items[0]!;
+    const unit = await read(scope('/hr/departments'), admin, changed, { name: refs.departments[0]!.name, parentId: null });
+    const copy = await read(scope('/hr/employees'), admin, changed, { ...staff, departmentId: unit.id });
+    assert.equal((await send('/hr/employees/' + copy.id, admin)).status, 404);
+    const foreign = await send(scope('/hr/employees'), admin, { ...staff, code: 'OTHER', email: 'other@example.org', departmentId: staff.departmentId });
+    assert.equal(foreign.status, 422);
+    const site = await read(scope('/organization/workplaces'), admin, changed, { name: 'Merkez' });
+    assert.equal((await send('/safety/workplaces/' + site.id + '/reports', admin)).status, 404);
+    assert.equal((await read(scope('/overview'), admin, overview)).activeEmployees, 1);
   });
   await t.test('Oturumu kapatma ve hesaplar arası yalıtım', async () => {
     assert.equal((await send('/auth/logout', member, {})).status, 204);

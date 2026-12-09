@@ -9,3 +9,4 @@ export * from './documents';
 export * from './workspace';
 export * from './hr-registers';
 export * from './document-registers';
+export * from './operations';

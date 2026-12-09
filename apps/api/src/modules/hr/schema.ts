@@ -1,3 +1,4 @@
+import { organizationKey } from '../organization/schema';
 import { sql } from 'drizzle-orm';
 import {
   boolean,
@@ -23,6 +24,7 @@ export const leaveStatusEnum = pgEnum('leave_status', leaveStatus.enum);
 export const leaves = pgTable(
   'leaves',
   {
+    organizationId: organizationKey(),
     id: serial().primaryKey(),
     employeeId: integer('employee_id')
       .notNull()
@@ -47,6 +49,7 @@ export const leaves = pgTable(
   ],
 );
 export const onboardings = pgTable('onboardings', {
+    organizationId: organizationKey(),
   id: serial().primaryKey(),
   employeeId: integer('employee_id')
     .unique()
@@ -57,6 +60,7 @@ export const onboardings = pgTable('onboardings', {
 export const tasks = pgTable(
   'onboarding_tasks',
   {
+    organizationId: organizationKey(),
     id: serial().primaryKey(),
     onboardingId: integer('onboarding_id')
       .notNull()

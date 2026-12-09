@@ -1,5 +1,6 @@
+import { workplaceContext, type Organization } from '../modules/operations/context';
 import { useEffect, useId, useState } from 'react';
-import { Link, Outlet, useLocation } from 'react-router-dom';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
 import { z } from 'zod';
 import {
@@ -15,7 +16,7 @@ import {
   UserRoundX,
   type LucideIcon,
   Building2,
-  CalendarDays,
+  Factory,
   CalendarRange,
   ChevronDown,
   ChevronRight,
@@ -25,25 +26,28 @@ import {
   LayoutDashboard,
   LogOut,
   Menu as MenuIcon,
-  PanelLeft,
+  HardHat,
   UserRoundPlus,
   Users,
   X,
 } from 'lucide-react';
 import { useMutation } from '@tanstack/react-query';
-import { managesDocs, managesHr, roleNames, type Role } from '@portal/contracts';
-import { request, useActor } from './api';
-import { Avatar, Boundary, ErrorLine, Menu } from './ui';
+import { managesDocs, managesHr, organizationContext, roleNames, type Role } from '@portal/contracts';
+import { orgKey, request, useActor, useRead } from './api';
+import { Avatar, Boundary, ErrorLine, Menu, Result } from './ui';
 
 type NavItem = { path: string; label: string; icon: LucideIcon; allow?: (role: Role) => boolean };
 const groups: { name: string; items: NavItem[] }[] = [
   {
-    name: 'Çalışma alanı',
+    name: 'Çalışma Alanım',
     items: [
       { path: '/', label: 'Genel bakış', icon: LayoutDashboard },
+      { path: '/isyerleri', label: 'İşyeri yönetimi', icon: Factory, allow: (role) => role === 'admin' },
       { path: '/onaylar', label: 'Onay merkezi', icon: ClipboardCheck },
     ],
   },
+  { name: 'İSG', items: [{ path: '/isg', label: 'Ramak kala bildirimleri', icon: HardHat }] },
+  { name: 'Kalite', items: [{ path: '/kalite', label: 'Düzeltici faaliyetler', icon: ClipboardCheck }] },
   {
     name: 'İnsan Kaynakları',
     items: [
@@ -58,7 +62,7 @@ const groups: { name: string; items: NavItem[] }[] = [
     ],
   },
   {
-    name: 'Doküman Yönetimi',
+    name: 'Dokümanlar',
     items: [
       { path: '/dokumanlar', label: 'Genel Dokümanlar', icon: BookOpen },
       { path: '/dokumanlar/cevrimici-arsiv', label: 'Çevrimiçi Belge Arşivi', icon: Globe },
@@ -144,7 +148,7 @@ function Nav({ close }: { close?: () => void }) {
           <Building2 size={20} />
         </span>
         <div>
-          <strong>Buray Demiryolu</strong>
+          <strong>{user.organizations.find((o) => o.id === user.organizationId)?.name}</strong>
           <small>Kurum çalışma alanı</small>
         </div>
       </div>
@@ -152,13 +156,29 @@ function Nav({ close }: { close?: () => void }) {
   );
 }
 export function Layout() {
+  const context = useRead('/organization/context', organizationContext);
+  return <Result query={context}>{(data) => <PortalLayout data={data} />}</Result>;
+}
+function PortalLayout({ data }: { data: Organization }) {
   const user = useActor(),
     location = useLocation(),
     [open, setOpen] = useState(false);
   const current = currentItem(location.pathname);
+  const navigate = useNavigate();
+  const group = groups.find((g) => g.items.includes(current)) ?? groups[0]!;
+  const storageKey = 'portal.site.' + user.id + '.' + user.organizationId;
+  const [selected, setSelected] = useState(
+    () => Number(sessionStorage.getItem(storageKey)) || data.sites[0]?.id,
+  );
+  const site = data.sites.find((s) => s.id === selected) ?? data.sites[0] ?? null;
   const logout = useMutation({
     mutationFn: () => request('/auth/logout', z.null(), { method: 'POST', body: '{}' }),
-    onSuccess: () => window.location.replace('/'),
+    onSuccess: () => {
+      sessionStorage.removeItem(orgKey);
+      for (const key of Object.keys(sessionStorage))
+        if (key.startsWith('portal.draft.')) sessionStorage.removeItem(key);
+      window.location.replace('/');
+    },
   });
   useEffect(() => {
     setOpen(false);
@@ -168,30 +188,25 @@ export function Layout() {
       <a className="skip-link" href="#main">
         İçeriğe geç
       </a>
-      <aside className="sidebar">
-        <Nav />
-      </aside>
-      <div className="workspace">
-        <header className="topbar">
-          <div className="crumb">
-            <button className="icon-btn mobile-nav" aria-label="Menüyü aç" onClick={() => setOpen(true)}>
-              <MenuIcon size={22} />
-            </button>
-            <PanelLeft size={18} className="desktop-sigil" />
-            <span className="crumb-root">Çalışma alanı</span>
-            <ChevronRight size={14} />
-            <Link to={current.path}>{current.label}</Link>
-          </div>
+      <div className="workspace portal-workspace">
+        <header className="portal-header">
+          <button className="icon-btn mobile-nav" aria-label="Menüyü aç" onClick={() => setOpen(true)}>
+            <MenuIcon size={22} />
+          </button>
+          <Link to="/" aria-label="Ana sayfa">
+            <Brand />
+          </Link>
+          <nav className="module-nav" aria-label="Ana modüller">
+            {groups.map((g) => {
+              const first = g.items.find((item) => !item.allow || item.allow(user.role));
+              return first && (
+                <Link key={g.name} to={first.path} aria-current={g === group ? 'true' : undefined}>
+                  {g.name}
+                </Link>
+              );
+            })}
+          </nav>
           <div className="top-right">
-            <span className="today">
-              <CalendarDays size={16} />
-              {new Intl.DateTimeFormat('tr-TR', {
-                day: 'numeric',
-                month: 'long',
-                year: 'numeric',
-                timeZone: 'Europe/Istanbul',
-              }).format(new Date())}
-            </span>
             <Menu
               trigger={
                 <button className="account" aria-label="Hesap menüsü">
@@ -207,10 +222,68 @@ export function Layout() {
             />
           </div>
         </header>
+        <div className="portal-context">
+          <nav className="section-nav" aria-label={group.name}>
+            {group.items
+              .filter((i) => !i.allow || i.allow(user.role))
+              .map((i) => (
+                <Link key={i.path} to={i.path} aria-current={i === current ? 'page' : undefined}>
+                  {i.label}
+                </Link>
+              ))}
+          </nav>
+          <div className="location-controls">
+            <Building2 size={16} />
+            {data.organizations.length > 1 ? (
+              <select
+                aria-label="Kurum"
+                value={data.organization.id}
+                onChange={(e) => {
+                  sessionStorage.setItem(orgKey, e.target.value);
+                  window.location.assign('/');
+                }}
+              >
+                {data.organizations.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span>{data.organization.name}</span>
+            )}
+            {(group.name === 'İSG' || group.name === 'Kalite' || current.path === '/isyerleri') &&
+              site && (
+                <>
+                  <ChevronRight size={14} />
+                  <select
+                    aria-label="İşyeri"
+                    value={site.id}
+                    onChange={(e) => {
+                      sessionStorage.setItem(storageKey, e.target.value);
+                      setSelected(Number(e.target.value));
+                      if (location.pathname.startsWith('/isg/')) navigate('/isg');
+                      if (location.pathname.startsWith('/kalite/')) navigate('/kalite');
+                    }}
+                  >
+                    {data.sites.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              )}
+          </div>
+        </div>
         <ErrorLine error={logout.error} />
         <main id="main" className="content" tabIndex={-1}>
           <Boundary key={location.pathname}>
-            <Outlet />
+            <workplaceContext.Provider value={site}>
+              <div key={site?.id}>
+                <Outlet />
+              </div>
+            </workplaceContext.Provider>
           </Boundary>
         </main>
       </div>

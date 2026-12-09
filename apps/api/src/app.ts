@@ -1,9 +1,12 @@
+import { qualityRoutes } from './modules/quality/routes';
+import { safetyRoutes } from './modules/safety/routes';
+import { organizationRoutes } from './modules/organization/routes';
 import express from 'express';
 import helmet from 'helmet';
 import { randomUUID } from 'node:crypto';
 import { resolve, join } from 'node:path';
 import type { Actor } from '@portal/contracts';
-import type { Database } from './shared/db';
+import type { RootDatabase } from './shared/db';
 import { activeUser, ensure, errorHandler } from './shared/http';
 import { resolveActor } from './shared/auth/service';
 import { authRoutes } from './shared/auth/routes';
@@ -20,7 +23,7 @@ declare global {
   }
 }
 export function createApp(
-  db: Database,
+  db: RootDatabase,
   options: { origin: string; demo?: boolean; secure?: boolean; dev?: boolean },
 ) {
   const app = express();
@@ -87,6 +90,9 @@ export function createApp(
   });
   app.use('/api/documents', express.json({ limit: '7mb' }), documentRoutes(db));
   app.use('/api/hr', express.json({ limit: '32kb' }), hrRoutes(db));
+  app.use('/api/organization', express.json({ limit: '32kb' }), organizationRoutes(db));
+  app.use('/api/safety', express.json({ limit: '32kb' }), safetyRoutes(db));
+  app.use('/api/quality', express.json({ limit: '32kb' }), qualityRoutes(db));
   app.use('/api', workspaceRoutes(db));
   app.use('/api', (_req, res) => res.status(404).json({ message: 'Uç nokta bulunamadı.' }));
   app.use(errorHandler);

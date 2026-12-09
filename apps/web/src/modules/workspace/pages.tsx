@@ -1,6 +1,7 @@
 import { Link, useNavigate } from 'react-router-dom';
 import {
   BookOpen,
+  ClipboardCheck,
   CalendarClock,
   ChevronRight,
   FilePlus2,
@@ -39,6 +40,7 @@ function QuickAdd() {
   const user = useActor(),
     go = useNavigate();
   const options = [
+    { name: 'Ramak kala bildir', icon: ClipboardCheck, action: () => go('/isg') },
     ...(managesHr(user.role)
       ? [{ name: 'Personel ekle', icon: UserRoundPlus, action: () => go('/personel?yeni=1') }]
       : []),

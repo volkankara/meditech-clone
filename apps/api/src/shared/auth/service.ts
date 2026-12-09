@@ -1,8 +1,8 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
-import { and, eq, gt, lt, or, isNull } from 'drizzle-orm';
+import { eq, lt, sql } from 'drizzle-orm';
 import type { Request, Response } from 'express';
-import type { Actor } from '@portal/contracts';
-import { employees, sessions, users } from '../schema';
+import { actor, id, type Actor } from '@portal/contracts';
+import { sessions, users } from '../schema';
 import type { Database, Tx } from '../db';
 import { ensure } from '../http';
 
@@ -20,13 +20,7 @@ export async function authenticate(db: Database, email: string, password: string
   const [user] = await db
     .select({ id: users.id, hash: users.passwordHash })
     .from(users)
-    .leftJoin(employees, eq(users.employeeId, employees.id))
-    .where(
-      and(
-        eq(users.email, email.toLowerCase()),
-        or(isNull(users.employeeId), eq(employees.status, 'active')),
-      ),
-    );
+    .where(eq(users.email, email.toLowerCase()));
   const [salt, expected] = user?.hash.split('.') ?? [
     '00000000000000000000000000000000',
     '0'.repeat(128),
@@ -47,25 +41,26 @@ function readToken(req: Request) {
 export async function resolveActor(db: Database, req: Request): Promise<Actor | undefined> {
   const token = readToken(req);
   if (!token) return undefined;
-  const [user] = await db
-    .select({
-      id: users.id,
-      name: users.name,
-      role: users.role,
-      employeeId: users.employeeId,
-      departmentId: employees.departmentId,
-    })
-    .from(sessions)
-    .innerJoin(users, eq(users.id, sessions.userId))
-    .leftJoin(employees, eq(employees.id, users.employeeId))
-    .where(
-      and(
-        eq(sessions.tokenHash, digest(token)),
-        gt(sessions.expiresAt, new Date()),
-        or(isNull(users.employeeId), eq(employees.status, 'active')),
-      ),
-    );
-  return user;
+  const memberships = await db.execute<{
+    id: number; name: string; role: Actor['role']; employeeId: number | null;
+    departmentId: number | null; organizationId: number; organizationName: string
+  }>(sql`
+    SELECT u.id, u.name, m.role, m.employee_id AS "employeeId", e.department_id AS "departmentId",
+           o.id AS "organizationId", o.name AS "organizationName"
+    FROM sessions s JOIN users u ON u.id = s.user_id
+    JOIN organization_members m ON m.user_id = u.id
+    JOIN organizations o ON o.id = m.organization_id
+    LEFT JOIN employees e ON e.id = m.employee_id
+    WHERE s.token_hash = ${digest(token)} AND s.expires_at > now()
+      AND (m.employee_id IS NULL OR e.status = 'active') ORDER BY o.id`);
+  if (!memberships.rows.length) return undefined;
+  const selection = req.get('X-Organization') ?? req.query.org;
+  const selected = selection === undefined ? memberships.rows[0] :
+    memberships.rows.find((m) => m.organizationId === id.parse(Number(selection)));
+  ensure(selected, 403, 'Bu kurum için erişim yetkiniz yok.');
+  return actor.parse({ ...selected, organizations: memberships.rows.map((m) => ({
+    id: m.organizationId, name: m.organizationName,
+  })) });
 }
 export async function endSession(db: Database | Tx, req: Request) {
   const old = readToken(req);
@@ -80,19 +75,10 @@ export async function startSession(
 ) {
   const token = randomBytes(32).toString('hex');
   await db.transaction(async (tx) => {
-    const [account] = await tx
-      .select({ employeeId: users.employeeId })
-      .from(users)
-      .where(eq(users.id, userId));
-    ensure(account, 401, 'Hesap bulunamadı.');
-    if (account.employeeId !== null) {
-      const [employee] = await tx
-        .select({ status: employees.status })
-        .from(employees)
-        .where(eq(employees.id, account.employeeId))
-        .for('share');
-      ensure(employee?.status === 'active', 401, 'Personel hesabı pasif.');
-    }
+    const active = await tx.execute(sql`SELECT m.user_id FROM organization_members m
+      LEFT JOIN employees e ON e.id = m.employee_id WHERE m.user_id = ${userId}
+      AND (m.employee_id IS NULL OR e.status = 'active') LIMIT 1`);
+    ensure(active.rows.length, 401, 'Personel hesabı pasif.');
     await endSession(tx, req);
     await tx.delete(sessions).where(lt(sessions.expiresAt, new Date()));
     await tx
