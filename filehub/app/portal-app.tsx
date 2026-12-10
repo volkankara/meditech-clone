@@ -1280,18 +1280,20 @@ export function PortalApp() {
     <div className="portal-shell">
       <aside className={`sidebar ${sidebarOpen ? "open" : ""}`}>
         <div className="sidebar-brand"><div className="brand-mark small">FH</div><div><strong>Buray File Hub</strong><span>Buray Demiryolu</span></div><button className="icon-button sidebar-close" onClick={() => setSidebarOpen(false)} aria-label="Menüyü kapat"><X size={18} /></button></div>
-        <nav className="main-nav" aria-label="Ana menü">
-          <button className={!selectedSpace && activeView === "overview" ? "active" : ""} onClick={() => navigate("overview")}><LayoutDashboard size={18} /><span>Genel Bakış</span></button>
-          <button className={!selectedSpace && activeView === "spaces" ? "active" : ""} onClick={() => navigate("spaces")}><FolderKanban size={18} /><span>Ortak Alanlar</span><b>{spaces.length}</b></button>
-          <button className={!selectedSpace && activeView === "documents" ? "active" : ""} onClick={() => navigate("documents")}><FileText size={18} /><span>Belge Merkezi</span></button>
-          <button className={!selectedSpace && activeView === "quality" ? "active" : ""} onClick={() => navigate("quality")}><ShieldCheck size={18} /><span>Kalite Merkezi</span></button>
-          <button className={!selectedSpace && activeView === "intake" ? "active" : ""} onClick={() => navigate("intake")}><ScanText size={18} /><span>Belge Kabul</span></button>
-          <button className={!selectedSpace && activeView === "activity" ? "active" : ""} onClick={() => navigate("activity")}><Activity size={18} /><span>Aktivite</span></button>
-          <button className={!selectedSpace && activeView === "archives" ? "active" : ""} onClick={() => navigate("archives")}><Archive size={18} /><span>Arşivler</span></button>
-        </nav>
-        {user.role === "SYSTEM_ADMIN" && <div className="nav-section"><p>YÖNETİM</p><button className={view === "users" ? "active" : ""} onClick={() => navigate("users")}><Users size={18} /><span>Kullanıcılar</span></button><button className={view === "access" ? "active" : ""} onClick={() => navigate("access")}><ShieldCheck size={18} /><span>Roller ve Yetkiler</span></button><button className={view === "system" ? "active" : ""} onClick={() => navigate("system")}><Gauge size={18} /><span>Sistem Durumu</span></button><button className={view === "settings" ? "active" : ""} onClick={() => navigate("settings")}><Settings size={18} /><span>Ayarlar</span></button></div>}
-        <div className="sidebar-storage"><div className="storage-title"><span>Alan kullanımı</span><HardDrive size={16} /></div><strong>{formatBytes(totalUsed)}</strong><span>{totalQuota ? `${formatBytes(totalQuota)} ortak alan kotası` : "Henüz kota ayrılmadı"}</span><div className="mini-progress"><i style={{ width: `${totalQuota ? Math.min(totalUsed / totalQuota * 100, 100) : 0}%` }} /></div></div>
-        <button className="profile-chip" onClick={logout}><span className="avatar">{initials(user.displayName)}</span><span><strong>{user.displayName}</strong><small>{user.role === "SYSTEM_ADMIN" ? "Sistem yöneticisi" : "Şirket kullanıcısı"}</small></span><LogOut size={17} /></button>
+        <div className="sidebar-content">
+          <nav className="main-nav" aria-label="Ana menü">
+            <button className={!selectedSpace && activeView === "overview" ? "active" : ""} onClick={() => navigate("overview")}><LayoutDashboard size={18} /><span>Genel Bakış</span></button>
+            <button className={!selectedSpace && activeView === "spaces" ? "active" : ""} onClick={() => navigate("spaces")}><FolderKanban size={18} /><span>Ortak Alanlar</span><b>{spaces.length}</b></button>
+            <button className={!selectedSpace && activeView === "documents" ? "active" : ""} onClick={() => navigate("documents")}><FileText size={18} /><span>Belge Merkezi</span></button>
+            <button className={!selectedSpace && activeView === "quality" ? "active" : ""} onClick={() => navigate("quality")}><ShieldCheck size={18} /><span>Kalite Merkezi</span></button>
+            <button className={!selectedSpace && activeView === "intake" ? "active" : ""} onClick={() => navigate("intake")}><ScanText size={18} /><span>Belge Kabul</span></button>
+            <button className={!selectedSpace && activeView === "activity" ? "active" : ""} onClick={() => navigate("activity")}><Activity size={18} /><span>Aktivite</span></button>
+            <button className={!selectedSpace && activeView === "archives" ? "active" : ""} onClick={() => navigate("archives")}><Archive size={18} /><span>Arşivler</span></button>
+          </nav>
+          {user.role === "SYSTEM_ADMIN" && <div className="nav-section"><p>YÖNETİM</p><button className={view === "users" ? "active" : ""} onClick={() => navigate("users")}><Users size={18} /><span>Kullanıcılar</span></button><button className={view === "access" ? "active" : ""} onClick={() => navigate("access")}><ShieldCheck size={18} /><span>Roller ve Yetkiler</span></button><button className={view === "system" ? "active" : ""} onClick={() => navigate("system")}><Gauge size={18} /><span>Sistem Durumu</span></button><button className={view === "settings" ? "active" : ""} onClick={() => navigate("settings")}><Settings size={18} /><span>Ayarlar</span></button></div>}
+          <div className="sidebar-storage"><div className="storage-title"><span>Alan kullanımı</span><HardDrive size={16} /></div><strong>{formatBytes(totalUsed)}</strong><span>{totalQuota ? `${formatBytes(totalQuota)} ortak alan kotası` : "Henüz kota ayrılmadı"}</span><div className="mini-progress"><i style={{ width: `${totalQuota ? Math.min(totalUsed / totalQuota * 100, 100) : 0}%` }} /></div></div>
+        </div>
+        <button className="profile-chip" onClick={logout} aria-label="Oturumu kapat" title="Oturumu kapat"><span className="avatar">{initials(user.displayName)}</span><span><strong>{user.displayName}</strong><small>{user.role === "SYSTEM_ADMIN" ? "Sistem yöneticisi" : "Şirket kullanıcısı"}</small></span><LogOut size={17} /></button>
       </aside>
 
       <main className="main-area">

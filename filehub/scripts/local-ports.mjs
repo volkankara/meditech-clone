@@ -1,4 +1,5 @@
 import { createServer } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
 
 /** @param {Array<{ label: string; port: number }>} ports */
 export async function assertPortsAvailable(ports) {
@@ -16,5 +17,17 @@ export async function assertPortsAvailable(ports) {
     }
   } finally {
     await Promise.all(reservations.map((server) => new Promise((resolve) => server.close(resolve))));
+  }
+}
+
+/** Wait between test stacks for Windows to release the previous stack's sockets. */
+export async function waitForPortsReleased(ports, timeoutMs = 15_000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try { await assertPortsAvailable(ports); return; }
+    catch (error) {
+      if (Date.now() >= deadline) throw error;
+      await delay(150);
+    }
   }
 }

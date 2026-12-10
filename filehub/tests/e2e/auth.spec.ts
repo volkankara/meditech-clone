@@ -18,6 +18,7 @@ test.describe("kimlik doğrulama ve gezinme", () => {
   });
 
   test("yönetici giriş yapar, Belge Merkezi ve Ayarlar ekranlarını görür, çıkış yapar", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
     await loginViaUi(page, adminCredentials.username, adminCredentials.password);
     await expectLoggedIn(page);
     await page.getByRole("button", { name: "Belge Merkezi" }).click();
@@ -28,7 +29,9 @@ test.describe("kimlik doğrulama ve gezinme", () => {
     await page.getByRole("button", { name: "Ayarlar" }).click();
     await expect(page.getByRole("heading", { name: "Belge Merkezi", level: 2 })).toBeVisible();
     await expect(page.getByText("Belge dosyası sınırı")).toBeVisible();
-    await page.locator(".profile-chip").click();
+    const logout = page.getByRole("button", { name: "Oturumu kapat", exact: true });
+    await expect(logout).toBeInViewport({ ratio: 1 });
+    await logout.click();
     await expect(page.getByRole("button", { name: "Giriş Yap" })).toBeVisible();
     const afterLogout = await page.request.get("/api/me");
     expect(afterLogout.status()).toBe(401);

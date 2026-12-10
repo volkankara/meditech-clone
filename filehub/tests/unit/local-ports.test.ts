@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:net";
 import test from "node:test";
-import { assertPortsAvailable } from "../../scripts/local-ports.mjs";
+import { assertPortsAvailable, waitForPortsReleased } from "../../scripts/local-ports.mjs";
 
 async function listen(server: Server) {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -34,4 +34,19 @@ test("local startup releases its temporary port reservation", async () => {
 test("local startup rejects invalid or duplicate service ports before binding", async () => {
   for (const port of [0, -1, 65536, 1.5, NaN]) await assert.rejects(assertPortsAvailable([{ label: "Fixture", port }]), /tam sayı/);
   await assert.rejects(assertPortsAvailable([{ label: "A", port: 5433 }, { label: "B", port: 5433 }]), /farklı portlar/);
+});
+
+test("the next test stack waits for a releasing listener and leaves an occupied port alone", async () => {
+  const server = createServer();
+  const port = await listen(server);
+  const ports = [{ label: "Fixture", port }];
+  try {
+    await assert.rejects(waitForPortsReleased(ports, 10), /kullanılamıyor/);
+    assert.equal(server.listening, true);
+    const release = setTimeout(() => server.close(), 80);
+    try { await waitForPortsReleased(ports, 2000); }
+    finally { clearTimeout(release); }
+  } finally {
+    if (server.listening) await close(server);
+  }
 });

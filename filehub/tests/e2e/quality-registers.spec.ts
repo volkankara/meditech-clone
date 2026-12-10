@@ -47,18 +47,28 @@ test("a torque wrench retains two certificate revisions and an out-of-range meas
   page,
 }) => {
   const { admin, review, outside } = staff;
+  const { serverProcessing } = await ok(await admin.get("/api/dms/settings"));
+  const certificateText = "Kalibrasyon sertifikası";
   const space = await createSpace(admin, { name: "Ölçüm " + uniqueSuffix() });
   await ok(await admin.post("/api/spaces/" + space.id + "/members", { userId: review.user.id, role: "REVIEWER" }));
   const certificate = await ok(
     await admin.upload(
       "/api/dms/documents",
       { spaceId: space.id, metadata: JSON.stringify({ title: "Tork sertifikası", type: "Diğer" }) },
-      textFile("sertifika.txt", "Kalibrasyon sertifikası"),
+      textFile("sertifika.txt", certificateText),
     ),
   );
   const doc = "/api/dms/documents/" + certificate.id,
     docState = async () => (await (await admin.get(doc)).json()).document;
   async function publish() {
+    if (!serverProcessing) {
+      const { currentVersion } = await ok(await admin.get(doc));
+      if (currentVersion.processing !== "READY") {
+        await ok(await admin.post(doc + "/processing", {
+          versionId: currentVersion.id, pages: [{ text: certificateText }], processor: "e2e",
+        }));
+      }
+    }
     await expect.poll(async () => (await (await admin.get(doc)).json()).currentVersion.processing).toBe("READY");
     await ok(await admin.post(doc + "/submit", { revision: (await docState()).revision }));
     await ok(await review.post(doc + "/decision", { revision: (await docState()).revision, action: "approve" }));
