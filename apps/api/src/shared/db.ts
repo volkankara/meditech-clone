@@ -1,5 +1,5 @@
 import pg from 'pg';
-import { drizzle } from 'drizzle-orm/node-postgres';
+import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { resolve } from 'node:path';
 import * as schema from './schema';
@@ -16,7 +16,7 @@ export function connect(url: string) {
   );
   return { pool, db: drizzle(pool, { schema }) };
 }
-export type Database = ReturnType<typeof connect>['db'];
+export type Database = NodePgDatabase<typeof schema>;
 export type Tx = Parameters<Parameters<Database['transaction']>[0]>[0];
 export async function migrateDb(pool: pg.Pool) {
   const client = await pool.connect();
@@ -31,3 +31,5 @@ export async function migrateDb(pool: pg.Pool) {
     }
   }
 }
+
+export type RootDatabase = ReturnType<typeof connect>['db'];

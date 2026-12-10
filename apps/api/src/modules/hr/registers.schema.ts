@@ -1,3 +1,4 @@
+import { organizationKey } from '../organization/schema';
 import { sql } from 'drizzle-orm';
 import {
   check,
@@ -22,6 +23,7 @@ export const sgkEnum = pgEnum('sgk_record_state', sgkStatus.enum);
 export const attendances = pgTable(
   'attendances',
   {
+    organizationId: organizationKey(),
     id: serial().primaryKey(),
     employeeId: integer('employee_id')
       .notNull()
@@ -47,6 +49,7 @@ export const attendances = pgTable(
 export const allocations = pgTable(
   'attendance_allocations',
   {
+    organizationId: organizationKey(),
     id: serial().primaryKey(),
     attendanceId: integer('attendance_id')
       .notNull()
@@ -62,6 +65,7 @@ export const allocations = pgTable(
 export const assignments = pgTable(
   'employee_assignments',
   {
+    organizationId: organizationKey(),
     id: serial().primaryKey(),
     employeeId: integer('employee_id')
       .notNull()
@@ -84,6 +88,7 @@ export const assignments = pgTable(
 export const blacklist = pgTable(
   'hr_blacklist',
   {
+    organizationId: organizationKey(),
     id: serial().primaryKey(),
     name: varchar({ length: 120 }).notNull(),
     reference: varchar({ length: 80 }).notNull(),
@@ -98,13 +103,14 @@ export const blacklist = pgTable(
   },
   (t) => [
     uniqueIndex('blacklist_active_reference_uq')
-      .on(sql`lower(${t.reference})`)
+      .on(t.organizationId, sql`lower(${t.reference})`)
       .where(sql`${t.liftedAt} is null`),
   ],
 );
 export const sgkRecords = pgTable(
   'sgk_checks',
   {
+    organizationId: organizationKey(),
     id: serial().primaryKey(),
     employeeId: integer('employee_id')
       .notNull()

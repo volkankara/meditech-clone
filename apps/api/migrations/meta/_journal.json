@@ -15,6 +15,20 @@
       "when": 1796207713722,
       "tag": "0001_hr_document_registers",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796798950769,
+      "tag": "0002_organization_scope",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796799215886,
+      "tag": "0003_workplace_history",
+      "breakpoints": true
     }
   ]
 }

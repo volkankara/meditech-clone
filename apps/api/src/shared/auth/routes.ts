@@ -6,7 +6,7 @@ import { login, role } from '@portal/contracts';
 import type { Database } from '../db';
 import { activeUser, first } from '../http';
 import { users } from './schema';
-import { authenticate, startSession, endSession } from './service';
+import { authenticate, startMobileSession, startSession, endSession } from './service';
 
 export const demoEmail = (value: z.infer<typeof role>) => value + '@ornek.invalid';
 export function authRoutes(db: Database, demo: boolean, secure: boolean) {
@@ -23,6 +23,12 @@ export function authRoutes(db: Database, demo: boolean, secure: boolean) {
     const input = login.parse(req.body);
     await startSession(db, req, res, await authenticate(db, input.email, input.password), secure);
     res.status(204).end();
+  });
+  router.post('/mobile/login', limit, async (req, res) => {
+    const input = login.parse(req.body);
+    const userId = await authenticate(db, input.email, input.password);
+    const token = await startMobileSession(db, req, userId);
+    res.json({ token });
   });
   if (demo)
     router.post('/demo', limit, async (req, res) => {

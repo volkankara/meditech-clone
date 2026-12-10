@@ -1,0 +1,43 @@
+x-app: &app
+  build: .
+  image: ${PORTAL_IMAGE:-buray-portal:local}
+  environment: &app-env
+    DATABASE_URL: postgresql://portal:${PORTAL_DB_PASSWORD:?Set PORTAL_DB_PASSWORD to a URL-safe password}@db:5432/portal
+    HOST: 0.0.0.0
+    PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://127.0.0.1:4310}
+    NODE_ENV: ${NODE_ENV:-development}
+
+services:
+  db:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_DB: portal
+      POSTGRES_USER: portal
+      POSTGRES_PASSWORD: ${PORTAL_DB_PASSWORD}
+    volumes:
+      - portal-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U portal -d portal"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  migrate:
+    <<: *app
+    command: ["node", "dist/api/manage.js", "migrate"]
+    depends_on:
+      db:
+        condition: service_healthy
+  portal:
+    <<: *app
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${PORTAL_HTTP_PORT:-4310}:4310"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4310/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+volumes:
+  portal-data:

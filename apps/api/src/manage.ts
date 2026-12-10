@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { role } from '@portal/contracts';
 import { connect, migrateDb } from './shared/db';
@@ -19,15 +20,44 @@ try {
         PORTAL_EMPLOYEE_ID: z.coerce.number().int().positive().optional(),
       })
       .parse(process.env);
-    await db.insert(users).values({
-      email: input.PORTAL_EMAIL.toLowerCase(),
-      name: input.PORTAL_NAME,
-      passwordHash: await hashPassword(input.PORTAL_PASSWORD),
-      role: input.PORTAL_ROLE,
-      employeeId: input.PORTAL_EMPLOYEE_ID ?? null,
+    const organizationId = z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(1)
+      .parse(process.env.PORTAL_ORGANIZATION_ID);
+    const passwordHash = await hashPassword(input.PORTAL_PASSWORD);
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`select set_config('portal.organization', ${String(organizationId)}, true)`);
+      await tx.insert(users).values({
+        email: input.PORTAL_EMAIL.toLowerCase(),
+        name: input.PORTAL_NAME,
+        passwordHash,
+        role: input.PORTAL_ROLE,
+        employeeId: input.PORTAL_EMPLOYEE_ID ?? null,
+      });
     });
     console.log('Kullanıcı oluşturuldu.');
-  } else throw new Error('migrate veya user komutunu kullanın.');
+  } else if (process.argv[2] === 'organization') {
+    const name = z.string().trim().min(1).max(160).parse(process.env.PORTAL_ORGANIZATION_NAME);
+    const site = z.string().trim().min(1).max(120).parse(process.env.PORTAL_WORKPLACE_NAME);
+    const email = z.email().parse(process.env.PORTAL_EMAIL).toLowerCase();
+    await db.transaction(async (tx) => {
+      const {
+        rows: [admin],
+      } = await tx.execute<{ id: number }>(sql`select id from users where email = ${email}`);
+      if (!admin) throw new Error('Yönetici hesabı bulunamadı.');
+      const {
+        rows: [org],
+      } = await tx.execute<{ id: number }>(
+        sql`insert into organizations (name) values (${name}) returning id`,
+      );
+      await tx.execute(sql`insert into workplaces (organization_id, name) values (${org!.id}, ${site})`);
+      await tx.execute(sql`insert into organization_members (organization_id, user_id, role)
+        values (${org!.id}, ${admin.id}, 'admin')`);
+    });
+    console.log('Kurum, ilk işyeri ve yönetici üyeliği oluşturuldu.');
+  } else throw new Error('migrate, organization veya user komutunu kullanın.');
 } finally {
   await pool.end();
 }

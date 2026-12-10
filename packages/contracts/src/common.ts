@@ -13,6 +13,8 @@ export const managesHr = (value: Role) => value === 'admin' || value === 'hr';
 export const managesDocs = (value: Role) => value === 'admin' || value === 'editor';
 
 export const actor = z.object({
+  organizationId: id,
+  organizations: z.array(z.object({ id, name: z.string() })),
   id,
   name: z.string(),
   role,

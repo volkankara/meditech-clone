@@ -94,6 +94,11 @@ export async function seedDemo(db: Database) {
       hr = accounts[1]!,
       editor = accounts[2]!,
       member = accounts[3]!;
+    const sites = await tx.execute<{ id: number }>(sql`INSERT INTO workplaces (name) VALUES ('Saha İşletmesi') RETURNING id`);
+    await tx.execute(sql`INSERT INTO workplace_members (organization_id, workplace_id, user_id, permission)
+      VALUES (1, ${sites.rows[0]!.id}, ${member.id}, 'member'),
+             (1, ${sites.rows[0]!.id}, ${hr.id}, 'safety'),
+             (1, ${sites.rows[0]!.id}, ${editor.id}, 'quality')`);
     const groups = await tx
       .insert(categories)
       .values(['Prosedür', 'Talimat', 'Form', 'Politika'].map((name) => ({ name })))

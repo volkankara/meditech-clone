@@ -29,6 +29,7 @@
       "vite/client"
     ]
   },
+  "exclude": ["apps/mobile"],
   "include": [
     "apps",
     "packages",

@@ -1,3 +1,4 @@
+import { organizationQuery } from '../../shared/api';
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
@@ -211,7 +212,7 @@ export function SignedPage() {
           {
             name: 'Ayrık imza',
             cell: (r) => (
-              <a className="text-link" download href={'/api/documents/signatures/' + r.id + '/download'}>
+              <a className="text-link" download href={'/api/documents/signatures/' + r.id + '/download' + organizationQuery()}>
                 <Download size={15} />
                 .p7s indir
               </a>

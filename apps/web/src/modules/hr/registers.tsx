@@ -322,7 +322,7 @@ export function SgkPage() {
   return (
     <>
       <Heading
-        title="SGK Sorgula"
+        title="SGK kontrol kayıtları"
         description="İK tarafından girilen SGK kontrol kayıtlarında arama yapın. Canlı SGK hizmeti bağlı değil."
       >
         <NewButton label="Kontrol kaydet" open={() => add(true)} />
