@@ -1,8 +1,20 @@
 # Buray Kurumsal Portal
 
-Portal, birden fazla işyeri olan kurumların personel, doküman, iş sağlığı ve güvenliği (İSG) ve kalite kayıtlarını yönetir. Kalite kaydının asıl kaynağı portaldır. Bimser QDMS, kalite süreçlerinin tasarımında ürün referansı olarak kullanılmıştır.
+## `sila` dalında ne geliştiriyoruz?
 
-Pilotun uçtan uca akışı bir ramak kala bildirimiyle başlar. Çalışan olayın gerçekleştiği işyerini seçer. İSG uzmanı bildirimi değerlendirir, sorumlu ve termin içeren bir düzeltici faaliyet açılır. Sorumlu tamamlanma kanıtını girer. Ayrı bir yetkili etkinliği doğrular ve kapanışı o tarihte kullanılan yayımlanmış talimat sürümüne bağlayabilir.
+İlk hedef, Buray’ın birden fazla işyerindeki çalışanlarıyla kurum yöneticilerini aynı sistemde buluşturmak. Çalışan telefondan vardiyasını görecek, işe giriş yapacak, izin isteyecek ve sahada ramak kala bildirecek. Kurum yöneticisi tarayıcıdan personeli ve işyerlerini yönetecek. İSG uzmanı bildirimi inceleyecek, kalite sorumlusu düzeltici faaliyeti sonuçlandıracak. Başka firmalar katıldığında her firma kendi personeli, işyerleri ve kayıtlarıyla çalışacak.
+
+Dalın güncel değerlendirmesinde ilk hedef, yerel pilot kanıtları, açık işler ve sıradaki mobil teslimin kabul ölçütleri bulunur. [Ürün ve mimari audit belgesi](AUDIT.md)
+
+**Bugün çalışan temel.** Volkan Bey’in İK, doküman sürümleme ve onay portalı üzerinde kurum üyelikleri, işyeri yetkileri, ramak kala ve düzeltici faaliyet akışı var. Kalite kayıtlarını portal yönetiyor. Bimser QDMS kalite süreçleri için ürün referansımız. Web portalının sol menüsünde İSG altında **Ramak kala bildirimleri**, Kalite altında **Düzeltici faaliyetler** açılır. Telefon tarayıcısında aynı işlemlere menü düğmesinden ulaşılır.
+
+**İlk mobil akış.** Expo çalışan uygulaması giriş, yetkili işyeri seçimi ve kişisel ramak kala kaydını yeniden açma işlemlerini kullanır. [Telefonda çalıştırma ve kabul adımları](apps/mobile/README.md)
+
+**Vardiya tasarımı.** Örnek iş gününde saat 08.50’de SMS ve telefona anlık bildirim gönderilecek. Çalışan 09.00 vardiyasına başlarken konumu işyeri alanıyla karşılaştırılacak. Açık kalan çalışma kaydı, işyerinin kuralı etkinse 18.00’de sistem tarafından kapatılacak. İK, istisnaları inceleyip puantajı kesinleştirecek. [Vardiya tasarımı ve kabul örnekleri](MIMARI.md#vardiya-otomasyonu)
+
+**Teknoloji kararı.** Sunucuda Docker, Express ve PostgreSQL ile devam ediyoruz. Docker sunucu yazılımının nasıl paketlenip güncellendiğini belirler. Telefonda seçim React Native + Expo ile Flutter arasındadır. Bu proje için React Native + Expo seçildi. React ve TypeScript deneyimi ile ortak veri sözleşmeleri mobilde de kullanılabilir. Flutter seçilirse mobil ekip Dart kullanır ve aynı HTTP sözleşmesini Dart modelleriyle sürdürür. Her iki seçimde de sunucu Docker üzerinde çalışır. [Mobil mimari ve yayın kararı](MIMARI.md#çalışan-mobil-uygulaması-ve-kurum-yönetimi) · [Flutter mimarisi](https://docs.flutter.dev/resources/architectural-overview)
+
+**Geliştirme sırası.** Önce işyeri kuralları ve kabul örnekleri netleşir. Ardından yönetici portalında personel ve uzman yetkileri iki işyerinde sınanır. İlk mobil teslimde çalışan ramak kala bildirir ve kendi kaydının güncel durumunu takip eder. İzin talebi ve birleşik talep listesi sonraki mobil geliştirmedir. Pilot öncesinde açık oturumla sürüm geçişi denenir. Vardiya tesliminde plan yayımlama, iki kanallı hatırlatma, konumlu giriş, otomatik çıkış ve puantaj düzeltmesi birlikte sınanır. [Ayrıntılı pilot planı](MIMARI.md#sürüm-uyumu-ve-pilot-kabulü)
 
 ## Hangi mimariyi seçtik, neden?
 
@@ -10,7 +22,7 @@ Pilotun uçtan uca akışı bir ramak kala bildirimiyle başlar. Çalışan olay
 
 | Karar | Projede ne kazandırıyor? | Maliyeti ve yeniden değerlendirme koşulu |
 | --- | --- | --- |
-| Modülleri iş alanına göre ayırmak, birlikte yayımlamak | İSG ekibi olay değerlendirmesini, kalite ekibi faaliyetin kapanışını kendi modülünde değiştirebilir. Arayüz ve API aynı sürümle yayımlanır. | Bir modüldeki değişiklik tüm uygulamanın yayınını gerektirir. Örneğin raporlama yükü diğer isteklerin yanıt sürelerini bozarsa, ölçümler üzerinden ayrı süreçte çalıştırmayı değerlendiririz. |
+| Modülleri iş alanına göre ayırmak, birlikte yayımlamak | İSG ekibi olay değerlendirmesini, kalite ekibi faaliyetin kapanışını kendi modülünde değiştirebilir. Web arayüzü ve API aynı sürümle yayımlanır. | Bir modüldeki değişiklik tüm uygulamanın yayınını gerektirir. Örneğin raporlama yükü diğer isteklerin yanıt sürelerini bozarsa, ölçümler üzerinden ayrı süreçte çalıştırmayı değerlendiririz. |
 | PostgreSQL ve ortak şema | Mevcut Drizzle şemaları ve migrasyonlar kullanılmaya devam eder. Birleşik yabancı anahtarlar, bir firmanın faaliyetini başka bir firmanın kaydına bağlamayı veritabanında engeller. | Firmalar bağlantı kapasitesini ve bakım penceresini paylaşır. Bir müşteri bağımsız yedekten dönüş veya fiziksel ayrım isterse kurum başına veritabanı seçeneğini yeniden değerlendiririz. |
 | React ve Express arasında ortak TypeScript/Zod sözleşmeleri | Formun gönderdiği veri, API’nin kabul ettiği alanlar ve arayüzün beklediği yanıt aynı tanımlardan türetilebilir. | Tarayıcıda eski sürüm açık kalabilir. Sözleşme değişiklikleri geçiş boyunca eski istemcinin isteklerini de karşılamalıdır. |
 | Uygulamayı Docker imajıyla, veriyi ayrı PostgreSQL birimiyle dağıtmak | İmaj değişirken oturumlar, bildirimler ve doküman sürümleri veritabanında kalır. İki uygulama sürümü aynı veri üzerinde denenebilir. | Planlı geçiş için iki uyumlu sürüm ve trafik yönlendirmesi gerekir. Tek sunucu arızasına karşı süreklilik ayrıca uygulama ve veritabanı yedekliliği gerektirir. |
