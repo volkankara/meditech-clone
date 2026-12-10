@@ -1,6 +1,18 @@
 # Portal arayüzü
 
-React arayüzünde üst menü kullanıcının çalıştığı alanı, ikinci satır o alanda yapabileceği işleri gösterir. Böylece Kalite’ye yeni bir işlev eklendiğinde ana menüye yeni bir başlık eklemek gerekmez. Masaüstünde **Çalışma Alanım · İSG · Kalite · İnsan Kaynakları · Dokümanlar** görünür. Mobil menü aynı grup tanımlarını kullanır. [Menü ve yerleşim](src/shared/layout.tsx)
+Masaüstünde açık gri sol menü Yeni işlem, Ana sayfa, Çalışanlar, İzinler, İSG ve Kalite ile başlar. İSG başlığına tıklanınca hemen altında **Ramak kala bildirimleri**, Kalite başlığına tıklanınca **Düzeltici faaliyetler** görünür. Alt işlem seçildiğinde ilgili liste açılır. İnsan Kaynakları ve Dokümanlar kendi alt işlemlerini yerinde açar. Mavi vurgu etkin sayfayı, uygulama seçiciyi ve birincil işlemi belirtir. Onay merkezi, yetkili kullanıcıların işyeri yönetimi ve hesap menüsü alt bölümdedir. Ana sayfanın üst çubuğu oturumdaki kişiyi selamlar ve İstanbul tarihini gösterir. Sağdaki uygulama seçici ana modüllere geçiş sağlar. Mobilde aynı gezinme menü düğmesiyle açılır. [Menü ve yerleşim](src/shared/layout.tsx)
+
+## Merkez ve Saha için yönetici provası
+
+Yerel Docker pilotunda iki örnek personel ve bir uzman hesabıyla aşağıdaki senaryo doğrulandı. Görevlendirme bir personel kartı ve tarih aralığına bağlıdır. İşyeri yetkisi ise giriş yapan hesaba verilir. Yönetici bunları **İşyeri yönetimi** ekranında ayrı ayrı seçer.
+
+1. **Merkez** seçiliyken Merkez Personeli, **Saha** seçiliyken Saha Personeli görevlendirildi. Sayfa yenilendikten sonra her işyerinin listesinde ilgili atama görüldü.
+2. Pilot Uzman hesabına iki işyeri için İSG uzmanı yetkisi verildi. Uzman kendi oturumunda Saha bildirimini açtı.
+3. Yönetici Saha erişimini kaldırdı. Uzmanın açık oturumundaki sonraki Saha kayıt isteği HTTP 404 döndürdü. Doğrudan bağlantı yeniden açıldığında sayfa “Bildirim bulunamadı” gösterdi. Merkez erişimi devam etti ve uzmanın değerlendirmesi kayda geçti.
+
+## Yönetici portalının vardiya ekranı
+
+Planlanan yönetici ekranında yetkili kişi işyerini ve personeli seçerek vardiyayı yayımlayacak. Hatırlatma süresini, SMS ve anlık bildirim kanallarını, giriş alanını ve otomatik kapanış kuralını görecek. Konumu doğrulanamayan girişleri ve süre düzeltme taleplerini aynı işyeri kapsamında inceleyecek. [Vardiya senaryosu ve kabul örnekleri](../../MIMARI.md#vardiya-otomasyonu)
 
 ## Kurum ve işyeri seçimi
 
@@ -12,7 +24,7 @@ Kurum seçimi tarayıcı sekmesinde saklanır. Birden fazla kurum üyeliği vars
 
 | Sorumluluk | Koddaki yeri | Tasarım gerekçesi |
 | --- | --- | --- |
-| Sayfa adresi ve gezinme | React Router ve ortak yerleşim | Bildirim veya faaliyet numarası adres üzerinden yeniden açılabilir. Üst menü düzeni değişse de sürecin API adresi bağımsız kalır. |
+| Sayfa adresi ve gezinme | React Router ve ortak yerleşim | Bildirim veya faaliyet numarası adres üzerinden yeniden açılabilir. Menü düzeni değişse de sürecin API adresi bağımsız kalır. |
 | Sunucu verisini okuma | TanStack Query ve `useRead` | Sorgu anahtarı kurum ve istek yolunu içerir. İşyeri kimliği ilgili yolda yer aldığı için iki fabrikanın bildirim listeleri önbellekte ayrı tutulur. |
 | İstek ve yanıt biçimi | Ortak TypeScript/Zod sözleşmeleri | Arayüz yanıtı kullanmadan önce beklediği alanları denetler. Kayıt üzerinde karar verme, erişim kontrolü ve durum geçişleri API’de yürütülür. |
 
