@@ -1,6 +1,9 @@
 # Auto detect text files and perform LF normalization
 * text=auto
 
+# Dağıtım arşivindeki SQL dosyaları checksums.json içindeki SHA-256 değerleriyle doğrulanır.
+deploy/legacy-migrations/*/migration.sql text eol=lf
+
 # Test fikstürleri ikili dosyadır; satır sonu normalizasyonu PDF ofsetlerini bozar
 *.pdf binary
 *.png binary

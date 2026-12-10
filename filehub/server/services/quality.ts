@@ -7,8 +7,9 @@ import { AppError, forbidden, notFound } from "../lib/errors.js";
 import { Permission, hasPermission } from "../lib/permissions.js";
 import { prisma } from "../lib/prisma.js";
 import { effectivePermissions } from "./access.js";
+import { auditEntry, createActivityAudit, type AuditRequestContext } from "./audit.js";
 
-export const person = { id: true, displayName: true } as const;
+export const person = { id: true, displayName: true, username: true } as const;
 const versionInfo = { id: true, sequence: true, metadata: true, document: { select: { id: true, title: true, number: true } } } as const;
 type DB = Prisma.TransactionClient;
 
@@ -27,6 +28,23 @@ export async function qualitySpace(db: DB, spaceId: string, actor: string, write
   if ((!isOwner && space.closedAt) || !hasPermission(permissions, Permission.VIEW)) throw notFound("Kalite alanı bulunamadı.");
   if (write && space.closedAt) throw new AppError(409, "SPACE_CLOSED", "Kapalı alanda kalite kaydı değiştirilemez.");
   return { space, permissions };
+}
+
+export async function requireQualityWriter(db: DB, spaceId: string, actor: string) {
+  const { permissions } = await qualitySpace(db, spaceId, actor, true);
+  if (!hasPermission(permissions, Permission.UPLOAD)) throw forbidden("Bu alanda kalite kaydı açma yetkiniz yok.");
+  return permissions;
+}
+
+export async function recordCaseOpening(db: DB, request: AuditRequestContext,
+  record: { id: string; spaceId: string; description: string; reporterId: string }, source?: { findingId: string } | { complaintId: string } | { calibrationId: string }) {
+  await db.qualityEvent.create({ data: {
+    caseId: record.id, actorId: record.reporterId, kind: "Açıldı", note: record.description,
+  } });
+  await createActivityAudit(auditEntry(request, {
+    objectType: "quality_case", objectId: record.id, spaceId: record.spaceId, action: "QUALITY_CASE_CREATED",
+    metadata: source,
+  }), db);
 }
 
 export async function versionAccess(db: DB, id: string, spaceId: string, actor: string, requireCurrent = false) {
@@ -90,6 +108,8 @@ export async function caseAccess(db: DB, id: string, actor: string, write = fals
   if (write) await db.$queryRaw`SELECT id FROM "QualityCase" WHERE id = ${id}::uuid FOR UPDATE`;
   const record = await db.qualityCase.findUnique({ where: { id }, include: {
     owner: { select: person }, reporter: { select: person }, version: { select: versionInfo },
+    finding: { select: { id: true, number: true, title: true } },
+    complaint: { select: { id: true, number: true, title: true } },
     actions: { include: { assignee: { select: person } }, orderBy: { createdAt: "asc" } },
   } });
   if (!record) throw notFound("Uygunsuzluk kaydı bulunamadı.");
@@ -101,24 +121,29 @@ export async function caseAccess(db: DB, id: string, actor: string, write = fals
   return { record, canPlan, canVerify };
 }
 
-export async function caseDetail(id: string, actor: string) {
-  const { record, canPlan, canVerify } = await caseAccess(prisma, id, actor);
-  const events = await prisma.qualityEvent.findMany({ where: { caseId: id }, include: { actor: { select: person } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
-  const evidenceIds = [...new Set([...record.actions, ...events].map(item => item.evidenceVersionId).filter((v): v is string => v !== null))];
+export async function visibleQualityEvidence(spaceId: string, actor: string, items: { evidenceVersionId: string | null }[]) {
+  const evidenceIds = [...new Set(items.map(item => item.evidenceVersionId).filter((v): v is string => v !== null))];
   const visible = new Map<string, ReturnType<typeof releasedVersion>>();
   await Promise.all(evidenceIds.map(async evidenceVersionId => {
       try {
-        await versionAccess(prisma, evidenceVersionId, record.spaceId, actor);
+        await versionAccess(prisma, evidenceVersionId, spaceId, actor);
         const version = await prisma.documentVersion.findUnique({ where: { id: evidenceVersionId }, select: versionInfo });
         if (version) visible.set(evidenceVersionId, releasedVersion(version));
       } catch (error) {
         if (!(error instanceof AppError) || ![403, 404].includes(error.statusCode)) throw error;
       }
   }));
-  function withEvidence<T extends { evidenceVersionId: string | null }>({ evidenceVersionId, ...row }: T) {
+  return function withEvidence<T extends { evidenceVersionId: string | null }>({ evidenceVersionId, ...row }: T) {
     return { ...row, evidenceDocument: evidenceVersionId ? visible.get(evidenceVersionId) ?? null : null };
-  }
-  return { ...record, version: record.version && releasedVersion(record.version),
+  };
+}
+
+export async function caseDetail(id: string, actor: string) {
+  const { record, canPlan, canVerify } = await caseAccess(prisma, id, actor);
+  const events = await prisma.qualityEvent.findMany({ where: { caseId: id }, include: { actor: { select: person } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+  const withEvidence = await visibleQualityEvidence(record.spaceId, actor, [...record.actions, ...events]);
+  const calibration = await prisma.qualityCalibration.findUnique({ where: { caseId: id }, select: { id: true, device: { select: { id: true, name: true, serial: true } } } });
+  return { ...record, calibration, version: record.version && releasedVersion(record.version),
     actions: record.actions.map(withEvidence), events: events.map(withEvidence), canPlan, canVerify, actor };
 }
 

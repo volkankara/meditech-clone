@@ -6,7 +6,11 @@ Türkçe insan kaynakları ve doküman yönetimi uygulaması. React ve Express a
 
 Bu dalda Buray Kurumsal Portal depo kökünde, FileHub ise `filehub/` dizininde bulunur. FileHub komutlarını bu dizinde çalıştırın. [FileHub kurulumu](filehub/README.md)
 
-Kalite Merkezi, yayımlanmış belge sürümlerinin dağıtımını ve kişi bazında okuma teyidini izler. Uygunsuzluklar için kök neden, aksiyon, kanıt, etkinlik kontrolü ve bağımsız kapanış aynı kayıtta tutulur. [İki sürecin kullanım kılavuzu](filehub/docs/document-management.md#kalite-merkezi)
+Kalite Merkezi, yayımlanmış belge sürümlerinin dağıtımını ve kişi bazında okuma teyidini izler. İç denetim bulgusundan DÖF açabilir, kaynağına dönebilir ve kapanış durumunu bulgu ekranından izleyebilirsiniz. DÖF kaydı kök nedeni, aksiyonları, kanıtları ve bağımsız etkinlik değerlendirmesini içerir. [Kalite Merkezi kullanım kılavuzu](filehub/docs/document-management.md#kalite-merkezi)
+
+Yıllık iç denetim planında kapsam, tarih ve denetçi belirlenir. Her denetim, yayımlanmış soru listesinin seçilen sürümünü saklar. Bir sorudan açılan bulguda sorumlu, hedef tarih, kanıt fotoğrafları ve bağlantılı DÖF izlenebilir.
+
+Müşteri şikâyetleri firma ve proje veya ürün referansıyla kaydedilir. Kalite Merkezi’nde geciken müşteri yanıtlarını, çözüm ekibini ve kanıt geçmişini izleyebilir, şikâyeti doğrudan çözebilir veya DÖF’e aktarabilirsiniz.
 
 - [Önce ve sonra karşılaştırması (PDF)](filehub/artifacts/documents/FileHub-Kalite-Merkezi-Oncesi-Sonrasi.pdf) ve [etkileşimli sürümü (HTML)](filehub/artifacts/documents/FileHub-Kalite-Merkezi-Oncesi-Sonrasi.html)
 - [İSG örnek talimatı (PDF)](filehub/artifacts/documents/ISG-Katilim-Kontrol-Talimati.pdf)

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { enqueueQualityDeadlines } from "../../server/services/quality-deadlines";
 import type { Browser, Page, PlaywrightWorkerArgs } from "@playwright/test";
 import { adminCredentials, apiClient, createReadyUser, createSpace, expect, expectLoggedIn, loginViaUi, test, textFile, uniqueSuffix, type ApiClient } from "./support";
 
@@ -84,6 +85,7 @@ test("controlled publication distributes each approved revision, records individ
     await detail.getByRole("checkbox", {name:"Saha " + f.suffix}).check();
     await detail.getByRole("checkbox", {name:"Kontrol " + f.suffix}).check();
     await detail.getByLabel("Gözden geçirme periyodu (gün)").fill("30");
+    await detail.getByLabel("Yeni okuma atamalarının süresi (gün)").fill("7");
     await detail.getByRole("button", {name:"Dağıtım listesini kaydet"}).click();
     const info = async () => (await (await f.admin.get(f.path + "/distribution")).json());
     await expect.poll(async () => (await info()).plan?.userIds.length).toBe(2);
@@ -94,6 +96,24 @@ test("controlled publication distributes each approved revision, records individ
     await verifierDetail.getByRole("button",{name:"Onayla",exact:true}).click();
     await expect.poll(async () => (await info()).receipts.length).toBe(2);
     await detail.getByRole("button",{name:"Kapat",exact:true}).click();
+    const assigned = await openDocument(ownerPage, f.title);
+    await assigned.getByRole("tab",{name:"Dağıtım ve okuma"}).click();
+    const deadline = assigned.getByLabel(f.worker.username + " son teyit tarihi");
+    await expect(deadline).toHaveValue(/^\d{4}-\d{2}-\d{2}$/);
+    await deadline.fill("2020-01-01");
+    await assigned.getByRole("row").filter({hasText:f.worker.username}).getByRole("button",{name:"Tarihi kaydet"}).click();
+    await expect.poll(async () => (await info()).receipts.find((r:{userId:string})=>r.userId===f.worker.id).dueOn.slice(0,10)).toBe("2020-01-01");
+    await Promise.all([enqueueQualityDeadlines(),enqueueQualityDeadlines()]);
+    const notices=async ()=>(await (await f.workerApi.get("/api/quality/reminders")).json()).filter((n:{target:string})=>n.target===f.doc.id);
+    const indicators=async ()=>(await (await f.admin.get("/api/quality/indicators?spaceId="+f.space.id)).json());
+    expect(await notices()).toHaveLength(1);
+    expect((await (await f.workerApi.get("/api/notifications")).json()).qualityCount).toBe(1);
+    const edit={versionId:f.doc.versionId,userId:f.worker.id,previousDueOn:null,dueOn:null};
+    expect((await f.workerApi.post(f.path+"/distribution/deadline",edit)).status()).toBe(403);
+    expect((await f.admin.post(f.path+"/distribution/deadline",edit)).status()).toBe(409);
+    expect((await indicators()).pending).toBe(2);
+    expect((await f.outsideApi.get("/api/quality/indicators?spaceId="+f.space.id)).status()).toBe(404);
+    await assigned.getByRole("button",{name:"Kapat",exact:true}).click();
 
     await readerPage.getByRole("button",{name:"Kalite Merkezi",exact:true}).click();
     await readerPage.getByRole("button",{name:f.title + " · Sürüm 1",exact:true}).click();
@@ -104,6 +124,10 @@ test("controlled publication distributes each approved revision, records individ
     await expect(readerDetail.locator(".dms-text-preview")).toContainText("Montaj");
     await acknowledge.click();
     await expect(readerDetail.getByRole("status")).toContainText("Okuma teyidiniz kaydedildi");
+    await expect(readerDetail.getByRole("status")).toContainText(f.worker.username);
+    await expect(readerDetail.getByRole("status")).toContainText(/\d{2}:\d{2}:\d{2} TSİ/);
+    expect(await notices()).toHaveLength(0);
+    expect((await indicators()).pending).toBe(1);
     const prior = (await info()).receipts.find((r:{userId:string}) => r.userId === f.worker.id).acknowledgedAt;
     const repeat = await f.workerApi.post(f.path + "/distribution/acknowledge",{versionId:f.doc.versionId});
     expect((await repeat.json()).acknowledgedAt).toBe(prior);
@@ -185,6 +209,11 @@ test("nonconformity is planned, evidenced, returned, corrected and independently
     await reporterPage.getByRole("button",{name:"Aksiyon planını kaydet"}).click();
     await expect(reporterPage.getByRole("button",{name:"Etkinlik kontrolüne gönder"})).toBeDisabled();
     const started = await state();
+    await Promise.all([enqueueQualityDeadlines(),enqueueQualityDeadlines()]);
+    const reminders=async ()=>(await (await f.workerApi.get("/api/quality/reminders")).json()).filter((n:{target:string})=>n.target===row.id);
+    expect(await reminders()).toHaveLength(1);
+    const indicator=async ()=>(await (await f.workerApi.get("/api/quality/indicators?spaceId="+f.space.id)).json());
+    expect((await indicator()).actions.map((a:{id:string})=>a.id)).toEqual([started.actions[0].id]);
     const stale = await f.admin.post(path + "/transitions",{kind:"submit",revision:1});
     expect(stale.status()).toBe(409);
     expect((await f.admin.post(path + "/transitions",{kind:"submit",revision:started.revision})).status()).toBe(409);
@@ -242,6 +271,11 @@ test("nonconformity is planned, evidenced, returned, corrected and independently
     await openCase(verifyPage);
     await expect(verifyPage.getByText("Kapalı",{exact:true})).toBeVisible();
     const closed = await state();
+    const closeEvent=verifyPage.locator(".quality-events li").filter({hasText:"Etkinliği doğrulandı ve kapatıldı"});
+    await expect(closeEvent).toContainText(f.verifier.username);
+    await expect(closeEvent).toContainText(/\d{2}:\d{2}:\d{2} TSİ/);
+    expect(await reminders()).toHaveLength(0);
+    expect((await indicator()).actions).toHaveLength(0);
     expect(closed.closedAt).toBeTruthy();
     expect(closed.actions.map((a:{actionType:string}) => a.actionType).sort()).toEqual(["CORRECTIVE", "PREVENTIVE"]);
     expect(closed.actions.find((a:{id:string}) => a.id === firstAction).evidenceDocument.id).toBe(f.doc.versionId);
@@ -256,6 +290,130 @@ test("nonconformity is planned, evidenced, returned, corrected and independently
     expect((await f.workerApi.post("/api/quality/cases",standalone)).status()).toBe(200);
     expect((await (await f.admin.get("/api/quality/cases/" + standalone.id)).json()).events).toHaveLength(1);
   } finally { await Promise.all([reporterPage.close(),workerPage.close(),verifyPage.close(),f.dispose()]); }
+});
+
+test("an internal audit finding opens a linked case through the portal and reflects its independent closure", async ({ browser, playwright }) => {
+  test.setTimeout(180000);
+  const f = await fixtures(playwright);
+  const [reporter, worker, verifier] = await Promise.all([
+    screen(browser, f.baseURL, adminCredentials), screen(browser, f.baseURL, f.worker), screen(browser, f.baseURL, f.verifier),
+  ]);
+  const title = "İç denetim kalibrasyon bulgusu " + f.suffix;
+  const ref = "İD-" + f.suffix;
+  const description = "Ölçüm cihazının ara kontrol kaydı eksik.";
+  async function enterArea(page: Page) {
+    await page.getByRole("button", { name: "Kalite Merkezi", exact: true }).click();
+    await page.getByLabel("Bulgu alanı").selectOption(f.space.id);
+  }
+  try {
+    await enterArea(reporter);
+    await reporter.getByRole("button", { name: "Yeni bulgu", exact: true }).click();
+    await reporter.getByLabel("Denetim referansı").fill(ref);
+    await reporter.getByLabel("Bulgu başlığı").fill(title);
+    await reporter.getByLabel("Bulgu açıklaması").fill(description);
+    await reporter.getByRole("button", { name: "Bulguyu kaydet" }).click();
+    await expect(reporter.getByRole("heading", { name: new RegExp("^Bulgu-.*" + title) })).toBeVisible();
+    await expect(reporter.getByText(ref, { exact: true })).toBeVisible();
+    const list = await (await f.admin.get("/api/quality/findings?spaceId=" + f.space.id)).json();
+    const finding = list.items.find((r: { title: string }) => r.title === title);
+    const findingLabel = "Bulgu-" + finding.number + " · " + title;
+    const findingPath = "/api/quality/findings/" + finding.id;
+
+    // A reviewer can read the original observation before it has a case.
+    await enterArea(verifier);
+    await verifier.getByRole("button", { name: findingLabel, exact: true }).click();
+    await expect(verifier.getByText("Bu bulgu için henüz DÖF açılmadı.")).toBeVisible();
+    await expect(verifier.getByRole("button", { name: "DÖF aç", exact: true })).toHaveCount(0);
+
+    await reporter.getByLabel("DÖF sorumlusu").selectOption(f.worker.id);
+    await reporter.getByLabel("DÖF hedef tarihi").fill("2027-02-10");
+    await reporter.getByRole("button", { name: "DÖF aç", exact: true }).click();
+    await expect(reporter.getByRole("heading", { name: new RegExp("^DÖF-.*" + title) })).toBeVisible();
+    const linked = (await (await f.admin.get(findingPath)).json()).qualityCase;
+    const casePath = "/api/quality/cases/" + linked.id;
+    const detail = async () => (await (await f.admin.get(casePath)).json());
+    expect(await detail()).toMatchObject({ findingId: finding.id, spaceId: f.space.id, title, description,
+      source: "İç denetim", ownerId: f.worker.id, reporterId: f.admin.user.id, status: "OPEN" });
+    await reporter.getByRole("button", { name: findingLabel, exact: true }).click();
+    const linkedButton = "DÖF-" + linked.number + " kaydını görüntüle";
+    await expect(reporter.getByRole("button", { name: linkedButton })).toBeVisible();
+
+    await enterArea(worker);
+    await worker.getByRole("button", { name: findingLabel, exact: true }).click();
+    await worker.getByRole("button", { name: linkedButton }).click();
+    await worker.getByRole("button", { name: "DÖF planla" }).click();
+    await worker.getByLabel("Kök neden analizi").fill("Ara kontrol sıklığı tanımlanmamış.");
+    await worker.getByLabel("Yapılacak işlem").fill("Ara kontrol tarihlerini kayıt altına al.");
+    await worker.getByLabel("Aksiyon sorumlusu").selectOption(f.worker.id);
+    await worker.getByLabel("Aksiyon hedef tarihi").fill("2027-02-08");
+    await worker.getByRole("button", { name: "Aksiyon planını kaydet" }).click();
+    await worker.getByLabel("Uygulama sonucu").fill("Ara kontrol tamamlandı.");
+    await worker.getByLabel("Kanıt açıklaması").fill("İmzalı ara kontrol çizelgesi 17.");
+    await worker.getByRole("button", { name: "Aksiyonu tamamla" }).click();
+    await worker.getByRole("button", { name: "Etkinlik kontrolüne gönder" }).click();
+    await expect(worker.getByText("Bağımsız onay yetkilisinin etkinlik değerlendirmesi bekleniyor.")).toBeVisible();
+
+    await verifier.getByRole("button", { name: "Yenile", exact: true }).click();
+    await expect(verifier.getByText("Etkinlik kontrolünde", { exact: true })).toBeVisible();
+    await verifier.getByRole("button", { name: linkedButton }).click();
+    await verifier.getByLabel("Etkinlik değerlendirmesi").fill("Son iki ara kontrol çizelgesini doğruladım.");
+    await verifier.getByRole("button", { name: "Etkinliği doğrula ve kapat" }).click();
+    await expect(verifier.getByText("Etkinliği doğrulandı ve kapatıldı", { exact: true })).toBeVisible();
+    await verifier.reload();
+    await enterArea(verifier);
+    await verifier.getByRole("button", { name: findingLabel, exact: true }).click();
+    await expect(verifier.getByText("Kapalı", { exact: true })).toBeVisible();
+    await verifier.getByRole("button", { name: linkedButton }).click();
+    await expect(verifier.getByRole("button", { name: findingLabel })).toBeVisible();
+    expect((await detail()).events.at(-1)).toMatchObject({ actor: { id: f.verifier.id }, note: "Son iki ara kontrol çizelgesini doğruladım." });
+  } finally { await Promise.all([reporter.close(), worker.close(), verifier.close(), f.dispose()]); }
+});
+
+test("a finding stays in its area and concurrent case openings share one case and one opening event", async ({ playwright }) => {
+  const f = await fixtures(playwright);
+  const path = "/api/quality/findings";
+  const input = { id: randomUUID(), spaceId: f.space.id, auditReference: "İD-17", title: "Kontrol bulgusu " + f.suffix,
+    description: "İkinci kontrol imzası eksik." };
+  const findingPath = path + "/" + input.id;
+  const openPath = findingPath + "/case";
+  const assignment = { ownerId: f.worker.id, dueAt: "2027-03-05" };
+  try {
+    expect((await f.verifyApi.post(path, input)).status()).toBe(403);
+    expect((await f.admin.post(path, input)).status()).toBe(201);
+    expect((await f.admin.post(path, input)).status()).toBe(200);
+    expect((await f.admin.post(path, { ...input, title: "Başka bulgu" })).status()).toBe(409);
+    expect((await f.outsideApi.get(path + "?spaceId=" + f.space.id)).status()).toBe(404);
+    expect((await f.outsideApi.get(findingPath)).status()).toBe(404);
+    expect((await f.outsideApi.post(openPath, assignment)).status()).toBe(404);
+    expect((await f.verifyApi.post(openPath, assignment)).status()).toBe(403);
+    expect((await f.admin.post(openPath, { ...assignment, ownerId: f.outsider.id })).status()).toBe(404);
+    expect((await f.admin.post(openPath, { ...assignment, spaceId: randomUUID() })).status()).toBe(400);
+    expect((await (await f.admin.get(findingPath)).json()).qualityCase).toBeNull();
+    const responses = await Promise.all([f.admin.post(openPath, assignment), f.workerApi.post(openPath, assignment)]);
+    expect(responses.map(r => r.status()).sort()).toEqual([200, 201]);
+    const [first, second] = await Promise.all(responses.map(r => r.json()));
+    expect(first.id).toBe(second.id);
+    const retry = await f.admin.post(openPath, { ownerId: f.admin.user.id, dueAt: "2027-04-01" });
+    expect(retry.status()).toBe(200);
+    expect(await retry.json()).toEqual({ id: first.id, created: false });
+    const casePath = "/api/quality/cases/" + first.id;
+    const record = await (await f.admin.get(casePath)).json();
+    expect(record.finding).toMatchObject({ id: input.id, title: input.title });
+    expect(record.ownerId).toBe(f.worker.id);
+    expect(record.dueAt.slice(0, 10)).toBe(assignment.dueAt);
+    expect(record.events.map((e: { kind: string }) => e.kind)).toEqual(["Açıldı"]);
+    expect((await (await f.verifyApi.get(findingPath)).json()).qualityCase.id).toBe(first.id);
+    expect((await f.outsideApi.get(casePath)).status()).toBe(404);
+    const rows = await (await f.admin.get("/api/quality/cases?spaceId=" + f.space.id)).json();
+    expect(rows.filter((r: { title: string }) => r.title === input.title)).toHaveLength(1);
+
+    const standalone = { id: randomUUID(), spaceId: f.space.id, source: "İç denetim", versionId: null,
+      title: input.title, description: input.description, ...assignment };
+    expect((await f.admin.post("/api/quality/cases", standalone)).status()).toBe(201);
+    const oldStyle = await (await f.admin.get("/api/quality/cases/" + standalone.id)).json();
+    expect(oldStyle.finding).toBeNull();
+    expect((await (await f.admin.get(findingPath)).json()).qualityCase.id).toBe(first.id);
+  } finally { await f.dispose(); }
 });
 
 test("department distribution takes a new membership snapshot on approval and notification reads do not acknowledge a release", async ({browser, playwright}) => {
@@ -306,6 +464,7 @@ test("department distribution takes a new membership snapshot on approval and no
       return page.notifications.filter((n:{documentId:string;kind:string})=>n.documentId===f.doc.id && n.kind==="READ_REQUESTED");
     };
     await setUnits([]);
+    expect((await (await f.admin.get("/api/quality/indicators?spaceId="+f.space.id)).json()).pending).toBe(0);
     expect((await info()).receipts[0].withdrawnAt).toBeTruthy();
     expect(await readNotices()).toHaveLength(0);
     expect((await f.workerApi.post(f.path+"/distribution/acknowledge",{versionId:f.doc.versionId})).status()).toBe(403);

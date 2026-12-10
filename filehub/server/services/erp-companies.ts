@@ -63,12 +63,18 @@ export async function searchErpCompanies(config: AppConfig, source: CompanySnaps
   if (!Array.isArray(rows) || rows.length > 200) throw unavailable();
   return rows.slice(0, 20).map((row) => normalizeCompany(source, row, config.ERP_COMPANY_TENANT_ID!));
 }
+export async function resolveErpCompany(config: AppConfig, userId: string, selected: Pick<CompanySnapshot, "source" | "id">) {
+  await authorizeCompanyLookup(config, userId);
+  const company = normalizeCompany(selected.source, await erpCompanyRequest(config, `${paths[selected.source]}/${selected.id}`), config.ERP_COMPANY_TENANT_ID!);
+  if (company.id !== selected.id) throw unavailable();
+  return company;
+}
+
 export async function resolveErpCompanyMetadata(config: AppConfig, userId: string, metadata: DocumentMetadata, previous?: DocumentMetadata): Promise<DocumentMetadata> {
   const selected = metadata.companySnapshot;
   if (!selected) return metadata;
   // Existing snapshots survive provider outages, later master-data edits and credential rotation.
   if (previous?.companySnapshot && JSON.stringify(selected) === JSON.stringify(previous.companySnapshot) && metadata.company === previous.company) return metadata;
-  await authorizeCompanyLookup(config, userId);
-  const fresh = normalizeCompany(selected.source, await erpCompanyRequest(config, `${paths[selected.source]}/${selected.id}`), config.ERP_COMPANY_TENANT_ID!);
+  const fresh = await resolveErpCompany(config, userId, selected);
   return { ...metadata, company: fresh.name, companySnapshot: fresh };
 }

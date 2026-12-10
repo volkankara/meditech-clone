@@ -74,7 +74,8 @@ export async function spaceRoutes(app: FastifyInstance, config: AppConfig, nextc
     });
     // Belge Merkezi ve yükleme ekranları, listede açık izin adlarına ihtiyaç duyar.
     return spaces.map(({ members, ...space }) => ({ ...serializeSpace(space), ...(protectedSystemAdmin
-      ? { permissions: permissionNames(RolePermissions.OWNER), isOwner: true }
+      ? { permissions: permissionNames(RolePermissions.OWNER), isOwner: true,
+          membershipAccess: serializeSpaceAccess(space, members[0]?.permissions ?? null, auth.userId) }
       : serializeSpaceAccess(space, members[0]?.permissions ?? null, auth.userId)) }));
   });
 

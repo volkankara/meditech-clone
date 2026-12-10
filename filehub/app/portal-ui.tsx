@@ -24,10 +24,24 @@ export function formatDate(value: string | null | undefined): string {
   return Number.isNaN(date.getTime()) ? "—" : new Intl.DateTimeFormat("tr-TR", { day: "2-digit", month: "short", year: "numeric" }).format(date);
 }
 
+const calendarDateFormatter = new Intl.DateTimeFormat("tr-TR", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
+
+/** SQL DATE is a calendar day even when the client is west of UTC. */
+export function formatCalendarDate(value: string): string {
+  return calendarDateFormatter.format(new Date(value));
+}
+
 export function formatDateTime(value: string | null | undefined): string {
   if (!value) return "—";
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "—" : new Intl.DateTimeFormat("tr-TR", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(date);
+}
+
+const qualityTime = new Intl.DateTimeFormat("tr-TR", {
+  day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: "Europe/Istanbul",
+});
+export function formatQualityTime(value: string) {
+  return qualityTime.format(new Date(value)) + " TSİ";
 }
 
 export function errorMessage(error: unknown, fallback = "İşlem tamamlanamadı."): string {

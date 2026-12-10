@@ -9,19 +9,21 @@ import { useDocumentProcessor, type Notify } from "./documents-view";
 import type { DmsSettings } from "./shared";
 
 type Receipt = { id: string; documentId: string; kind: string; title: string; number: string; message: string; readAt: string | null; createdAt: string };
-type NotificationPage = { notifications: Receipt[]; total: number; unreadCount: number; nextCursor: string | null };
+type NotificationPage = { notifications: Receipt[]; total: number; unreadCount: number; qualityCount?: number; nextCursor: string | null };
 type Preferences = { workflowEnabled: boolean; processingEnabled: boolean; remindersEnabled: boolean };
 
 /** Mounted with a user-id key: receipt state is never shared between signed-in users. */
 export function NotificationBell({ api, settings, notify }: { api: ApiClient; settings: DmsSettings | null; notify: Notify }) {
   const [open, setOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [qualityCount, setQualityCount] = useState(0);
   const [documentId, setDocumentId] = useState<string | null>(null);
   const [initialTab, setInitialTab] = useState<"preview" | "distribution">("preview");
   const { processFile } = useDocumentProcessor(api, notify, settings);
   const refreshBadge = useCallback(async () => {
     const page = await api<NotificationPage>("/api/notifications");
     setUnreadCount(page.unreadCount);
+    setQualityCount(page.qualityCount ?? 0);
   }, [api]);
   useEffect(() => {
     let live = true;
@@ -29,7 +31,7 @@ export function NotificationBell({ api, settings, notify }: { api: ApiClient; se
     const poll = () => {
       if (document.visibilityState === "hidden") return;
       void api<NotificationPage>("/api/notifications", { signal: controller.signal }).then((page) => {
-        if (live) setUnreadCount(page.unreadCount);
+        if (live) { setUnreadCount(page.unreadCount); setQualityCount(page.qualityCount ?? 0); }
       }).catch(() => { if (live) setUnreadCount(0); });
     };
     poll();
@@ -39,7 +41,7 @@ export function NotificationBell({ api, settings, notify }: { api: ApiClient; se
   }, [api]);
   return <>
     <button className="icon-button notification" aria-label="Bildirimler" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
-      <Bell size={19} />{unreadCount > 0 && <i aria-hidden="true" />}<span className="sr-only">{unreadCount} okunmamış bildirim</span>
+      <Bell size={19} />{(unreadCount > 0 || qualityCount > 0) && <i aria-hidden="true" />}<span className="sr-only">{unreadCount} okunmamış bildirim · {qualityCount} geciken kalite görevi</span>
     </button>
     {/* The sticky header's backdrop-filter creates a containing block for fixed children.
         Dialogs belong to the document viewport, not the 64px header. */}
@@ -103,7 +105,8 @@ function NotificationModal({ api, onClose, onCount, onOpenDocument }: {
         <div className="notification-toolbar"><label><input type="checkbox" checked={unread} disabled={busy} onChange={(event) => { setBusy(true); setPage(null); setMessage(""); setUnread(event.target.checked); }} /> Yalnız okunmamış</label><button className="secondary-button" disabled={busy} onClick={() => void load()}><RefreshCw size={16} />Yenile</button></div>
         {message && <p role="alert">{message}</p>}{success && <p role="status">{success}</p>}
         {busy && <p role="status">Bildirimler güncelleniyor…</p>}
-        {page && <p>{page.total} bildirim · {page.unreadCount} okunmamış</p>}
+        {page && <p>{page.total} belge bildirimi · {page.unreadCount} okunmamış</p>}
+        {!!page?.qualityCount && <p><a href="#kalite-merkezi" onClick={onClose}>Kalite Merkezi · {page.qualityCount} gecikme bildirimi</a></p>}
         <ul className="notification-list" aria-label="Belge bildirimleri">{page?.notifications.map((receipt) => <li key={receipt.id} className="dms-version-card">
           <strong>{receipt.message}{!receipt.readAt && " · Yeni"}</strong><span>{receipt.number} · {receipt.title}</span><small>{formatDateTime(receipt.createdAt)}</small>
           <div className="notification-toolbar"><button className="text-button" disabled={busy} onClick={() => void read(receipt, true)}>Belgeyi aç</button>{!receipt.readAt && <button className="text-button" disabled={busy} onClick={() => void read(receipt, false)}><Check size={16} />Okundu işaretle</button>}</div>

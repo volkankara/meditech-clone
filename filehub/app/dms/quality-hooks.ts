@@ -2,7 +2,11 @@
 import { useEffect, useState } from "react";
 import { errorMessage, type ApiClient } from "../portal-ui";
 
-export function useQualityData<T>(api: ApiClient, path: string) {
+export const qualityStatusLabels = {
+  OPEN: "Açık", IN_PROGRESS: "DÖF uygulanıyor", VERIFY: "Etkinlik kontrolünde", CLOSED: "Kapalı",
+};
+
+export function useQualityData<T>(api: ApiClient, path: string, revision = 0) {
   const [tick, setTick] = useState(0);
   const [result, setResult] = useState<{ path: string; data?: T; error?: string }>();
   useEffect(() => {
@@ -14,7 +18,7 @@ export function useQualityData<T>(api: ApiClient, path: string) {
       if (!controller.signal.aborted) setResult({ path, error: errorMessage(error, "Kayıtlar alınamadı.") });
     });
     return () => controller.abort();
-  }, [api, path, tick]);
+  }, [api, path, tick, revision]);
   return { data: path && result?.path === path ? result.data : undefined,
     error: path && result?.path === path ? result.error : "", refresh: () => setTick(n => n + 1) };
 }

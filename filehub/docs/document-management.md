@@ -2,6 +2,28 @@
 
 ## Kalite Merkezi
 
+**Okuma terminleri ve gecikmeler.** Belgenin **Dağıtım ve okuma** sekmesinde yeni atamalar için süreyi gün olarak belirleyin. Var olan bir atamanın son gününü alıcının satırında değiştirebilirsiniz. Son gün Türkiye takvimine göre dahildir. Gün dolunca alıcıya veya DÖF aksiyon sorumlusuna bir portal bildirimi açılır. Üç gün geciken okuma alan sahibine, aksiyon ise DÖF sorumlusuna da görünür. Aynı kişi ve termin için tek uyarı gösterilir. Teyidi verilmiş, geri çekilmiş ya da eski sürümde kalmış okumalar ve tamamlanmış aksiyonlar açık bildirimlerden düşer. İşlem geçmişinde kullanıcı adı ve saniyesiyle Türkiye saati görünür.
+
+**Kalite göstergeleri.** Ortak alanı seçin ve bir göstergenin başlığını açın. Bekleyen teyit sayısı geçerli sürümdeki kişi atamalarını, geciken aksiyon sayısı süresi geçen açık aksiyonları sayar. Ortalama ilk müşteri yanıtı, yanıt kaydı olan şikâyetlerde alım ile en erken yanıt arasındaki takvim günlerinin ortalamasıdır. Her satırdan dayanak kayda gidebilirsiniz.
+
+**Cihaz ve kalibrasyon.** Seri numarası, konum, sorumlu, ölçü birimi, alt ve üst limit, ilk termin ve kalibrasyon aralığıyla cihazı kaydedin. Her ölçüm için gün, değer, kullanım kararı ve yayımlanmış sertifika sürümü seçin. Güncel termin en son ölçüm gününe kalibrasyon aralığı eklenerek hesaplanır. Limit dışı ölçümde cihazı kullanım dışına alın ve ölçüm satırından DÖF açın. Sertifikanın sonraki revizyonunda geçmiş ölçüm özgün sürümünü açar.
+
+**Tedarikçi kalitesi.** Alan düzenleyicisi, ağırlıkları toplam yüzde 100 olan ölçütleri, yürürlük gününü ve iki karar eşiğini yayımlar. Tedarikçinin dönem sonu hangi sürümün uygulanacağını belirler. Her ölçüte 0–100 puan verin ve dayanak DÖF kayıtlarını seçin. Eşikler ve ağırlıklar sonraki sürümlerde değişse de her değerlendirme kendi hesabını saklar. **Onaylı liste tarihi** alanı, seçilen gün itibarıyla her tedarikçinin son kararını kullanır.
+
+**Müşteri şikâyetleri.** **Kalite Merkezi → Müşteri şikâyetleri** bölümünde ortak alanı seçip **Yeni şikâyet** ile kayıt açın. Firma adını girin veya kurumunuzda ERP bağlantısı açıksa firmayı dizinden seçin. Proje veya ürün referansını, alım kanalını, alım ve son yanıt tarihlerini, sorumluyu ve varsa çözüm ekibini kaydedin. Sistem şikâyete bir takip numarası verir.
+
+Şikâyet sorumlusu, çözüm ekibi veya alan düzenleyicisi **Müşteri yanıtı ekle** ile müşteriye hangi gün ne iletildiğini kaydeder. Yanıtı kaydeden kullanıcı ve kayıt saati geçmişte görünür. **Yanıtı gecikenler**, Türkiye tarihine göre hedef günü geçmiş ve henüz yanıtı kaydedilmemiş şikâyetleri gösterir. İlk yanıt süresi, alım günü ile en erken müşteri yanıtı arasındaki takvim günü farkıdır. Sonraki yanıtlar da geçmişte saklanır.
+
+İlk yanıtı kaydettikten sonra **Doğrudan çöz** ile çözümü yazabilirsiniz. Düzeltici faaliyet gerekiyorsa alanda kayıt açma yetkisi olan bir ekip üyesi **Şikâyetten DÖF aç** ile sorumlu ve hedef tarihi belirler. Şikâyet ve DÖF birbirine bağlanır. DÖF süreci ilerledikçe şikâyet ekranında güncel durum görünür. Her iki sonuçtan sonra da takip notu, müşteri yanıtı veya yayımlanmış belge sürümü kanıt olarak eklenebilir. Müşteriye dönüş kaydı, ekibin kendi kanalından verdiği yanıtı belgeler.
+
+**Yıllık iç denetim planı.** Kalite Merkezi’nde **Yıllık iç denetim planı** bölümünü açıp alanı ve yılı seçin. Alan düzenleme yetkisiyle **Yeni soru listesi** üzerinden her soruyu ayrı satıra yazıp ilk sürümü yayımlayabilirsiniz. **Denetim planla** ile adı, kapsamı, tarihi, denetçiyi ve yayımlanmış listeyi seçin. Her denetim planlandığı gün seçilen sürümü kullanır. Listede **Yeni sürüm hazırla** ile değişiklik yayımlayabilir ve **Önceki sürüm** ile eski sorulara dönebilirsiniz.
+
+Denetim kaydını açın. Atanmış denetçi veya alanda düzenleme ve yükleme yetkisi olan kişi, ilgili sorudaki **Bulgu ekle** ile gözlemi, sorumluyu ve hedef tarihi kaydeder. Bulgu ekranında **Kanıt fotoğrafı** ile telefondan veya bilgisayardan bir görüntü seçip **Fotoğrafı bulguya ekle** düğmesini kullanabilirsiniz. Bu işlem alanda belge oluşturma ve dosyayı görüntüleme yetkisi gerektirir. Her fotoğraf Belge Merkezi’ndeki dosya sürümüne bağlanır. Denetim ekranında her bulgunun bağlı DÖF’ünü, durumunu ve son işlemini görebilirsiniz.
+
+**İç denetim bulgusundan DÖF açma.** **İç denetim bulguları** bölümünde ortak alanınızı seçin. Alanda yükleme yetkiniz varsa **Yeni bulgu** ile denetim referansını, başlığı ve gözleminizi kaydedin. Bulgu ekranında DÖF sorumlusunu ve hedef tarihi seçip **DÖF aç** düğmesine basın. DÖF, bulgunun alanını, başlığını ve açıklamasını devralır. Birden fazla kişi aynı bulgudan DÖF açarsa sistem hepsine aynı numaralı kaydı gösterir.
+
+Bulgu ekranında DÖF’ün güncel durumunu ve kayda giden bağlantıyı görürsünüz. DÖF ekranındaki **Kaynak bulgu** bağlantısı sizi denetim referansına götürür. Alanda görüntüleme yetkisi olan kişiler iki kaydı da izleyebilir. Önceden yalnızca kaynak türü **İç denetim** olarak girilmiş DÖF’ler kendi numaraları ve işlem geçmişleriyle açılır.
+
 **Kontrollü dağıtım.** Belge detayında **Dağıtım ve okuma** sekmesini açın. Belge atama yetkisi olan kullanıcılar, erişimi bulunan kişileri veya departmanları seçebilir. Liste kaydedildiğinde yürürlükteki sürüm için görevler açılır. Sonraki her nihai onayda departman üyeleri ve erişim yeniden değerlendirilir. Aynı kişi birden fazla yoldan seçilmişse tek görev alır. Listeden çıkarılan kişinin yürürlükteki bekleyen görevi geri çekilir. Önceki sürümlerin alıcıları ve verilmiş teyitler geçmişte görülebilir.
 
 **Okuma ve gözden geçirme.** Çalışan, **Kalite Merkezi → Okuma ve gözden geçirme** bölümünden veya bildirimden kendisine dağıtılmış sürümü açar. **Yayımlanmış sürümü görüntüle** ile içeriği inceleyip o sürüm için okuduğunu teyit eder. Dağıtım sorumlusu kişi, sürüm ve teyit tarihini belge detayında görür. Gün olarak bir gözden geçirme periyodu girildiğinde sonraki tarih Kalite Merkezi’ne yansır. Basılı kopyalara numara ve konum verilebilir. Yeni sürüm yayımlandığında eski kopyaların iadesi ayrıca kaydedilir.
@@ -10,7 +32,7 @@
 
 **Kapanış.** Tüm aksiyonlar tamamlandığında kayıt etkinlik kontrolüne gönderilir. Alanın onay yetkisini taşıyan, kayıt veya aksiyon sorumluluğu üstlenmemiş bir kişi değerlendirmesini yazar. Aksiyonu düzeltmeye iade edebilir veya kaydı kapatabilir. İade öncesindeki sonuç ve kanıtlar işlem geçmişinde saklanır. Belge kanıtları görüntülenirken güncel belge erişimi denetlenir.
 
-Yeni sürüme geçişte `prisma migrate deploy` ve `prisma generate` gerekir. Mevcut belge dağıtıma ilk kez alındığında teyitler o tarihten başlayarak toplanır. İki akışın tarayıcı testleri `npm run test:quality` komutuyla geçici PostgreSQL ve Nextcloud test çifti üzerinde çalışır.
+Yeni sürüme geçişte `prisma migrate deploy` ve `prisma generate` gerekir. Mevcut belge dağıtıma ilk kez alındığında teyitler o tarihten başlayarak toplanır. `npm run test:quality` komutu geçici PostgreSQL ve Nextcloud test çifti kullanır. Eski kayıtları şema geçişinden önce ve sonra karşılaştırır. Kontrollü dağıtımı, denetim planını, soru listesi sürümlerini, mobil tarayıcıda fotoğraf eklemeyi, şikâyet takibini ve DÖF kapanışını sınar.
 
 Belge Merkezi, "Buray Belge Merkezi" pilotunun (buray-dms) File Hub mimarisine taşınmış halidir. Pilotta D1/R2 ve ChatGPT Sites kimliği kullanılıyordu; File Hub'da aynı iş kuralları PostgreSQL/Prisma, Fastify, File Hub oturumu ve Nextcloud depolaması üzerinde çalışır. Dosya baytları hiçbir zaman portal veritabanına yazılmaz.
 
