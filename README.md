@@ -2,7 +2,21 @@
 
 ## `sila` dalında ne geliştiriyoruz?
 
-İlk hedef, Buray’ın birden fazla işyerindeki çalışanlarıyla kurum yöneticilerini aynı sistemde buluşturmak. Çalışan telefondan vardiyasını görecek, işe giriş yapacak, izin isteyecek ve sahada ramak kala bildirecek. Kurum yöneticisi tarayıcıdan personeli ve işyerlerini yönetecek. İSG uzmanı bildirimi inceleyecek, kalite sorumlusu düzeltici faaliyeti sonuçlandıracak. Başka firmalar katıldığında her firma kendi personeli, işyerleri ve kayıtlarıyla çalışacak.
+## FileHub Kalite Merkezi
+
+Bu dalda Buray Kurumsal Portal depo kökünde, FileHub ise `filehub/` dizininde bulunur. FileHub komutlarını bu dizinde çalıştırın. [FileHub kurulumu](filehub/README.md)
+
+Kalite Merkezi, yayımlanmış belge sürümlerinin dağıtımını ve kişi bazında okuma teyidini izler. İç denetim bulgusundan DÖF açabilir, kaynağına dönebilir ve kapanış durumunu bulgu ekranından izleyebilirsiniz. DÖF kaydı kök nedeni, aksiyonları, kanıtları ve bağımsız etkinlik değerlendirmesini içerir. [Kalite Merkezi kullanım kılavuzu](filehub/docs/document-management.md#kalite-merkezi)
+
+Yıllık iç denetim planında kapsam, tarih ve denetçi belirlenir. Her denetim, yayımlanmış soru listesinin seçilen sürümünü saklar. Bir sorudan açılan bulguda sorumlu, hedef tarih, kanıt fotoğrafları ve bağlantılı DÖF izlenebilir.
+
+Müşteri şikâyetleri firma ve proje veya ürün referansıyla kaydedilir. Kalite Merkezi’nde geciken müşteri yanıtlarını, çözüm ekibini ve kanıt geçmişini izleyebilir, şikâyeti doğrudan çözebilir veya DÖF’e aktarabilirsiniz.
+
+- [Önce ve sonra karşılaştırması (PDF)](filehub/artifacts/documents/FileHub-Kalite-Merkezi-Oncesi-Sonrasi.pdf) ve [etkileşimli sürümü (HTML)](filehub/artifacts/documents/FileHub-Kalite-Merkezi-Oncesi-Sonrasi.html)
+- [İSG örnek talimatı (PDF)](filehub/artifacts/documents/ISG-Katilim-Kontrol-Talimati.pdf)
+- [QDMS karşılaştırması, İSG kayıtlarının durumu ve geliştirme sırası](filehub/docs/reports/2026-12-02-filehub-qdms-denetimi.md) · [Denetim kanıtları (JSON)](filehub/docs/reports/2026-12-02-filehub-qdms-kanit.json)
+
+## Yerel kullanım
 
 Dalın güncel değerlendirmesinde ilk hedef, yerel pilot kanıtları, açık işler ve sıradaki mobil teslimin kabul ölçütleri bulunur. [Ürün ve mimari audit belgesi](AUDIT.md)
 
