@@ -4,14 +4,14 @@ import * as schema from './schema';
 import type { Database, RootDatabase } from './db';
 import { activeUser } from './http';
 
-type Handler = (db: Database, req: Request, res: Response) => Promise<unknown>;
+export type ScopedHandler = (db: Database, req: Request, res: Response) => Promise<unknown>;
 
 // Keep one connection until the handler (including its own transactions) has finished.
 // Never return a connection with a tenant or role still selected to the shared pool.
 export function scopedRouter(root: RootDatabase) {
   const router = Router();
   function register(method: 'get' | 'post' | 'put') {
-    return (path: string, handler: Handler) =>
+    return (path: string, handler: ScopedHandler) =>
       router[method](path, async (req, res) => {
         const actor = activeUser(res);
         const client = await root.$client.connect();

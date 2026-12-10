@@ -19,6 +19,7 @@ import {
   distributionRow,
   onlineRow,
   recipientList,
+  reportRow,
   sgkRow,
   signatureRow,
   changed,
@@ -580,21 +581,29 @@ test('PostgreSQL üzerinde kurumsal iş akışları', async (t) => {
     assert.equal((await send(reports, member, { ...input, description: 'Farklı olay' })).status, 409);
     assert.equal((await read(reports, member, z.array(changed))).length, 1);
     assert.equal((await read('/safety/workplaces/' + central + '/reports', admin, z.array(changed))).length, 0);
+    const readOwnReport = async () => (await read(reports + '/mine?id=' + ids[0], member, z.array(reportRow)))[0]!;
+    assert.deepEqual(await read(reports + '/mine', editor, z.array(reportRow)), []);
+    assert.equal((await read(reports, editor, z.array(reportRow))).length, 1);
+    assert.equal((await readOwnReport()).actionStatus, null);
     const review = reports + '/' + ids[0] + '/review';
     assert.equal((await send(review, member, { assessment: 'Kontrol' }, 'PUT')).status, 403);
     await read(review, editor, changed, { assessment: 'Çizgiler yenilenmeli.' }, 'PUT');
     const plan = { reportId: ids[0], assigneeId: self.id, dueDate: '2027-01-10', plan: 'Yaya yolunu yeniden boya.' };
     const action = await read(actions, editor, changed, plan);
+    assert.equal((await readOwnReport()).actionStatus, 'open');
     assert.equal((await send(actions, editor, plan)).status, 409);
     await read(actions + '/' + action.id + '/evidence', member, changed, { evidence: 'Saha turunda çizgiler kontrol edildi.' }, 'PUT');
+    assert.equal((await readOwnReport()).actionStatus, 'awaiting_verification');
     assert.equal((await send(actions + '/' + action.id + '/verify', member, { verification: 'Tamam' }, 'PUT')).status, 403);
     const docs = await read('/documents?status=published', admin, pageOf(docRow));
     await read(actions + '/' + action.id + '/verify', admin, changed, { verification: 'Sahada doğrulandı.',
       document: { id: docs.items[0]!.id, version: docs.items[0]!.version } }, 'PUT');
     const final = await read(actions, member, z.array(z.object({ verification: z.string(), documentVersion: z.number() })));
+    assert.equal((await readOwnReport()).actionStatus, 'closed');
     assert.equal(final[0]?.verification, 'Sahada doğrulandı.');
     await read('/organization/workplaces/' + depot.id + '/revoke', admin, changed, { userId: self.id });
     assert.equal((await send(actions, member)).status, 404);
+    assert.equal((await send(reports + '/mine', member)).status, 404);
     const assignment = { employeeId: self.employeeId, startDate: '2026-12-01', endDate: null };
     const path = '/organization/workplaces/' + depot.id + '/employees';
     const period = await read(path, admin, changed, assignment);
@@ -693,6 +702,15 @@ test('PostgreSQL üzerinde kurumsal iş akışları', async (t) => {
         (await post('/auth/login', { email, password }, 'https://diger.example.org')).status,
         403,
       );
+      const device = await post('/auth/mobile/login', { email, password });
+      assert.equal(device.status, 200);
+      assert.equal(device.headers.get('set-cookie'), null);
+      const { token } = z.object({token: z.string()}).parse(await device.json());
+      const mobileHeaders = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
+      assert.equal((await fetch(url + '/organization/context', {headers: mobileHeaders})).status, 200);
+      const signedOut = await fetch(url + '/auth/logout', {method:'POST', headers:mobileHeaders, body:'{}'});
+      assert.equal(signedOut.status, 204);
+      assert.equal((await fetch(url + '/organization/context', {headers: mobileHeaders})).status, 401);
       const result = await post('/auth/login', { email, password });
       assert.equal(result.status, 204);
       const cookie = result.headers.get('set-cookie');

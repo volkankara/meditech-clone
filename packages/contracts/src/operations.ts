@@ -25,7 +25,15 @@ export const reportRow = z.object({
   reporter: z.string(),
   assessment: z.string().nullable(),
   actionId: id.nullable(),
+  actionStatus: z.enum(['open', 'awaiting_verification', 'closed']).nullable().optional(),
 });
+export function reportStatus(row: z.infer<typeof reportRow>) {
+  if (row.actionStatus === 'closed') return 'Düzeltici faaliyet kapatıldı';
+  if (row.actionStatus === 'awaiting_verification') return 'Faaliyet doğrulama bekliyor';
+  if (row.actionId) return 'Faaliyet açıldı';
+  return row.assessment ? 'Değerlendirildi' : 'İnceleme bekliyor';
+}
+
 export const activityRow = z.object({
   id,
   reportId: id,

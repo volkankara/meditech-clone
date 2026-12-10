@@ -8,3 +8,5 @@ Adsız
 .local
 .sites-runtime
 *.log
+
+apps/mobile

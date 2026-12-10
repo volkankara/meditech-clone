@@ -2,30 +2,37 @@ import { sql } from 'drizzle-orm';
 import { recordQuery, reportInput, reviewInput } from '@portal/contracts';
 import type { RootDatabase } from '../../shared/db';
 import { activeUser, ensure, first, paramId } from '../../shared/http';
-import { scopedRouter } from '../../shared/scoped-router';
+import { scopedRouter, type ScopedHandler } from '../../shared/scoped-router';
 import { siteAccess } from '../organization/routes';
 
 export function safetyRoutes(root: RootDatabase) {
   const r = scopedRouter(root);
   const base = '/workplaces/:site/reports';
-  r.get(base, async (db, req, res) => {
+  const list = (personal: boolean): ScopedHandler => async (db, req, res) => {
     const actor = activeUser(res),
       site = await siteAccess(db, actor, paramId(req, 'site'));
     const canReview =
       actor.role === 'admin' || site.permission === 'safety' || site.permission === 'quality';
+    const showAll = canReview && !personal;
     const filter = recordQuery.parse(req.query);
     res.json(
       (
         await db.execute(sql`SELECT r.id, r.description, r.created_at AS "createdAt",
-      u.name AS reporter, r.assessment, a.id AS "actionId" FROM safety_reports r
+      u.name AS reporter, r.assessment, a.id AS "actionId",
+      CASE WHEN a.verified_at IS NOT NULL THEN 'closed'
+           WHEN a.completed_at IS NOT NULL THEN 'awaiting_verification'
+           WHEN a.id IS NOT NULL THEN 'open' END AS "actionStatus"
+      FROM safety_reports r
       JOIN users u ON u.id = r.reporter_id LEFT JOIN quality_actions a ON a.report_id = r.id
-      WHERE r.workplace_id = ${site.id} AND (${canReview} OR r.reporter_id = ${actor.id})
+      WHERE r.workplace_id = ${site.id} AND (${showAll} OR r.reporter_id = ${actor.id})
       ${filter.id ? sql`AND r.id = ${filter.id}` : sql``}
       ${filter.before ? sql`AND r.id < ${filter.before}` : sql``}
       ORDER BY r.id DESC LIMIT ${filter.limit}`)
       ).rows,
     );
-  });
+  };
+  r.get(base, list(false));
+  r.get(base + '/mine', list(true));
   r.post(base, async (db, req, res) => {
     const actor = activeUser(res),
       site = await siteAccess(db, actor, paramId(req, 'site'));

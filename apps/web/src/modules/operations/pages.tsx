@@ -8,6 +8,7 @@ import {
   pageOf,
   named,
   reportRow,
+  reportStatus,
   sitePermission,
   staffAccount,
 } from '@portal/contracts';
@@ -205,6 +206,7 @@ function ReportDetail({ row, site }: { row: Report; site: Workplace }) {
         Bildirimlere dön
       </Link>
       <h2>Bildirim #{row.id}</h2>
+      <p>Durum · {reportStatus(row)}</p>
       <p>{row.description}</p>
       <small>
         {row.reporter} · {new Date(row.createdAt).toLocaleDateString('tr-TR')}
@@ -321,12 +323,7 @@ function SiteReports({ site }: { site: Workplace }) {
                         #{r.id} · {r.description}
                       </strong>
                       <small>
-                        {r.reporter} ·{' '}
-                        {r.actionId
-                          ? 'Faaliyet açıldı'
-                          : r.assessment
-                            ? 'Değerlendirildi'
-                            : 'İnceleme bekliyor'}
+                        {r.reporter} · {reportStatus(r)}
                       </small>
                     </Link>
                   ))

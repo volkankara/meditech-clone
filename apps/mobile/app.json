@@ -1,0 +1,11 @@
+{
+  "expo": {
+    "name": "Buray Çalışan",
+    "slug": "buray-calisan",
+    "version": "0.1.0",
+    "scheme": "buraycalisan",
+    "ios": { "bundleIdentifier": "com.buray.portal.calisan" },
+    "android": { "package": "com.buray.portal.calisan" },
+    "plugins": ["expo-secure-store"]
+  }
+}

@@ -32,6 +32,9 @@ export async function authenticate(db: Database, email: string, password: string
   return user.id;
 }
 function readToken(req: Request) {
+  if (req.headers.authorization !== undefined) {
+    return /^Bearer (m1\.[a-f0-9]{64})$/.exec(req.headers.authorization)?.[1];
+  }
   return req.headers.cookie
     ?.split(';')
     .map((s) => s.trim())
@@ -66,14 +69,8 @@ export async function endSession(db: Database | Tx, req: Request) {
   const old = readToken(req);
   if (old) await db.delete(sessions).where(eq(sessions.tokenHash, digest(old)));
 }
-export async function startSession(
-  db: Database,
-  req: Request,
-  res: Response,
-  userId: number,
-  secure: boolean,
-) {
-  const token = randomBytes(32).toString('hex');
+async function issueSession(db: Database, req: Request, userId: number, mobile: boolean) {
+  const token = (mobile ? 'm1.' : '') + randomBytes(32).toString('hex');
   await db.transaction(async (tx) => {
     const active = await tx.execute(sql`SELECT m.user_id FROM organization_members m
       LEFT JOIN employees e ON e.id = m.employee_id WHERE m.user_id = ${userId}
@@ -85,6 +82,13 @@ export async function startSession(
       .insert(sessions)
       .values({ userId, tokenHash: digest(token), expiresAt: new Date(Date.now() + lifetime) });
   });
+  return token;
+}
+export function startMobileSession(db: Database, req: Request, userId: number) {
+  return issueSession(db, req, userId, true);
+}
+export async function startSession(db: Database, req: Request, res: Response, userId: number, secure: boolean) {
+  const token = await issueSession(db, req, userId, false);
   res.cookie('buray_session', token, {
     httpOnly: true,
     sameSite: 'strict',

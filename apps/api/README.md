@@ -2,6 +2,10 @@
 
 Express uygulaması iş kurallarını modül bazında yürütür. Kimlik doğrulama, PostgreSQL bağlantı yönetimi ve HTTP hata yanıtları ortaktır. İSG bildiriminin değerlendirme kararı İSG modülüne, bu karardan doğan faaliyetin sorumlusu, kanıtı ve kapanışı kalite modülüne aittir. Kaynak bildirim kimliği iki kaydı birbirine bağlar. [Uygulamanın giriş noktası](src/app.ts) · [İSG yolları](src/modules/safety/routes.ts) · [Kalite yolları](src/modules/quality/routes.ts)
 
+## Planlanan vardiya hizmeti
+
+Vardiyayı yayımlama, konumlu girişi doğrulama, SMS ve anlık bildirim işlerini planlama ve açık vardiyayı kapatma sunucunun sorumluluğu olacak. Arka plan süreci işyerinin kuralını uygulayacak ve kaydın çalışan tarafından mı yoksa sistem tarafından mı kapatıldığını saklayacak. [Vardiya senaryosu ve kabul örnekleri](../../MIMARI.md#vardiya-otomasyonu)
+
 ## Bir isteğin erişim kapsamı nasıl belirlenir?
 
 1. **Hesap doğrulanır.** Tarayıcı oturum çerezini gönderir. Sunucu anahtarın özetini ve son geçerlilik zamanını PostgreSQL’de kontrol eder. Kullanıcının aktif kurum üyeliklerinden seçili kuruma ait rol, personel ve departman bilgileri okunur. Tarayıcı seçimini normal isteklerde `X-Organization` başlığında, doğrudan indirme bağlantılarında `org` sorgu parametresinde taşır.
