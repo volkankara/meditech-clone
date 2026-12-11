@@ -2,7 +2,7 @@
 
 ## Birleşik Meditech ve FileHub ortamı
 
-Güncel kurulum, kaynak karşılaştırması, veri sahipliği ve üretim ayarları [birleşim rehberindedir](docs/BIRLESIM.md). [Kabul raporu](docs/BIRLESIM-KABUL.md) ekran ve regresyon sonuçlarını içerir.
+Güncel kurulum, kaynak karşılaştırması, veri sahipliği ve üretim ayarları [birleşim rehberindedir](docs/BIRLESIM.md). [Ekran envanteri](docs/BIRLESIM-KABUL.md) örnek verileri ve regresyon sonuçlarını içerir. [Gerçek kullanıcı kabul raporunda](docs/KULLANICI-KABUL-2026-12-11.md) olumlu ve olumsuz işlemler, kanıtlar ve yerel tekrar komutları bulunur.
 
 ```sh
 npm run demo:setup

@@ -1,0 +1,255 @@
+{
+  "at": "2026-12-11T10:06:32.045Z",
+  "passed": 62,
+  "failed": 0,
+  "results": [
+    {
+      "name": "Portal · Örnek yönetici girişi",
+      "ok": true
+    },
+    {
+      "name": "Portal · Ana sayfa",
+      "ok": true
+    },
+    {
+      "name": "Portal · Onay merkezi",
+      "ok": true
+    },
+    {
+      "name": "Portal · Çalışan listesi",
+      "ok": true
+    },
+    {
+      "name": "Portal · İzin talepleri",
+      "ok": true
+    },
+    {
+      "name": "Portal · İşe giriş",
+      "ok": true
+    },
+    {
+      "name": "Portal · Departman ağacı",
+      "ok": true
+    },
+    {
+      "name": "Portal · Görevlendirmeler",
+      "ok": true
+    },
+    {
+      "name": "Portal · Puantaj",
+      "ok": true
+    },
+    {
+      "name": "Portal · Tevzi",
+      "ok": true
+    },
+    {
+      "name": "Portal · SGK kontrolü",
+      "ok": true
+    },
+    {
+      "name": "Portal · Kara liste",
+      "ok": true
+    },
+    {
+      "name": "Portal · Kurum belgeleri",
+      "ok": true
+    },
+    {
+      "name": "Portal · Dijital arşiv",
+      "ok": true
+    },
+    {
+      "name": "Portal · Çevrimiçi arşiv",
+      "ok": true
+    },
+    {
+      "name": "Portal · İmzalı belgeler",
+      "ok": true
+    },
+    {
+      "name": "Portal · Dijital imza",
+      "ok": true
+    },
+    {
+      "name": "Portal · Belge teslimi",
+      "ok": true
+    },
+    {
+      "name": "Portal · İşyeri yönetimi",
+      "ok": true
+    },
+    {
+      "name": "Portal · Ramak kala bildirimleri",
+      "ok": true
+    },
+    {
+      "name": "Portal · İSG düzeltici faaliyetleri",
+      "ok": true
+    },
+    {
+      "name": "Portal · FileHub geçişleri",
+      "ok": true
+    },
+    {
+      "name": "Portal · Kayıt ayrıntısı /personel",
+      "ok": true
+    },
+    {
+      "name": "Portal · Kayıt ayrıntısı /izinler",
+      "ok": true
+    },
+    {
+      "name": "Portal · Kayıt ayrıntısı /dokumanlar",
+      "ok": true
+    },
+    {
+      "name": "Portal · Kayıt ayrıntısı /dokumanlar/dijital-arsiv",
+      "ok": true
+    },
+    {
+      "name": "Portal · İşyeri kaydının ayrıntısı /isg",
+      "ok": true
+    },
+    {
+      "name": "Portal · İşyeri kaydının ayrıntısı /kalite",
+      "ok": true
+    },
+    {
+      "name": "Tek oturum · Belge Merkezi",
+      "ok": true
+    },
+    {
+      "name": "Tek oturum · Ortak Alanlar",
+      "ok": true
+    },
+    {
+      "name": "Tek oturum · Belge Kabul",
+      "ok": true
+    },
+    {
+      "name": "Tek oturum · Kalite Merkezi",
+      "ok": true
+    },
+    {
+      "name": "FileHub · DÖF ve denetim kaynağı",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Genel Bakış",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Ortak Alanlar",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Belge Merkezi",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Belge Kabul",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Kalite Merkezi",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Aktivite",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Arşivler",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Kullanıcılar",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Roller ve Yetkiler",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Sistem Durumu",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Ayarlar",
+      "ok": true
+    },
+    {
+      "name": "Kalite · Hat bakım iç denetimi",
+      "ok": true
+    },
+    {
+      "name": "Kalite · Saha raporu gecikti",
+      "ok": true
+    },
+    {
+      "name": "Kalite · Hat ölçüm saati",
+      "ok": true
+    },
+    {
+      "name": "Kalite · Örnek Ölçüm Ltd.",
+      "ok": true
+    },
+    {
+      "name": "FileHub · İnceleme ve onay kuyrukları ve üretilmiş şablon",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Yayımlanan belgenin dosyası, şablonu ve saklama politikası",
+      "ok": true
+    },
+    {
+      "name": "Ortak alan · Dosyalar",
+      "ok": true
+    },
+    {
+      "name": "Ortak alan · Belgeler",
+      "ok": true
+    },
+    {
+      "name": "Ortak alan · Üyeler ve İzinler",
+      "ok": true
+    },
+    {
+      "name": "Ortak alan · Etkinlik",
+      "ok": true
+    },
+    {
+      "name": "Ortak alan · Paylaşımlar",
+      "ok": true
+    },
+    {
+      "name": "Ortak alan · Alan Ayarları",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Meditech’e dönüş",
+      "ok": true
+    },
+    {
+      "name": "Tek oturum · tek kullanımlık giriş ve kurum doğrulaması",
+      "ok": true
+    },
+    {
+      "name": "Rol kapsamı · hr",
+      "ok": true
+    },
+    {
+      "name": "Rol kapsamı · editor",
+      "ok": true
+    },
+    {
+      "name": "Rol kapsamı · member",
+      "ok": true
+    },
+    {
+      "name": "Çalışan uygulaması · giriş, bildirim detayı ve yeni form",
+      "ok": true
+    }
+  ]
+}

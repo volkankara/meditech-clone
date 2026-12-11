@@ -179,7 +179,9 @@ function saveUploadState(item: UploadItem) {
   request.onupgradeneeded = () => request.result.createObjectStore("uploads", { keyPath: "localId" });
   request.onsuccess = () => {
     const transaction = request.result.transaction("uploads", "readwrite");
-    transaction.objectStore("uploads").put({
+    const uploads = transaction.objectStore("uploads");
+    if (item.status === "done") uploads.delete(item.localId);
+    else uploads.put({
       localId: item.localId,
       sessionId: item.sessionId,
       name: item.name,
@@ -208,12 +210,17 @@ function loadUploadStates(ownerUserId: string): Promise<UploadItem[]> {
         resolve([]);
         return;
       }
-      const transaction = database.transaction("uploads", "readonly");
+      const transaction = database.transaction("uploads", "readwrite");
       const getAll = transaction.objectStore("uploads").getAll();
       getAll.onerror = () => resolve([]);
       getAll.onsuccess = () => {
         const items = (getAll.result as Array<Record<string, unknown>>).flatMap((record): UploadItem[] => {
           if (record.ownerUserId !== ownerUserId || typeof record.localId !== "string" || typeof record.name !== "string" || typeof record.spaceId !== "string") return [];
+          // Eski sürümlerin sakladığı tamamlanmış dosyalar yeniden seçilmeyi beklemiyor.
+          if (record.status === "done") {
+            transaction.objectStore("uploads").delete(record.localId);
+            return [];
+          }
           const size = Number(record.size);
           const uploadedBytes = Number(record.uploadedBytes ?? 0);
           if (!Number.isFinite(size) || size <= 0) return [];
@@ -1191,7 +1198,6 @@ export function PortalApp() {
       }
       await api<void>(`/api/uploads/${session.id}/complete`, { method: "POST" });
       updateUpload(item.localId, { status: "done", progress: 100, uploadedBytes: item.size });
-      removeUploadState(item.localId);
       if (selectedSpace?.id === item.spaceId && currentPath === item.directory) setFiles(await api<DavFile[]>(`/api/spaces/${item.spaceId}/files?path=${encodeURIComponent(item.directory)}`));
     } catch (error) {
       updateUpload(item.localId, { status: "error", error: error instanceof Error ? error.message : "Upload tamamlanamadı." });

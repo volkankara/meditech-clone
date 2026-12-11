@@ -12,6 +12,7 @@
     "demo:stop": "tsx scripts/demo/suite.mjs --stop",
     "demo:inventory": "node scripts/demo/inventory.mjs",
     "demo:check": "node scripts/demo/check.mjs",
+    "demo:check:ui": "node scripts/demo/user-journeys.mjs",
     "local": "npm run build && tsx scripts/local.ts",
     "dev": "tsx scripts/local.ts --dev",
     "local:stop": "tsx scripts/local.ts --stop",
@@ -21,7 +22,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node --env-file-if-exists=.env dist/api/manage.js migrate",
     "user:create": "node --env-file-if-exists=.env dist/api/manage.js user",
-    "test": "tsx --test tests/workflows.test.ts"
+    "test": "tsx --test tests/workflows.test.ts tests/web-serving.test.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.0",

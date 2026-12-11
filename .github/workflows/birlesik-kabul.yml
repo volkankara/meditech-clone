@@ -8,6 +8,7 @@ jobs:
     timeout-minutes: 65
     env:
       CI: '1'
+      MEDITECH_DEMO_PROFILE: ui-kabul-ci
       EXPO_NO_TELEMETRY: '1'
       FILEHUB_BUILD_TARGET: node
     steps:
@@ -51,11 +52,15 @@ jobs:
           npm run demo:check
           node scripts/demo/inventory.mjs >.local/ikinci-sayim.json
           diff -u .local/ilk-sayim.json .local/ikinci-sayim.json
+          npm run demo:check:ui
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: birlesik-ekran-kabulu
-          path: .local/birlesik-demo/kabul/
+          include-hidden-files: true
+          path: |
+            .local/birlesik-demo-ui-kabul-ci/kabul/*
+            .local/birlesik-demo-ui-kabul-ci/kullanici-kabulu/*/sonuclar.json
   filehub-integration:
     runs-on: ubuntu-latest
     timeout-minutes: 55

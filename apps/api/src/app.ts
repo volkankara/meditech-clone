@@ -5,7 +5,7 @@ import { organizationRoutes } from './modules/organization/routes';
 import express from 'express';
 import helmet from 'helmet';
 import { randomUUID } from 'node:crypto';
-import { resolve, join } from 'node:path';
+import { resolve } from 'node:path';
 import type { Actor } from '@portal/contracts';
 import type { RootDatabase } from './shared/db';
 import { activeUser, ensure, errorHandler } from './shared/http';
@@ -103,8 +103,7 @@ export function createApp(
   app.use(errorHandler);
   return app;
 }
-export function serveWeb(app: express.Express) {
-  const dir = resolve('dist/web');
+export function serveWeb(app: express.Express, dir = resolve('dist/web')) {
   app.use(
     express.static(dir, {
       index: false,
@@ -120,6 +119,6 @@ export function serveWeb(app: express.Express) {
       return;
     }
     res.setHeader('Cache-Control', 'no-cache');
-    res.sendFile(join(dir, 'index.html'));
+    res.sendFile('index.html', { root: dir });
   });
 }

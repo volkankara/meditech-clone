@@ -1,0 +1,767 @@
+{
+  "startedAt": "2026-12-11T10:06:32.486Z",
+  "endedAt": "2026-12-11T10:07:27.471Z",
+  "tag": "4e801e34",
+  "groups": [
+    "session",
+    "hr",
+    "docs",
+    "mobile",
+    "filehub",
+    "workspace",
+    "management"
+  ],
+  "browser": "153.0.8010.12",
+  "results": [
+    {
+      "id": "LOGIN-member",
+      "kind": "olumlu",
+      "name": "member hesabıyla parola kullanarak portalı açma",
+      "ok": true,
+      "ms": 452
+    },
+    {
+      "id": "LOGIN-hr",
+      "kind": "olumlu",
+      "name": "hr hesabıyla parola kullanarak portalı açma",
+      "ok": true,
+      "ms": 563
+    },
+    {
+      "id": "LOGIN-admin",
+      "kind": "olumlu",
+      "name": "admin hesabıyla parola kullanarak portalı açma",
+      "ok": true,
+      "ms": 541
+    },
+    {
+      "id": "LOGIN-editor",
+      "kind": "olumlu",
+      "name": "editor hesabıyla parola kullanarak portalı açma",
+      "ok": true,
+      "ms": 515
+    },
+    {
+      "id": "AUTH-01",
+      "kind": "olumsuz",
+      "name": "Boş giriş formu alan hatalarını gösterir",
+      "ok": true,
+      "ms": 275
+    },
+    {
+      "id": "AUTH-02",
+      "kind": "olumsuz",
+      "name": "Yanlış parola ile çalışma alanına girilemez",
+      "ok": true,
+      "ms": 150
+    },
+    {
+      "id": "AUTH-03",
+      "kind": "olumlu",
+      "name": "Hesap menüsünden çıkış yapılır",
+      "ok": true,
+      "ms": 480
+    },
+    {
+      "id": "AUTH-04",
+      "kind": "olumsuz",
+      "name": "Çıkıştan sonra yer iminden personel listesi açılamaz",
+      "ok": true,
+      "ms": 46
+    },
+    {
+      "id": "ROLE-01",
+      "kind": "olumsuz",
+      "name": "Çalışanın doğrudan adresle erişimi engellenir · /kara-liste",
+      "ok": true,
+      "ms": 69
+    },
+    {
+      "id": "ROLE-02",
+      "kind": "olumsuz",
+      "name": "Çalışanın doğrudan adresle erişimi engellenir · /sgk-sorgula",
+      "ok": true,
+      "ms": 55
+    },
+    {
+      "id": "ROLE-03",
+      "kind": "olumsuz",
+      "name": "Çalışanın doğrudan adresle erişimi engellenir · /dokumanlar/dijital-imza",
+      "ok": true,
+      "ms": 71
+    },
+    {
+      "id": "ROLE-04",
+      "kind": "olumsuz",
+      "name": "Çalışanın doğrudan adresle erişimi engellenir · /isyerleri",
+      "ok": true,
+      "ms": 62
+    },
+    {
+      "id": "HR-01",
+      "kind": "olumsuz",
+      "name": "Eksik personel kartı kaydedilemez",
+      "ok": true,
+      "ms": 333
+    },
+    {
+      "id": "HR-02",
+      "kind": "olumlu",
+      "name": "Yeni sicil numarası ile personel oluşturulur ve listede bulunur",
+      "ok": true,
+      "ms": 306
+    },
+    {
+      "id": "HR-03",
+      "kind": "olumlu",
+      "name": "Unvan değişikliği kart yeniden açıldığında korunur",
+      "ok": true,
+      "ms": 339
+    },
+    {
+      "id": "HR-04",
+      "kind": "olumsuz",
+      "name": "Aynı sicille ikinci kart oluşturulamaz",
+      "ok": true,
+      "ms": 452
+    },
+    {
+      "id": "HR-05",
+      "kind": "olumsuz",
+      "name": "Bitişi başlangıçtan önce olan izin reddedilir",
+      "ok": true,
+      "ms": 330
+    },
+    {
+      "id": "HR-06",
+      "kind": "olumlu",
+      "name": "Düzeltilen izin talebi listelenir ve başka oturumdan açılır",
+      "ok": true,
+      "ms": 333
+    },
+    {
+      "id": "HR-07",
+      "kind": "olumsuz",
+      "name": "İzin talebi gerekçesiz reddedilemez; talep beklemede kalır",
+      "ok": true,
+      "ms": 127
+    },
+    {
+      "id": "HR-08",
+      "kind": "olumlu",
+      "name": "İzin onaylanır ve kararın ardından tekrar onaylanamaz",
+      "ok": true,
+      "ms": 198
+    },
+    {
+      "id": "HR-09",
+      "kind": "olumsuz",
+      "name": "İşe giriş süreci personelsiz başlatılamaz",
+      "ok": true,
+      "ms": 166
+    },
+    {
+      "id": "HR-10",
+      "kind": "olumlu",
+      "name": "İşe giriş görevini tamamlama kayıt yeniden açıldığında korunur",
+      "ok": true,
+      "ms": 346
+    },
+    {
+      "id": "HR-11",
+      "kind": "olumsuz",
+      "name": "Adsız organizasyon birimi oluşturulamaz",
+      "ok": true,
+      "ms": 152
+    },
+    {
+      "id": "HR-12",
+      "kind": "olumlu",
+      "name": "Organizasyon ağacında yeni birim aranabilir",
+      "ok": true,
+      "ms": 93
+    },
+    {
+      "id": "HR-13",
+      "kind": "olumsuz",
+      "name": "Ters tarihli görevlendirme kaydedilemez",
+      "ok": true,
+      "ms": 193
+    },
+    {
+      "id": "HR-14",
+      "kind": "olumlu",
+      "name": "Görevlendirme başlatılır ve tamamlanır",
+      "ok": true,
+      "ms": 207
+    },
+    {
+      "id": "HR-15",
+      "kind": "olumsuz",
+      "name": "Puantajda çalışma süresini karşılamayan tevzi reddedilir",
+      "ok": true,
+      "ms": 244
+    },
+    {
+      "id": "HR-16",
+      "kind": "olumlu",
+      "name": "480 dakika puantaj hem günlük listede hem tevzi ekranında görünür",
+      "ok": true,
+      "ms": 574
+    },
+    {
+      "id": "HR-17",
+      "kind": "olumsuz",
+      "name": "Kara liste formu gerekçesiz kabul edilmez",
+      "ok": true,
+      "ms": 176
+    },
+    {
+      "id": "HR-18",
+      "kind": "olumlu",
+      "name": "Gerekçeli kara liste kaydı listede açık görünür",
+      "ok": true,
+      "ms": 85
+    },
+    {
+      "id": "HR-19",
+      "kind": "olumsuz",
+      "name": "Kara liste kaydı gerekçesiz kapatılamaz",
+      "ok": true,
+      "ms": 94
+    },
+    {
+      "id": "HR-20",
+      "kind": "olumlu",
+      "name": "Gerekçeyle kapatılan kara liste kaydının geçmişi korunur",
+      "ok": true,
+      "ms": 86
+    },
+    {
+      "id": "HR-21",
+      "kind": "olumsuz",
+      "name": "Kaynak referansı olmayan SGK kontrolü kaydedilemez",
+      "ok": true,
+      "ms": 182
+    },
+    {
+      "id": "HR-22",
+      "kind": "olumlu",
+      "name": "Örnek SGK kontrolünün kaynak referansı filtrelenebilir",
+      "ok": true,
+      "ms": 87
+    },
+    {
+      "id": "DOC-01",
+      "kind": "olumsuz",
+      "name": "Dosya ve kategori olmadan taslak oluşmaz",
+      "ok": true,
+      "ms": 202
+    },
+    {
+      "id": "DOC-02",
+      "kind": "olumsuz",
+      "name": "5 MB üstündeki dosya reddedilir",
+      "ok": true,
+      "ms": 558
+    },
+    {
+      "id": "DOC-03",
+      "kind": "olumlu",
+      "name": "Geçerli dosya yüklenir ve doğru belge ayrıntısı açılır",
+      "ok": true,
+      "ms": 189
+    },
+    {
+      "id": "DOC-04",
+      "kind": "olumlu",
+      "name": "İndirilen dosyanın adı ve her baytı yüklenen dosyayla eşleşir",
+      "ok": true,
+      "ms": 210
+    },
+    {
+      "id": "DOC-05",
+      "kind": "olumsuz",
+      "name": "Taslağı yazan editör kendi sürümünü onaylayamaz",
+      "ok": true,
+      "ms": 191
+    },
+    {
+      "id": "DOC-06",
+      "kind": "olumsuz",
+      "name": "İnceleyen kişi gerekçesiz ret veremez",
+      "ok": true,
+      "ms": 213
+    },
+    {
+      "id": "DOC-07",
+      "kind": "olumlu",
+      "name": "Bağımsız inceleyici v1 sürümünü yayımlar, çalışan belgeyi okur",
+      "ok": true,
+      "ms": 202
+    },
+    {
+      "id": "DOC-08",
+      "kind": "olumsuz",
+      "name": "Çevrimiçi arşiv FTP bağlantısını kabul etmez",
+      "ok": true,
+      "ms": 168
+    },
+    {
+      "id": "DOC-09",
+      "kind": "olumlu",
+      "name": "Arşiv bağlantısı yeni sekmede doğru yerel belgeyi açar",
+      "ok": true,
+      "ms": 478
+    },
+    {
+      "id": "DOC-10",
+      "kind": "olumsuz",
+      "name": "Belge ve alıcı seçmeden teslim kaydı açılamaz",
+      "ok": true,
+      "ms": 286
+    },
+    {
+      "id": "DOC-11",
+      "kind": "olumlu",
+      "name": "Yayımlanan sürüm çalışan hesabına teslim edilir",
+      "ok": true,
+      "ms": 440
+    },
+    {
+      "id": "DOC-12",
+      "kind": "olumsuz",
+      "name": "Gönderen, alıcı adına teslim onayı veremez",
+      "ok": true,
+      "ms": 9
+    },
+    {
+      "id": "DOC-13",
+      "kind": "olumlu",
+      "name": "Gerçek alıcı teslimi onaylar ve ikinci onay düğmesi kaldırılır",
+      "ok": true,
+      "ms": 460
+    },
+    {
+      "id": "DOC-14",
+      "kind": "olumsuz",
+      "name": "Bozuk ayrık dijital imza belgeye eklenemez",
+      "ok": true,
+      "ms": 225
+    },
+    {
+      "id": "DOC-15",
+      "kind": "olumsuz",
+      "name": "Geçerli sertifika yanlış parolayla açılamaz",
+      "ok": true,
+      "ms": 280
+    },
+    {
+      "id": "DOC-16",
+      "kind": "olumlu",
+      "name": "Geçici sertifikayla imzalanan sürüm arşivde parmak iziyle doğrulanır",
+      "ok": true,
+      "ms": 662
+    },
+    {
+      "id": "DOC-17",
+      "kind": "olumlu",
+      "name": "Doküman arşive alınır ve sürüm geçmişiyle geri getirilir",
+      "ok": true,
+      "ms": 559
+    },
+    {
+      "id": "OPS-01",
+      "kind": "olumsuz",
+      "name": "İsimsiz işyeri eklenemez",
+      "ok": true,
+      "ms": 141
+    },
+    {
+      "id": "OPS-02",
+      "kind": "olumlu",
+      "name": "Yeni işyeri açılır ve çalışana bu işyeri için yetki verilir",
+      "ok": true,
+      "ms": 389
+    },
+    {
+      "id": "OPS-03",
+      "kind": "olumsuz",
+      "name": "Mobilde boş kimlik bilgileriyle giriş düğmesi kapalıdır",
+      "ok": true,
+      "ms": 245
+    },
+    {
+      "id": "OPS-04",
+      "kind": "olumsuz",
+      "name": "Mobil yanlış parola için açıklama gösterir",
+      "ok": true,
+      "ms": 161
+    },
+    {
+      "id": "OPS-05",
+      "kind": "olumlu",
+      "name": "Çalışan mobilde giriş yapar ve atandığı iki işyerini görür",
+      "ok": true,
+      "ms": 232
+    },
+    {
+      "id": "OPS-06",
+      "kind": "olumsuz",
+      "name": "Boş bildirim gönderilemez, vazgeçilen metin listede yer almaz",
+      "ok": true,
+      "ms": 78
+    },
+    {
+      "id": "OPS-07",
+      "kind": "olumsuz",
+      "name": "Bağlantı kesildiğinde mobil form metni ve tekrar gönderme imkânı korunur",
+      "ok": true,
+      "ms": 144
+    },
+    {
+      "id": "OPS-08",
+      "kind": "olumlu",
+      "name": "Bağlantı gelince aynı bildirim bir kez kaydedilir",
+      "ok": true,
+      "ms": 119
+    },
+    {
+      "id": "OPS-09",
+      "kind": "olumsuz",
+      "name": "Başka işyerinde ilk işyerinin bildirimi görünmez",
+      "ok": true,
+      "ms": 202
+    },
+    {
+      "id": "OPS-10",
+      "kind": "olumsuz",
+      "name": "Uzman boş değerlendirme kaydedemez",
+      "ok": true,
+      "ms": 200
+    },
+    {
+      "id": "OPS-11",
+      "kind": "olumlu",
+      "name": "İSG değerlendirmesi çalışanın mobil detayına yansır",
+      "ok": true,
+      "ms": 126
+    },
+    {
+      "id": "OPS-12",
+      "kind": "olumsuz",
+      "name": "Plansız ve terminsiz düzeltici faaliyet açılamaz",
+      "ok": true,
+      "ms": 24
+    },
+    {
+      "id": "OPS-13",
+      "kind": "olumlu",
+      "name": "İSG kaydından sorumluya bağlı düzeltici faaliyet açılır",
+      "ok": true,
+      "ms": 108
+    },
+    {
+      "id": "OPS-14",
+      "kind": "olumsuz",
+      "name": "Sorumlu boş tamamlanma kanıtı kaydedemez",
+      "ok": true,
+      "ms": 211
+    },
+    {
+      "id": "OPS-15",
+      "kind": "olumlu",
+      "name": "Çalışan kanıtını kaydeder ve yönetici aynı kanıtı görür",
+      "ok": true,
+      "ms": 175
+    },
+    {
+      "id": "OPS-16",
+      "kind": "olumsuz",
+      "name": "Faaliyetin sorumlusu kendi kanıtını doğrulayıp kapatamaz",
+      "ok": true,
+      "ms": 112
+    },
+    {
+      "id": "OPS-17",
+      "kind": "olumlu",
+      "name": "Bağımsız doğrulama faaliyeti kapatır ve çalışan mobilde sonucu görür",
+      "ok": true,
+      "ms": 174
+    },
+    {
+      "id": "OPS-18",
+      "kind": "olumlu",
+      "name": "Mobil oturum kapatılır ve yeniden yüklemede özel kayıt görünmez",
+      "ok": true,
+      "ms": 83
+    },
+    {
+      "id": "FH-01",
+      "kind": "olumlu",
+      "name": "Portal oturumu kontrollü dokümanlara taşınır",
+      "ok": true,
+      "ms": 1166
+    },
+    {
+      "id": "FH-02",
+      "kind": "olumsuz",
+      "name": "Boş yüklemede FileHub gönderme düğmesi kapalıdır",
+      "ok": true,
+      "ms": 116
+    },
+    {
+      "id": "FH-03",
+      "kind": "olumsuz",
+      "name": "PDF uzantılı metin dosyası içerik kontrolünde reddedilir",
+      "ok": true,
+      "ms": 513
+    },
+    {
+      "id": "FH-04",
+      "kind": "olumlu",
+      "name": "Gerçek dosya yüklenir, taslak ve aranabilir sürüm ekranda görülür",
+      "ok": true,
+      "ms": 3731
+    },
+    {
+      "id": "FH-05",
+      "kind": "olumsuz",
+      "name": "Eşleşmeyen aramada sonuç yok; arama temizlenince belgeler görünür",
+      "ok": true,
+      "ms": 837
+    },
+    {
+      "id": "FH-06",
+      "kind": "olumlu",
+      "name": "Ortak alanda klasör oluşturulur ve gerçek metin dosyası yüklenir",
+      "ok": true,
+      "ms": 2130
+    },
+    {
+      "id": "FH-22",
+      "kind": "olumsuz",
+      "name": "Tamamlanmış yükleme sayfa yenilendiğinde devam ettirme sırasına dönmez",
+      "ok": true,
+      "ms": 622
+    },
+    {
+      "id": "FH-07",
+      "kind": "olumlu",
+      "name": "Ortak alan dosyası yeniden adlandırılır, silme iptalinde korunur",
+      "ok": true,
+      "ms": 738
+    },
+    {
+      "id": "FH-08",
+      "kind": "olumlu",
+      "name": "Onaylanan taşıma yalnızca seçilen test dosyasını listeden kaldırır",
+      "ok": true,
+      "ms": 255
+    },
+    {
+      "id": "FH-09",
+      "kind": "olumsuz",
+      "name": "Yerel belgelerde Gmail aktarımı kapalı ve açıklamalıdır",
+      "ok": true,
+      "ms": 1489
+    },
+    {
+      "id": "FH-10",
+      "kind": "olumlu",
+      "name": "Kararsız belge kabulde bekler, kullanıcı hedefi seçince merkezde bulunur",
+      "ok": true,
+      "ms": 6751
+    },
+    {
+      "id": "FH-11",
+      "kind": "olumlu",
+      "name": "DÖF kartı ve denetim bulgusunun içeriği açılır",
+      "ok": true,
+      "ms": 2877
+    },
+    {
+      "id": "FH-12",
+      "kind": "olumsuz",
+      "name": "Boş denetim soru listesi yayımlanamaz",
+      "ok": true,
+      "ms": 1583
+    },
+    {
+      "id": "FH-13",
+      "kind": "olumlu",
+      "name": "Denetim soru listesi iki soruyla v1 olarak yayımlanır",
+      "ok": true,
+      "ms": 217
+    },
+    {
+      "id": "FH-14",
+      "kind": "olumsuz",
+      "name": "Müşteri bilgisi eksik şikâyet kaydedilemez",
+      "ok": true,
+      "ms": 1287
+    },
+    {
+      "id": "FH-15",
+      "kind": "olumlu",
+      "name": "Müşteri şikâyeti ilgili sorumluya atanarak kaydedilir",
+      "ok": true,
+      "ms": 268
+    },
+    {
+      "id": "FH-16",
+      "kind": "olumsuz",
+      "name": "Seri numarası olmayan cihazın kaydı engellenir",
+      "ok": true,
+      "ms": 1813
+    },
+    {
+      "id": "FH-17",
+      "kind": "olumlu",
+      "name": "Ölçü birimi, toleranslar ve sahibi ile cihaz kaydı açılır",
+      "ok": true,
+      "ms": 280
+    },
+    {
+      "id": "FH-18",
+      "kind": "olumsuz",
+      "name": "Zorunlu kodu boş tedarikçi kaydedilemez",
+      "ok": true,
+      "ms": 1650
+    },
+    {
+      "id": "FH-19",
+      "kind": "olumlu",
+      "name": "Tedarikçi oluşturulur ve detayında doğru kod görüntülenir",
+      "ok": true,
+      "ms": 243
+    },
+    {
+      "id": "FH-20",
+      "kind": "olumsuz",
+      "name": "Çalışan FileHub oturumunda yönetim ve kullanıcı listesi açılmaz",
+      "ok": true,
+      "ms": 1256
+    },
+    {
+      "id": "FH-21",
+      "kind": "olumlu",
+      "name": "FileHub bağlantısı aynı kullanıcının Meditech oturumuna döner",
+      "ok": true,
+      "ms": 429
+    },
+    {
+      "id": "HOME-01",
+      "kind": "olumlu",
+      "name": "Çalışan ana sayfasından kendi personel kartını açar",
+      "ok": true,
+      "ms": 231
+    },
+    {
+      "id": "HOME-02",
+      "kind": "olumlu",
+      "name": "Dağılım kartından aktif çalışan filtresine geçilir",
+      "ok": true,
+      "ms": 579
+    },
+    {
+      "id": "HOME-03",
+      "kind": "olumsuz",
+      "name": "Geçersiz aramada onay merkezinde kayıt ve inceleme bağlantısı görünmez",
+      "ok": true,
+      "ms": 630
+    },
+    {
+      "id": "HOME-04",
+      "kind": "olumlu",
+      "name": "Çalışan kendi izin talebini oluşturup karar öncesi ayrıntısını açar",
+      "ok": true,
+      "ms": 392
+    },
+    {
+      "id": "HOME-05",
+      "kind": "olumsuz",
+      "name": "Çakışan ikinci izin sunucu uyarısıyla engellenir",
+      "ok": true,
+      "ms": 322
+    },
+    {
+      "id": "HOME-06",
+      "kind": "olumlu",
+      "name": "Onay merkezinden verilen gerekçeli ret çalışanın kartına yansır",
+      "ok": true,
+      "ms": 494
+    },
+    {
+      "id": "HOME-07",
+      "kind": "olumlu",
+      "name": "Çalışan yeni talebi geri çeker, karar düğmesi kapanır",
+      "ok": true,
+      "ms": 521
+    },
+    {
+      "id": "HOME-08",
+      "kind": "olumlu",
+      "name": "Bilinmeyen ekranın ardından ana sayfaya dönülebilir",
+      "ok": true,
+      "ms": 212
+    },
+    {
+      "id": "ADM-01",
+      "kind": "olumlu",
+      "name": "Yönetici FileHub genel bakış ve kullanıcı dizinine menüden ulaşır",
+      "ok": true,
+      "ms": 1265
+    },
+    {
+      "id": "ADM-02",
+      "kind": "olumsuz",
+      "name": "Bilinmeyen kullanıcı araması ve eksik hesap formu sonuç üretmez",
+      "ok": true,
+      "ms": 186
+    },
+    {
+      "id": "ADM-03",
+      "kind": "olumlu",
+      "name": "Yönetici yalnız bu test için yerel bir kullanıcı oluşturur",
+      "ok": true,
+      "ms": 294
+    },
+    {
+      "id": "ADM-04",
+      "kind": "olumlu",
+      "name": "Oluşturulan hesabın devre dışı olduğu listede doğrulanır",
+      "ok": true,
+      "ms": 186
+    },
+    {
+      "id": "ADM-05",
+      "kind": "olumlu",
+      "name": "Yetki, aktivite ve sistem durumu kayıtları menüden incelenir",
+      "ok": true,
+      "ms": 381
+    },
+    {
+      "id": "ADM-06",
+      "kind": "olumlu",
+      "name": "Ortak alanın altı sekmesindeki örnek dosya ve üyelik bilgileri açılır",
+      "ok": true,
+      "ms": 890
+    },
+    {
+      "id": "ADM-07",
+      "kind": "olumsuz",
+      "name": "Şablondan belge üretimi, önizleme yapılmadan onaylanamaz",
+      "ok": true,
+      "ms": 273
+    },
+    {
+      "id": "ADM-08",
+      "kind": "olumlu",
+      "name": "Şablon önizlenir, üretilen belgenin taslak sürümü açılır",
+      "ok": true,
+      "ms": 776
+    }
+  ],
+  "errors": []
+}

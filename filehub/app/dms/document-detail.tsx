@@ -209,6 +209,43 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, initialT
   const document = detail?.document ?? null;
   const access = detail?.access ?? null;
   const version = detail?.versions.find((item) => item.id === versionId) ?? null;
+  const awaitingProcessing = settings?.serverProcessing &&
+    (version?.processing === "QUEUED" || version?.processing === "PROCESSING");
+  useEffect(() => {
+    if (!awaitingProcessing || !versionId) return;
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    let timer: number;
+    let delay = 2_000;
+    const poll = async () => {
+      if (!window.document.hidden) {
+        try {
+          const next = await api<DocumentDetail>(`/api/dms/documents/${id}`, options);
+          const updated = next.versions.find(item => item.id === versionId);
+          if (!updated || controller.signal.aborted) return;
+          const readyPages = updated.processing === "READY"
+            ? await api<PageRow[]>(`/api/dms/documents/${id}/pages?version=${encodeURIComponent(versionId)}`, options)
+            : null;
+          if (controller.signal.aborted) return;
+          // İşçi yalnız işleme alanlarını değiştirir. Açık sekmeyi ve formdaki değişiklikleri koru.
+          const status = { processing: updated.processing, pageCount: updated.pageCount, error: updated.error };
+          setDetail(previous => previous && ({
+            ...previous,
+            currentVersion: previous.currentVersion?.id === versionId ? { ...previous.currentVersion, ...status } : previous.currentVersion,
+            versions: previous.versions.map(item => item.id === versionId ? { ...item, ...status } : item),
+          }));
+          if (readyPages) setPages(readyPages);
+          if (updated.processing === "READY" || updated.processing === "FAILED") return;
+          delay = 2_000;
+        } catch {
+          delay = Math.min(delay * 2, 30_000);
+        }
+      }
+      if (!controller.signal.aborted) timer = window.setTimeout(poll, delay);
+    };
+    timer = window.setTimeout(poll, delay);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [api, awaitingProcessing, id, versionId]);
   const actions = new Set<DocumentActionKey>(access?.actions ?? []);
   const can = (action: DocumentActionKey) => actions.has(action);
   const governed = Boolean(access?.governed);

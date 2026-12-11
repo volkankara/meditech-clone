@@ -1,0 +1,398 @@
+{
+  "distinctPassed": 56,
+  "groups": [
+    {
+      "group": "1",
+      "passed": 8,
+      "skippedInProfile": 0
+    },
+    {
+      "group": "2",
+      "passed": 6,
+      "skippedInProfile": 1
+    },
+    {
+      "group": "3",
+      "passed": 4,
+      "skippedInProfile": 2
+    },
+    {
+      "group": "4",
+      "passed": 11,
+      "skippedInProfile": 0
+    },
+    {
+      "group": "5",
+      "passed": 3,
+      "skippedInProfile": 0
+    },
+    {
+      "group": "6",
+      "passed": 8,
+      "skippedInProfile": 0
+    },
+    {
+      "group": "7",
+      "passed": 6,
+      "skippedInProfile": 2
+    },
+    {
+      "group": "8",
+      "passed": 5,
+      "skippedInProfile": 0
+    },
+    {
+      "group": "worker",
+      "passed": 3,
+      "skippedInProfile": 0
+    },
+    {
+      "group": "erp",
+      "passed": 7,
+      "skippedInProfile": 0
+    }
+  ],
+  "tests": [
+    {
+      "scenario": "tests/e2e/admin-step-up-ui.spec.ts:27:1 › admin step-up verifies the actual current account and resumes the pending create exactly once",
+      "passedIn": [
+        "1"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/admin-step-up-ui.spec.ts:3:1 › critical admin action waits for explicit step-up; Escape never replays the mutation",
+      "passedIn": [
+        "1"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/admin.spec.ts:5:3 › yönetim ekranları › kullanıcı oluşturma, devre dışı bırakma, sistem durumu ve ayarlar",
+      "passedIn": [
+        "1"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/archive-documents.spec.ts:5:1 › archive UI downloads a real ZIP containing a scanned DMS file without exposing its private manifest",
+      "passedIn": [
+        "1"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/audit-program.spec.ts:198:1 › concurrent publications and repeated plan submissions preserve a single published revision and its original assignments",
+      "passedIn": [
+        "7"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/audit-program.spec.ts:231:1 › finding and photo assignments respect the area, file permission and upload retry",
+      "passedIn": [
+        "7"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/audit-program.spec.ts:276:1 › the annual calendar and finding pages keep year boundaries and same-day records in order",
+      "passedIn": [
+        "7"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/audit-program.spec.ts:311:1 › a finding keeps the original evidence photo after a document revision and an unsuccessful new attachment",
+      "passedIn": [
+        "7"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/audit-program.spec.ts:86:1 › a revision stays with its audit through a mobile photo, a returned action and independent closure",
+      "passedIn": [
+        "7"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/auth.spec.ts:10:3 › kimlik doğrulama ve gezinme › yerel test yöneticisi kutusu bilgileri gösterir ve tek tıkla oturum açar",
+      "passedIn": [
+        "1"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/auth.spec.ts:20:3 › kimlik doğrulama ve gezinme › yönetici giriş yapar, Belge Merkezi ve Ayarlar ekranlarını görür, çıkış yapar",
+      "passedIn": [
+        "1"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/auth.spec.ts:40:3 › kimlik doğrulama ve gezinme › yeni kullanıcı ilk girişte geçici parolasını değiştirmeden portalı kullanamaz",
+      "passedIn": [
+        "1"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/auth.spec.ts:4:3 › kimlik doğrulama ve gezinme › hatalı parola reddedilir ve hesap varlığı ifşa edilmez",
+      "passedIn": [
+        "1"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/complaints.spec.ts:131:1 › an escalated complaint stays overdue until its first reply and shows its independently closed DÖF in both directions",
+      "passedIn": [
+        "8"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/complaints.spec.ts:163:1 › complaint retries, concurrent outcomes, dated evidence and area permissions preserve a single history",
+      "passedIn": [
+        "8"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/complaints.spec.ts:69:1 › a team member records the customer's dated reply, resolves directly and attaches later evidence through the portal",
+      "passedIn": [
+        "8"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/dms-accessibility.spec.ts:121:1 › DMS department USER editor: responsive typed intake and keyboard routing preserve the same document and dynamic values",
+      "passedIn": [
+        "2"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/dms-accessibility.spec.ts:47:1 › DMS ordinary owner: real dynamic-field upload, responsive detail panels, keyboard tabs and modal focus",
+      "passedIn": [
+        "2"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/document-codes.spec.ts:3:1 › managed code schema UI issues sequential codes in intake without renumbering existing documents",
+      "passedIn": [
+        "2"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/document-codes.spec.ts:56:1 › ordinary user's manual code reason is enforced by the shared upload form",
+      "passedIn": [
+        "2"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/document-notifications.spec.ts:3:1 › notification UI receives a real worker assignment, reads it, opens its document and saves preferences without revoked leakage",
+      "passedIn": [
+        "worker",
+        "erp"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/document-relations.spec.ts:39:1 › viewer sees only authorized relation targets, with no management controls or hidden audit metadata",
+      "passedIn": [
+        "2"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/document-relations.spec.ts:3:1 › document relation UI creates a hierarchy, opens its inverse and removes only the link",
+      "passedIn": [
+        "2"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/document-retention-review.spec.ts:4:1 › retention review: owner requests and two distinct users approve in the browser; evidence explicitly preserves files",
+      "passedIn": [
+        "3"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/document-retention.spec.ts:3:1 › retention: administrator defines immutable rules, owner explicitly pins them, hold dominates and dry-run preserves files",
+      "passedIn": [
+        "3"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/document-search.spec.ts:3:1 › document search and relations: cursor navigation, filter reset and typed metadata controls",
+      "passedIn": [
+        "3"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/document-second-delivery.spec.ts:3:1 › multiple task recipients complete their own work and a shared virtual folder includes new matching documents",
+      "passedIn": [
+        "3",
+        "erp"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/document-second-delivery.spec.ts:61:1 › safe server preflight fills the same form, preserves manual edits and keeps manual upload available after extraction failure",
+      "passedIn": [
+        "erp"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/document-second-delivery.spec.ts:85:1 › ERP picker fills and persists trusted tax/address data in the uploaded document",
+      "passedIn": [
+        "erp"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/document-templates.spec.ts:4:1 › administrator uploads and maps a Word template; user previews, creates and finds a typed document",
+      "passedIn": [
+        "4",
+        "erp"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/document-types.spec.ts:3:1 › administrator manages type schema; ordinary user fills and upgrades pinned dynamic metadata",
+      "passedIn": [
+        "4"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/document-types.spec.ts:67:1 › intake reuses type-specific upload fields and preserves them through manual routing",
+      "passedIn": [
+        "4"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/document-upload-form.spec.ts:5:1 › upload searches 240 managed types with Turkish normalization, bounded results and keyboard selection",
+      "passedIn": [
+        "4"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/document-upload-form.spec.ts:89:1 › deactivated supplier type disappears from upload while historical metadata and project remain intact",
+      "passedIn": [
+        "4"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/documents.spec.ts:102:3 › Belge Merkezi › üstveri düzenleme yeni sürüm oluşturur ve belge onaya gönderilir",
+      "passedIn": [
+        "4"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/documents.spec.ts:127:3 › Belge Merkezi › onaylayan rolü belgeyi onaylar ancak düzenleyemez",
+      "passedIn": [
+        "4"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/documents.spec.ts:153:3 › Belge Merkezi › arşivleme, geri yükleme, yeni dosya sürümü ve envanter dışa aktarma",
+      "passedIn": [
+        "4"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/documents.spec.ts:192:3 › Belge Merkezi › dijital PDF metni çıkarılır ve önizleme çizilir",
+      "passedIn": [
+        "4"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/documents.spec.ts:216:3 › Belge Merkezi › taranmış görsel tarayıcıda Türkçe OCR ile aranabilir hale gelir",
+      "passedIn": [
+        "4"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/documents.spec.ts:31:3 › Belge Merkezi › belge yükleme, tarayıcıda metin çıkarımı, arama ve doğrulama hataları",
+      "passedIn": [
+        "4"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/erp-sso-ui.spec.ts:26:1 › malformed ERP fragment is removed without calling the ticket endpoint",
+      "passedIn": [
+        "5"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/erp-sso-ui.spec.ts:3:1 › ERP login UI removes a rejected ticket before POST and never retries it on reload",
+      "passedIn": [
+        "5"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/intake-document-access.spec.ts:7:1 › document-only intake access: discover an authorized record without opening the shared area",
+      "passedIn": [
+        "5"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/intake-pagination.spec.ts:3:1 › intake: FIFO cursor navigation and server search beyond the first page",
+      "passedIn": [
+        "6"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/intake.spec.ts:15:3 › Belge Kabul › departman kurulumu, otomatik ve elle yönlendirme",
+      "passedIn": [
+        "6"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/quality-registers.spec.ts:150:1 › dated supplier decisions retain their weighted scores, evidence and historical approved list",
+      "passedIn": [
+        "8"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/quality-registers.spec.ts:45:1 › a torque wrench retains two certificate revisions and an out-of-range measurement opens one linked case",
+      "passedIn": [
+        "8"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/quality.spec.ts:173:1 › nonconformity is planned, evidenced, returned, corrected and independently verified through the portal",
+      "passedIn": [
+        "6"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/quality.spec.ts:295:1 › an internal audit finding opens a linked case through the portal and reflects its independent closure",
+      "passedIn": [
+        "6"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/quality.spec.ts:372:1 › a finding stays in its area and concurrent case openings share one case and one opening event",
+      "passedIn": [
+        "6"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/quality.spec.ts:419:1 › department distribution takes a new membership snapshot on approval and notification reads do not acknowledge a release",
+      "passedIn": [
+        "6"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/quality.spec.ts:53:1 › quality link survives login and reload and explains an account with no quality assignments",
+      "passedIn": [
+        "6"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/quality.spec.ts:76:1 › controlled publication distributes each approved revision, records individual acknowledgements, review and physical recall",
+      "passedIn": [
+        "6"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/server-worker.spec.ts:3:1 › server extraction completes after uploader closes browser and content appears in UI",
+      "passedIn": [
+        "worker",
+        "erp"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/server-worker.spec.ts:48:1 › intake extraction and automatic routing survive uploader page closure",
+      "passedIn": [
+        "worker",
+        "erp"
+      ]
+    },
+    {
+      "scenario": "tests/e2e/spaces-files.spec.ts:19:3 › ortak alan ve dosya işlemleri › alan oluşturma, klasör, yükleme, indirme, yeniden adlandırma, silme ve erişim sınırı",
+      "passedIn": [
+        "7"
+      ]
+    }
+  ]
+}
