@@ -28,7 +28,7 @@ export function serializeSpaceAccess(
   return { permissions: permissionNames(access.permissions), isOwner: access.isOwner };
 }
 
-type SpaceAllowance = { spaceCount: number; maxSpaces: number; remainingQuota: bigint };
+export type SpaceAllowance = { spaceCount: number; maxSpaces: number; remainingQuota: bigint };
 
 /** Kullanıcının yeni alan açma hakkını (adet ve kalan kota) döndürür. */
 export async function getSpaceAllowance(config: AppConfig, ownerId: string): Promise<SpaceAllowance> {
