@@ -1,6 +1,6 @@
 # Birleşim dalının gerçek kullanıcı kabulü
 
-11 Aralık 2026 tarihinde `codex/filehub-meditech-birlesim` yerel dalı üzerinde Chrome ile **107 senaryo** çalıştırıldı. **56 olumlu ve 51 olumsuz senaryonun tamamı geçti.** Her olumsuz adımda beklenen davranış doğrulandı. Son turda yakalanmamış tarayıcı istisnası görülmedi.
+11 Aralık 2026 tarihinde `codex/filehub-meditech-birlesim` dalında, giriş ekranının tema güncellemesinden sonra **110 kullanıcı senaryosu** çalıştırıldı. **58 olumlu ve 52 olumsuz senaryonun tamamı geçti.** Tarayıcıda yakalanmamış hata görülmedi.
 
 [Senaryo kimlikleri, adları, süreleri ve sonuçları](kullanici-kabulu/2026-12-11/sonuclar.json) · [62 ekran ve entegrasyon kontrolü](kullanici-kabulu/2026-12-11/ekranlar.json) · [FileHub regresyon listesi](kullanici-kabulu/2026-12-11/filehub-regresyon.json)
 
@@ -8,7 +8,7 @@
 
 | Alan | Olumlu | Olumsuz | Örnek doğrulama |
 |---|---:|---:|---|
-| Giriş, çıkış ve erişim yetkileri | 5 | 7 | Dört rol ayrı tarayıcı oturumlarında parolayla giriş yaptı. Çıkış yapan veya yetkisiz çalışan, adresi doğrudan açtığında korunan kayda ulaşamadı. |
+| Giriş, çıkış ve erişim yetkileri | 7 | 8 | Dört rol parolayla giriş yaptı. Telefonda seçilen örnek rol doğru hesabı açtı. Geçersiz e-postada odak hatalı alana döndü. Çıkış yapan veya yetkisiz çalışan korunan kayda ulaşamadı. |
 | Personel ve İK | 11 | 11 | Personel kartı, izin, işe giriş listesi, organizasyon, görevlendirme, puantaj, tevzi, kara liste ve SGK kaydı işlendi. Yinelenen sicil, ters tarih ve eksik tevzi reddedildi. |
 | Dokümanlar, dijital imza ve teslim | 8 | 9 | İndirilen dosyanın tüm baytları karşılaştırıldı. Yazarı kendi sürümünü onaylayamadı, gönderen alıcının yerine teslimi onaylayamadı. Geçici sertifika ile imza, arşivleme ve geri alma geçti. |
 | İşyeri, mobil bildirim, İSG ve düzeltici faaliyet | 8 | 10 | Çevrimdışı gönderim metni korundu. Bağlantı dönünce tek kayıt oluştu. Sorumlu kanıtı girdi, ayrı bir yönetici doğruladı ve çalışan mobilde kapanışı gördü. |
@@ -16,7 +16,13 @@
 | Ana sayfa ve onay merkezi | 6 | 2 | Kişisel karta erişim, aktif çalışan filtresi, boş arama, çakışan izin, gerekçeli ret ve talebin geri çekilmesi doğrulandı. |
 | FileHub yönetimi ve şablonlar | 6 | 2 | Test hesabı oluşturuldu ve devre dışı bırakıldı. Sistem durumu, ortak alanın altı sekmesi, şablon önizlemesi ve şablondan taslak üretimi denendi. |
 
-Playwright, uygulamaların çalışan web arayüzlerinde oturum açtı, tıkladı, alanları doldurdu, dosya yükledi ve dosya indirdi. Bu 107 senaryo için API ile kayıt oluşturulmadı, oturum çerezi enjekte edilmedi ve sunucu yanıtı taklit edilmedi. Mobil çevrimdışı testi sırasında Chrome bağlantısı kesilip geri açıldı. Masaüstü alanı 1440 × 960, mobil alan 390 × 844 pikseldi. Sadece bu teste açılan profildeki kurgu hesaplar ve yerel servisler kullanıldı.
+Playwright, uygulamaların çalışan web arayüzlerinde oturum açtı, tıkladı, alanları doldurdu, dosya yükledi ve dosya indirdi. Bu 110 senaryo için API ile kayıt oluşturulmadı, oturum çerezi enjekte edilmedi ve sunucu yanıtı taklit edilmedi. Mobil çevrimdışı testi sırasında tarayıcının bağlantısı kesilip geri açıldı. Yalnızca bu teste açılan profildeki kurgu hesaplar ve yerel servisler kullanıldı.
+
+### Giriş ekranı
+
+[Masaüstü görünümünde](kullanici-kabulu/2026-12-11/giris-masaustu.png) portal modülleri ve oturum formu yan yana, [telefon görünümünde](kullanici-kabulu/2026-12-11/giris-telefon.png) form ilk sırada. 320, 390, 768, 1024 ve 1440 piksel genişlikte yatay taşma görülmedi. Her boyutta **Oturum aç** düğmesi kaydırmadan erişilebilir kaldı.
+
+Boş form gönderildiğinde iki alanın da hata mesajı erişilebilirlik ağacında doğru alana bağlandı. Demo seçeneği kapalı bir yerel sunucuda rol seçiminin ve demo rozetinin görünmediği, normal parolalı girişin çalıştığı ayrıca doğrulandı.
 
 ## Testlerde bulunup düzeltilenler
 

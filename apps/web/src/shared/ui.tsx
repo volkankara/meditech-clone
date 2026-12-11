@@ -118,18 +118,25 @@ export function Modal({
 export function Field({
   label,
   error,
+  controlId,
   children,
 }: {
   label: string;
   error?: string;
+  controlId?: string;
   children: ReactNode;
 }) {
+  const Container = controlId ? 'div' : 'label';
   return (
-    <label className="field">
-      <span>{label}</span>
+    <Container className="field">
+      {controlId ? <label htmlFor={controlId}>{label}</label> : <span>{label}</span>}
       {children}
-      {error && <small role="alert">{error}</small>}
-    </label>
+      {error && (
+        <small role="alert" id={controlId && controlId + '-error'}>
+          {error}
+        </small>
+      )}
+    </Container>
   );
 }
 export function ErrorLine({ error }: { error: unknown }) {

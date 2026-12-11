@@ -3,11 +3,17 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation } from '@tanstack/react-query';
 import { z } from 'zod';
-import { BookOpen, ClipboardCheck, KeyRound, LogIn, Users } from 'lucide-react';
+import { ArrowRight, BookOpen, FlaskConical, HardHat, KeyRound, LayoutGrid, Users } from 'lucide-react';
 import { login, role, roleNames, type Role } from '@portal/contracts';
 import { request } from './api';
 import { Brand } from './layout';
 import { Button, ErrorLine, Field } from './ui';
+
+const modules = [
+  { icon: Users, title: 'İnsan kaynakları', detail: 'İzin, puantaj ve görevlendirmeler' },
+  { icon: HardHat, title: 'İş sağlığı ve güvenliği', detail: 'Ramak kala bildirimleri ve takibi' },
+  { icon: BookOpen, title: 'Kalite ve dokümanlar', detail: 'Düzeltici faaliyetler ve belge arşivi' },
+];
 
 export function Login({ demo }: { demo: boolean }) {
   const [as, setAs] = useState<Role>('admin');
@@ -20,76 +26,108 @@ export function Login({ demo }: { demo: boolean }) {
       request('/auth/' + path, z.null(), { method: 'POST', body: JSON.stringify(data) }),
     onSuccess: () => window.location.reload(),
   });
+  const { email, password } = form.formState.errors;
   return (
-    <main className="login">
-      <div className="login-aside">
-        <Brand />
-        <div>
-          <span className="login-mark">
-            <ClipboardCheck size={34} />
-          </span>
-          <h1>
-            Kurumsal
-            <br />
-            çalışma alanı
-          </h1>
-          <ul>
-            <li>
-              <Users size={19} />
-              İnsan kaynakları ve iş güvenliği
-            </li>
-            <li>
-              <BookOpen size={19} />
-              Kalite ve doküman yönetimi
-            </li>
-          </ul>
-        </div>
-
-      </div>
-      <section className="login-form">
-        <div className="login-card">
-          <span className="icon-tile teal">
-            <KeyRound size={21} />
-          </span>
-          <h2>Oturum aç</h2>
-          <p>Kurumsal hesabınızla çalışma alanınıza erişin.</p>
-          <form onSubmit={form.handleSubmit((data) => action.mutate({ path: 'login', data }))}>
-            <Field label="E-posta" error={form.formState.errors.email && 'Geçerli bir e-posta girin.'}>
-              <input type="email" autoComplete="username" {...form.register('email')} />
-            </Field>
-            <Field label="Parola" error={form.formState.errors.password && 'Parolanızı girin.'}>
-              <input type="password" autoComplete="current-password" {...form.register('password')} />
-            </Field>
-            <Button type="submit" disabled={action.isPending}>
-              <LogIn size={17} />
-              Oturum aç
-            </Button>
-          </form>
-          <ErrorLine error={action.error} />
+    <div className="login">
+      <header className="login-header">
+        <div className="login-header-inner">
+          <Brand />
           {demo && (
-            <div className="demo-login">
-              <h3>Örnek çalışma alanı</h3>
-              <p>Kurgusal kayıtları seçtiğiniz rolle inceleyin.</p>
-              <Field label="Örnek rol">
-                <select value={as} onChange={(e) => setAs(role.parse(e.target.value))}>
-                  {Object.entries(roleNames).map(([key, text]) => (
-                    <option value={key} key={key}>
-                      {text}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Button
-                tone="outline"
-                disabled={action.isPending}
-                onClick={() => action.mutate({ path: 'demo', data: { role: as } })}
-              >
-                Örnek alana gir
-              </Button>
-            </div>
+            <span className="login-environment">
+              <FlaskConical size={15} aria-hidden="true" />
+              Demo ortamı
+            </span>
           )}
         </div>
-      </section>
-    </main>
+      </header>
+      <main className="login-content">
+        <section className="login-card" aria-labelledby="login-title">
+          <div className="login-account">
+            <span className="login-key">
+              <KeyRound size={21} aria-hidden="true" />
+            </span>
+            <h1 id="login-title">Oturum aç</h1>
+            <p>Kurumsal e-posta adresinizi ve parolanızı girin.</p>
+            <form
+              noValidate
+              onSubmit={form.handleSubmit((data) => action.mutate({ path: 'login', data }))}
+            >
+              <Field label="E-posta" controlId="login-email" error={email && 'Geçerli bir e-posta girin.'}>
+                <input
+                  id="login-email"
+                  type="email"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  aria-invalid={!!email}
+                  aria-describedby={email && 'login-email-error'}
+                  {...form.register('email')}
+                />
+              </Field>
+              <Field label="Parola" controlId="login-password" error={password && 'Parolanızı girin.'}>
+                <input
+                  id="login-password"
+                  type="password"
+                  autoComplete="current-password"
+                  aria-invalid={!!password}
+                  aria-describedby={password && 'login-password-error'}
+                  {...form.register('password')}
+                />
+              </Field>
+              {action.variables?.path === 'login' && <ErrorLine error={action.error} />}
+              <Button type="submit" disabled={action.isPending}>
+                Oturum aç <ArrowRight size={17} aria-hidden="true" />
+              </Button>
+            </form>
+          </div>
+          {demo && (
+            <section className="login-demo" aria-labelledby="login-demo-title">
+              <h2 id="login-demo-title">Örnek çalışma alanı</h2>
+              <p>Kurgusal kayıtları seçtiğiniz rolle inceleyin.</p>
+              <div className="login-demo-actions">
+                <Field label="Örnek rol">
+                  <select value={as} onChange={(e) => setAs(role.parse(e.target.value))}>
+                    {Object.entries(roleNames).map(([key, text]) => (
+                      <option value={key} key={key}>
+                        {text}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Button
+                  tone="outline"
+                  disabled={action.isPending}
+                  onClick={() => action.mutate({ path: 'demo', data: { role: as } })}
+                >
+                  Örnek alana gir
+                </Button>
+              </div>
+              {action.variables?.path === 'demo' && <ErrorLine error={action.error} />}
+            </section>
+          )}
+        </section>
+        <section className="login-intro" aria-labelledby="login-intro-title">
+          <p className="login-eyebrow">
+            <LayoutGrid size={15} aria-hidden="true" />
+            Çalışan portalı
+          </p>
+          <h2 id="login-intro-title">Kurumsal çalışma alanı</h2>
+          <p className="login-intro-text">Günlük işlerinizi ve ekibinizin kayıtlarını tek yerden takip edin.</p>
+          <ul className="login-modules">
+            {modules.map(({ icon: Icon, title, detail }) => (
+              <li key={title}>
+                <span className="login-module-icon">
+                  <Icon size={19} aria-hidden="true" />
+                </span>
+                <div>
+                  <strong>{title}</strong>
+                  <small>{detail}</small>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </main>
+    </div>
   );
 }
