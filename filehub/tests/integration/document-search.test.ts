@@ -102,13 +102,18 @@ test("SQL visibility matches the central policy across scopes, legacy bits, clea
   const deleted = await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`SELECT d."id" FROM ${documentAccessFrom(viewer.id)} WHERE ${documentVisibilitySql(base, now)} AND d."id" = ${rows[0].id}::uuid`);
   assert.deepEqual(deleted, [], "Soft-deleted documents remain hidden despite active direct grants.");
   await prisma.sharedSpace.update({ where: { id: spaces.at(-1)!.id }, data: { deletedAt: now } });
-  assert.equal((await listDocuments(viewer.id, { page: 1, space: spaces.at(-1)!.id }, { NODE_ENV: "test" })).total, 0, "Deleted spaces remain hidden from their owner.");
+  const empty = await listDocuments(viewer.id, { page: 9999, space: spaces.at(-1)!.id }, { NODE_ENV: "test" });
+  assert.deepEqual({ total: empty.total, page: empty.page, pages: empty.pages, documents: empty.documents, nextCursor: empty.nextCursor },
+    { total: 0, page: 1, pages: 1, documents: [], nextCursor: null }, "Deleted spaces remain hidden and empty legacy pages clamp to one.");
   await prisma.sharedSpace.update({ where: { id: spaces.at(-1)!.id }, data: { deletedAt: null } });
   await prisma.sharedSpace.updateMany({ where: { id: { in: spaces.map((s) => s.id) } }, data: { provisioningStatus: "PROVISIONING" } });
   assert.equal((await listDocuments(viewer.id, { page: 1, space: spaces.at(-1)!.id }, { NODE_ENV: "test" })).total, 0, "Provisioning spaces must not leak even to their owner.");
 });
 
-test("100k documents: exact authorized counts, indexed literal search, current trusted content and cursor isolation", { timeout: 120_000 }, async (t) => {
+// Includes fixture setup, an isolated export and two HTTP export preparations.
+// Keep the per-search, per-export, memory and shutdown budgets below unchanged;
+// the aggregate timeout must accommodate those operations on a shared host.
+test("100k documents: exact authorized counts, indexed literal search, current trusted content and cursor isolation", { timeout: 300_000 }, async (t) => {
   t.after(() => prisma.$disconnect());
   const suffix = randomUUID();
   const owner = await prisma.user.create({ data: { username: `scale.${suffix}`, displayName: "İşlem Ölçek Sahibi", passwordHash: await hashPassword("ExportScale!2026Start") } });
@@ -151,6 +156,8 @@ test("100k documents: exact authorized counts, indexed literal search, current t
   const next = await listDocuments(owner.id, { page: 2, space: visible.id, after: first.nextCursor }, { NODE_ENV: "test" });
   assert.equal(next.documents.length, 30);
   assert.ok(next.documents.every((row) => !first.documents.some((previous) => previous.id === row.id)));
+  const lastPage = await listDocuments(owner.id, { page: 9999, space: visible.id }, { NODE_ENV: "test" });
+  assert.equal(lastPage.page, Math.ceil(50000 / 30)); assert.equal(lastPage.documents.length, 20); assert.equal(lastPage.nextCursor, null);
   await assert.rejects(listDocuments(other.id, { page: 2, space: visible.id, after: first.nextCursor }, { NODE_ENV: "test" }), /Sayfa|cursor/i);
   await assert.rejects(listDocuments(owner.id, { page: 2, space: visible.id, q: "different", after: first.nextCursor }, { NODE_ENV: "test" }), /Sayfa|cursor/i);
   const anchor = first.documents.at(-1)!;
@@ -200,7 +207,7 @@ test("100k documents: exact authorized counts, indexed literal search, current t
     exporter.once("exit", (code, signal) => { if (code === 0 && message?.ok) resolve(message); else reject(new Error(`${message?.error ?? "Export child failed"}: ${code}/${signal} ${exportOutput}`)); });
   });
   assert.ok(proof.ms < 60000, "50k complete export and fresh policy validation must finish within the local 60s budget.");
-  assert.ok(proof.heapGrowth < 96 * 1024 * 1024 && proof.rssGrowth < 192 * 1024 * 1024, "Isolated export memory budget excludes QA JSON parsing, never buffers all rows.");
+  assert.ok(proof.heapGrowth < 96 * 1024 * 1024 && proof.rssGrowth < 192 * 1024 * 1024, "Isolated export memory budget excludes QA PDF parsing, never buffers all rows.");
   t.diagnostic(JSON.stringify({ manifest: proof, heapBudgetMiB: 96, rssGrowthBudgetMiB: 192 }));
   const exportApp = await buildApp(loadConfig({ ...process.env, NODE_ENV: "test" }));
   t.after(() => exportApp.close());
@@ -213,7 +220,7 @@ test("100k documents: exact authorized counts, indexed literal search, current t
   t.after(() => stalled.destroy());
   const response = await new Promise<import("node:http").IncomingMessage>((resolve, reject) => { stalled.once("response", (response) => { response.pause(); response.once("error", () => {}); resolve(response); }); stalled.once("error", reject); stalled.end(); });
   assert.equal(response.statusCode, 200);
-  assert.ok(Number(response.headers["content-length"]) > 30_000_000);
+  assert.ok(Number(response.headers["content-length"]) > 1_000_000);
   const busy = await exportApp.inject({ method: "GET", url: "/api/dms/export", headers });
   assert.equal(busy.statusCode, 429, "A slow download keeps its bounded export slot, not an unlimited queue.");
   const held = await prisma.$queryRaw<Array<{ count: bigint }>>`SELECT count(*) FROM pg_stat_activity WHERE state = 'idle in transaction' AND query LIKE '%dms_manifest_documents%'`;

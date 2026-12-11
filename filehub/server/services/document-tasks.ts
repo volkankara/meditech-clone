@@ -20,6 +20,7 @@ export async function taskCandidates(access: DocumentAccess, userId: string | nu
 
 /** Lock order is document, then batch. All task mutations and workflow advancement use this order. */
 export async function lockTaskDocument(tx: Prisma.TransactionClient, access: DocumentAccess, revision: number) {
+  if (revision !== access.document.revision) throw new AppError(409, "DOCUMENT_CHANGED", "Belge değişti. Yenileyin.");
   const rows = await tx.$queryRaw<Array<{ revision: number }>>(Prisma.sql`SELECT "revision" FROM "Document" WHERE "id" = ${access.document.id}::uuid AND "deletedAt" IS NULL FOR UPDATE`);
   if (rows[0]?.revision !== revision) throw new AppError(409, "DOCUMENT_CHANGED", "Belge değişti. Yenileyin.");
 }

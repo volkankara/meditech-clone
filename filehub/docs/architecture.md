@@ -4,7 +4,7 @@
 
 Buray File Hub, şirket çalışanlarına Nextcloud'un klasik arayüzünü göstermeden ortak alan, üye, izin ve büyük dosya yükleme deneyimi sunar. Portal dosya baytlarını hiçbir zaman kendi veritabanına veya Nextcloud `data` dizinine yazmaz. Tüm dosya işlemleri resmi WebDAV/OCS sınırından geçer.
 
-İlk üretim hedefi Ubuntu 22.04 LTS, Nginx, ayrı Linux servis kullanıcıları, Node.js 22, PostgreSQL 16 ve Nextcloud 34'tür. Nextcloud 35 belgeleri “upcoming” olarak işaretlendiği için üretimde en son kararlı ana sürüm sabitlenir ve yükseltme ayrı bakım çalışması olarak ele alınır.
+İlk üretim hedefi Ubuntu 22.04 LTS, Nginx, ayrı Linux servis kullanıcıları, Node.js 22, PostgreSQL 16 ve Nextcloud 34'tür. Ana sürüm yükseltmeleri ayrı bakım çalışması olarak ele alınır.
 
 ## Bileşenler
 
@@ -27,7 +27,8 @@ Nginx
                                     ├── OpenAI Responses API (sözleşme incelemesi)
                                     └── Gmail API, yalnız okuma (belge kabul)
 
-Tarayıcı ── PDF.js / Tesseract.js / Mammoth (aynı origin, /processors) ── çıkarılan metin ──► Fastify API
+PostgreSQL DocumentJob / DmsOutbox ──► ayrı DMS worker ──► Nextcloud + izole PDF/OCR işlemcisi
+Tarayıcı PDF.js / Tesseract.js / Mammoth: yalnız geliştirme profilinde alternatif işleme
 ```
 
 PostgreSQL; kullanıcı eşlemesi, ortak alan sahipliği, portal izinleri, opaque oturumlar, upload oturumları, public-share referansları, arşiv işleri, ayarlar ve audit loglarını tutar. Dosya içeriği, sürümler, çöp kutusu ve fiziksel depolama Nextcloud'dadır. Belge Merkezi (akıllı belge yönetimi) belge üstverisini, sürüm kayıtlarını, aranabilir sayfa metnini, onay kararlarını, sözleşme incelemelerini ve belge kabul yönlendirmesini PostgreSQL'de tutar; belge dosyaları ilgili ortak alanın Team Folder'ındaki `.belge-merkezi` sistem klasörüne yazılır. Ayrıntılar [Belge Merkezi belgesinde](document-management.md).
@@ -47,6 +48,8 @@ Portal `SharedSpace.nextcloudFolderId` alanında yalnızca Nextcloud referansın
 - Yetkilendirme URL'den gelen kimliğe güvenmez. `spaceId + session.userId` birleşimiyle üyelik/rol çözülür; sonra istenen açık izin denetlenir.
 - `VIEW`, `DOWNLOAD`, `UPLOAD`, `EDIT`, `DELETE`, `SHARE`, `APPROVE` ayrı bitlerdir. Arayüz rolleri bu bitlerin adlandırılmış paketleridir; `APPROVE` Belge Merkezi onay kararları içindir ve `REVIEWER` ile `MANAGER` rollerinde bulunur.
 - Sistem yöneticisi ayrı `SYSTEM_ADMIN` rolüdür ve ortak alan içerik erişimi sağlamaz. İçerik erişimi sahiplik, şirket görünürlüğü veya üyelikten türetilir.
+- Açıkça yetkilendirilmiş `fyodor.dostoyevski`, `bugra.korucu`, `volkankara` ve `sila.cakmak` hesapları için eski FileHub ortak alan yönetiminde sanal sahiplik istisnası vardır. Bu istisna DMS politika motoruna aktarılmaz. Kullanıcının istediği ActivityLog muafiyeti aynı hesap adlarına bağlıdır; sürüm, karar, numara ve teknik depolama kanıtları bu muafiyetin dışında kalır.
+- Güncel belgeyi görmek veya indirmek geçmiş sürüme erişim vermez. Geçmiş dosya, metin, sürüm metadata'sı ve eski sürüme sabitlenmiş şablonlar `document.view_history` ister. PDF envanter yalnız görülebilen belgelerin güncel sürüm numarasını içerir, sürüm geçmişi vermez; ZIP yayın/indirme kontrolü de bu sınırı uygular.
 
 ## Upload mimarisi
 
@@ -71,6 +74,16 @@ Nextcloud ve PostgreSQL arasında dağıtık transaction yoktur. Bu yüzden dı�
 5. Adım 3 başarısızsa job, Nextcloud kaynağını sorgulayıp idempotent biçimde uzlaştırır.
 
 Silme işlemleri önce portal erişimini kapatır, sonra Nextcloud işlemini yürütür. Dosya silme Nextcloud trashbin mekanizmasını kullanır.
+
+## Şablondan üretim ve numara rezervasyonu
+
+DOCX üretimi sırasında SQL transaction'ı Nextcloud yazımı veya antivirüs taraması boyunca açık tutulmaz. Kısa bir transaction, istek kimliğini kullanıcı/hedef alan/şablon sürümü/içerik özetiyle bağlayan `DocumentGenerationRequest` kaydını ve numara tahsisini oluşturur. Belge bilgileri ve tahsis sonucu değiştirilemez; yalnız süreli işlem hakkının tokenı ve bitiş zamanı yenilenebilir. Önizleme bu kayıtları oluşturmaz ve numara tüketmez.
+
+Aynı istek yeniden geldiğinde ayrılan numara ve normalize edilmiş metadata kullanılır; ikinci belge veya numara açılmaz. Başarısız üretimin rezervasyonu korunur ve başka belgeye verilmez. Bu nedenle başarısız üretimler numara dizisinde henüz belgeye dönüşmemiş tahsisler bırakabilir; aynı isteğin tekrarında bunlar kullanılır. Normal dosya yüklemesinin numarası hâlâ son belge transaction'ında tahsis edilir ve başarısız transaction ile geri alınır.
+
+Fiziksel yazım mevcut `StorageOperation` journal'ı, kota rezervasyonu ve fenced lease üzerinden yapılır. Son kısa transaction; üretim tokenını, güncel şablon/tür durumunu ve depolama tokenını yeniden denetleyip belge, sürüm, iş, kota, teknik commit makbuzu ve gerekli audit kaydını birlikte yazar. Dosya işlemi başarısızsa mevcut kurtarma mekanizması çalışır. Üretim/önizleme, normal yükleme ve dosya inceleme aynı API örneğinin sınırlı eşzamanlılık kuyruğunu paylaşır.
+
+Sanal klasör oluşturma, güncelleme ve silme işlemleri de kendi audit kayıtlarıyla aynı transaction'dadır. Audit hatasında kullanıcı işlemi geri alınır. Kayıtlı filtreler dosya veya belge kopyası oluşturmaz; sonuçlar her okumada mevcut DMS yetkileriyle yeniden hesaplanır.
 
 ## Kota ve disk güvenliği
 

@@ -1,3 +1,6 @@
+import { pathToFileURL } from 'node:url';
+import { resolve } from 'node:path';
+import type { RootDatabase } from '../apps/api/src/shared/db';
 import { createServer } from 'node:http';
 import { z } from 'zod';
 import { createApp, serveWeb } from '../apps/api/src/app';
@@ -6,12 +9,8 @@ import { startPostgres } from './postgres';
 import { seedDemo } from './seed';
 import { activePort, dataDir, registerRun, stopLocal } from './local-control';
 
-async function startLocal() {
-  const running = await activePort();
-  if (running) {
-    console.log('Portal zaten açık: http://127.0.0.1:' + running);
-    return;
-  }
+export async function openLocalPortal(populate?: (db:RootDatabase)=>Promise<void>) {
+  if (process.env.NODE_ENV === 'production') throw new Error('Yerel demo üretimde açılamaz.');
   const port = z.coerce
     .number()
     .int()
@@ -29,6 +28,7 @@ async function startLocal() {
   try {
     await migrateDb(pool);
     await seedDemo(db);
+    await populate?.(db);
     const origin = 'http://127.0.0.1:' + port;
     const dev = process.argv.includes('--dev');
     const app = createApp(db, { origin, demo: true, dev });
@@ -42,7 +42,7 @@ async function startLocal() {
       server.once('error', fail);
       server.listen(port, '127.0.0.1', ready);
     });
-    await registerRun(port, async () => {
+    const close = async () => {
       await vite?.close();
       await new Promise<void>((done, fail) => server.close((error) => (error ? fail(error) : done())));
       try {
@@ -50,13 +50,23 @@ async function startLocal() {
       } finally {
         await cluster.stop();
       }
-    });
-    console.log('Buray Portal hazır: ' + origin);
+    };
+    return { port, origin, close };
   } catch (error) {
     await pool.end();
     await cluster.stop();
     throw error;
   }
 }
-if (process.argv.includes('--stop')) await stopLocal();
-else await startLocal();
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  if (process.argv.includes('--stop')) await stopLocal();
+  else {
+    const running = await activePort();
+    if (running) console.log('Portal zaten açık: http://127.0.0.1:' + running);
+    else {
+      const portal = await openLocalPortal();
+      await registerRun(portal.port,portal.close);
+      console.log('Buray Portal hazır: '+portal.origin);
+    }
+  }
+}

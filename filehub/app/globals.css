@@ -148,6 +148,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .sidebar-brand, .profile-chip { flex-shrink: 0; }
 .sidebar-content { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; display: flex; flex-direction: column; }
 .sidebar-content > * { flex-shrink: 0; }
+.suite-return { display:block; padding:0.65rem 1rem; color:inherit; font-weight:600; }
 .sidebar-brand { height: 76px; padding: 0 20px; display: flex; align-items: center; gap: 11px; border-bottom: 1px solid rgba(255,255,255,.07); }
 .sidebar-brand > div:nth-child(2) { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .sidebar-brand strong { color: white; font-size: 14px; letter-spacing: -.25px; white-space: nowrap; }

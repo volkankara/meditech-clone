@@ -88,17 +88,15 @@ export async function listEmployees(
     filter.departmentId ? eq(employees.departmentId, filter.departmentId) : undefined,
     filter.status ? eq(employees.status, filter.status) : undefined,
   );
-  const [items, totals] = await Promise.all([
-    db
-      .select({ ...getTableColumns(employees), departmentName: departments.name })
-      .from(employees)
-      .innerJoin(departments, eq(employees.departmentId, departments.id))
-      .where(where)
-      .orderBy(asc(employees.fullName), asc(employees.id))
-      .limit(filter.size)
-      .offset(offset(filter)),
-    db.select({ n: count() }).from(employees).where(where),
-  ]);
+  const items = await db
+    .select({ ...getTableColumns(employees), departmentName: departments.name })
+    .from(employees)
+    .innerJoin(departments, eq(employees.departmentId, departments.id))
+    .where(where)
+    .orderBy(asc(employees.fullName), asc(employees.id))
+    .limit(filter.size)
+    .offset(offset(filter));
+  const totals = await db.select({ n: count() }).from(employees).where(where);
   return { items, total: first(totals).n, page: filter.page, size: filter.size };
 }
 export async function employeeCard(db: Database, id: number): Promise<Employee> {
@@ -179,14 +177,12 @@ export async function listLeaves(
       .innerJoin(employees, eq(leaves.employeeId, employees.id))
       .innerJoin(departments, eq(employees.departmentId, departments.id))
       .leftJoin(users, eq(leaves.decidedBy, users.id));
-  const [rows, total] = await Promise.all([
-    base()
-      .where(where)
-      .orderBy(desc(leaves.createdAt), desc(leaves.id))
-      .limit(filter.size)
-      .offset(offset(filter)),
-    db.$count(base().where(where).as('visible_leaves')),
-  ]);
+  const rows = await base()
+    .where(where)
+    .orderBy(desc(leaves.createdAt), desc(leaves.id))
+    .limit(filter.size)
+    .offset(offset(filter));
+  const total = await db.$count(base().where(where).as('visible_leaves'));
   return {
     items: rows.map((row) => ({
       ...row,
@@ -316,13 +312,11 @@ export async function listOnboardings(
       .innerJoin(employees, eq(employees.id, onboardings.employeeId))
       .innerJoin(departments, eq(departments.id, employees.departmentId))
       .where(where);
-  const [rows, total] = await Promise.all([
-    base()
-      .orderBy(asc(onboardings.dueDate), asc(onboardings.id))
-      .limit(filter.size)
-      .offset(offset(filter)),
-    db.$count(base().as('visible_onboarding')),
-  ]);
+  const rows = await base()
+    .orderBy(asc(onboardings.dueDate), asc(onboardings.id))
+    .limit(filter.size)
+    .offset(offset(filter));
+  const total = await db.$count(base().as('visible_onboarding'));
   const subtasks = rows.length
     ? await db
         .select()

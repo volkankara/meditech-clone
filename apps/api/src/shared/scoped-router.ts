@@ -7,6 +7,7 @@ import { activeUser } from './http';
 export type ScopedHandler = (db: Database, req: Request, res: Response) => Promise<unknown>;
 
 // Keep one connection until the handler (including its own transactions) has finished.
+// Its handlers run database reads sequentially on this single pg client.
 // Never return a connection with a tenant or role still selected to the shared pool.
 export function scopedRouter(root: RootDatabase) {
   const router = Router();

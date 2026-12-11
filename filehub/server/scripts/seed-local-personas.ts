@@ -1,6 +1,4 @@
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
-import { randomBytes } from "node:crypto";
-import path from "node:path";
+import { credentialsFile, loadCredentials, newPassword, saveCredentials } from "./local-credentials.js";
 import { loadConfig } from "../config.js";
 import { hashPassword } from "../lib/crypto.js";
 import { Permission, RolePermissions } from "../lib/permissions.js";
@@ -8,7 +6,7 @@ import { prisma } from "../lib/prisma.js";
 import { NextcloudClient } from "../nextcloud/client.js";
 import { mountPointFor } from "../services/spaces.js";
 
-const credentialsPath = path.resolve(".local/test-persona-credentials.json");
+const credentialsPath = credentialsFile("test-persona-credentials.json");
 
 const personas = [
   { username: "ayse.yilmaz", displayName: "Ayşe Yılmaz", email: "ayse.yilmaz@buray.com" },
@@ -22,26 +20,6 @@ const personas = [
   { username: "deniz.koc", displayName: "Deniz Koç", email: "deniz.koc@buray.com" },
   { username: "gokce.acar", displayName: "Gökçe Acar", email: "gokce.acar@buray.com" },
 ] as const;
-
-type Credentials = Record<string, string>;
-
-function newPassword(): string {
-  return `Fh!${randomBytes(15).toString("base64url")}9a`;
-}
-
-async function loadOrCreateCredentials(): Promise<Credentials> {
-  let credentials: Credentials = {};
-  try {
-    credentials = JSON.parse(await readFile(credentialsPath, "utf8")) as Credentials;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
-  for (const persona of personas) credentials[persona.username] ??= newPassword();
-  await mkdir(path.dirname(credentialsPath), { recursive: true });
-  await writeFile(credentialsPath, `${JSON.stringify(credentials, null, 2)}\n`, { mode: 0o600 });
-  await chmod(credentialsPath, 0o600);
-  return credentials;
-}
 
 async function ensureSpace(
   nextcloud: NextcloudClient,
@@ -117,7 +95,9 @@ const memberships = [
 async function main() {
   const config = loadConfig();
   if (config.NODE_ENV === "production") throw new Error("Yerel persona seed'i production ortamında çalıştırılamaz.");
-  const credentials = await loadOrCreateCredentials();
+  const credentials = await loadCredentials(credentialsPath);
+  for (const persona of personas) credentials[persona.username] ??= newPassword();
+  await saveCredentials(credentialsPath, credentials);
   const users = new Map<string, { id: string }>();
 
   for (const persona of personas) {

@@ -10,7 +10,7 @@ const build = process.env.FILEHUB_PRESENTATION_BUILD || path.join(root, '.local/
 const skill = process.env.FILEHUB_PRESENTATION_SKILL_DIR;
 const python = process.env.FILEHUB_PRESENTATION_PYTHON;
 if (!skill || !python) throw new Error('FILEHUB_PRESENTATION_SKILL_DIR and FILEHUB_PRESENTATION_PYTHON are required.');
-const screens = process.env.FILEHUB_PRESENTATION_SCREENS || path.join(root, 'docs/presentation/assets/ik-teknik');
+const canonicalScreens = { 'merkez.png': 'merkez-ik-teknik.png', 'upload.png': 'yukleme-teknik.png', 'intake-document-only.png': 'kabul-yetkili-kayit.png' };
 const output = process.env.FILEHUB_PRESENTATION_OUTPUT || path.join(root, 'artifacts/presentations/FileHub-Belge-Yonetimi-IK-ve-Teknik-Ofis-v4.pptx');
 const { resolvePresentationFont, finalizePresentation } = await import(pathToFileURL(path.join(skill, 'container_tools/artifact_tool_utils.mjs')).href);
 const font = resolvePresentationFont({ fontFamily: 'Arial' });
@@ -69,7 +69,7 @@ function table(s, values, widths = [245, 440, 451], top = 180, height = 414, siz
   return t;
 }
 async function screen(s, name, fallback, x = 72, y = 244, w = 1136, h = 363) {
-  const target = path.join(screens, name);
+  const target = process.env.FILEHUB_PRESENTATION_SCREENS ? path.join(process.env.FILEHUB_PRESENTATION_SCREENS, name) : path.join(root, 'docs/user-guide/assets', canonicalScreens[name]);
   try {
     const data = await fs.readFile(target);
     const crops = {

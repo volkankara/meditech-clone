@@ -114,6 +114,11 @@ type UploadItem = {
   error?: string;
 };
 const qualityFragment = "#kalite-merkezi";
+function landingView(): PortalView {
+  if (window.location.hash === qualityFragment) return "quality";
+  const section = new URLSearchParams(window.location.search).get("section");
+  return section === "spaces" || section === "documents" || section === "quality" || section === "intake" ? section : "overview";
+}
 
 type PortalView = "overview" | "spaces" | "documents" | "intake" | "quality" | "activity" | "archives" | "users" | "access" | "system" | "settings";
 type FileFilter = "all" | "files" | "folders";
@@ -132,7 +137,7 @@ type ManagedUserDetail = ManagedUser & {
   activity: ActivityItem[];
 };
 type SystemStatus = { status: "operational" | "degraded"; services: { api: string; database: string; fileService: string }; counts: { users: number; spaces: number; activeUploads: number; sessions: number }; uptimeSeconds: number; environment: string; checkedAt: string };
-type PortalSettings = { sessionTtlHours: number; maxUploadSizeBytes: string; maxConcurrentUploads: number; maxSharedSpacesPerUser: number; defaultUserQuotaBytes: string; archiveEnabled: boolean; publicSharingEnabled: boolean; separationOfDuties?: boolean; aiClassification?: boolean; storageWarningPercent: number; storageCriticalPercent: number };
+type PortalSettings = { meditechPortalUrl?: string; sessionTtlHours: number; maxUploadSizeBytes: string; maxConcurrentUploads: number; maxSharedSpacesPerUser: number; defaultUserQuotaBytes: string; archiveEnabled: boolean; publicSharingEnabled: boolean; separationOfDuties?: boolean; aiClassification?: boolean; storageWarningPercent: number; storageCriticalPercent: number };
 type FileAction = { mode: "rename" | "delete"; file: DavFile };
 type SpaceTab = "files" | "documents" | "members" | "activity" | "shares" | "settings";
 type SpaceMember = { id: string; userId: string; role: "VIEWER" | "CONTRIBUTOR" | "EDITOR" | "REVIEWER" | "MANAGER" | "CUSTOM"; permissions: number; createdAt: string; user: { id: string; username: string; displayName: string; email?: string; status: "ACTIVE" | "DISABLED" } };
@@ -443,7 +448,7 @@ export function PortalApp() {
         const currentUser = erpResult?.user ?? await parseResponse<User>(await fetch("/api/me", { credentials: "include" }));
         const csrfResponse = erpResult ?? await parseResponse<{ csrfToken: string }>(await fetch("/api/auth/csrf", { credentials: "include" }));
         setUser(currentUser);
-        if (window.location.hash === qualityFragment) setView("quality");
+        setView(landingView());
         setCsrf(csrfResponse.csrfToken);
         if (!currentUser.mustChangePassword) await loadPortalData();
         const restoredUploads = await loadUploadStates(currentUser.id);
@@ -463,7 +468,7 @@ export function PortalApp() {
   }, [loadPortalData]);
 
   const resetAccountState = () => {
-    setView(window.location.hash === qualityFragment ? "quality" : "overview");
+    setView(landingView());
     setSpaces([]);
     setSelectedSpace(null);
     setFiles([]);
@@ -1279,6 +1284,7 @@ export function PortalApp() {
   return (
     <div className="portal-shell">
       <aside className={`sidebar ${sidebarOpen ? "open" : ""}`}>
+        {portalSettings?.meditechPortalUrl && <a className="suite-return" href={portalSettings.meditechPortalUrl}>← Meditech çalışma alanı</a>}
         <div className="sidebar-brand"><div className="brand-mark small">FH</div><div><strong>Buray File Hub</strong><span>Buray Demiryolu</span></div><button className="icon-button sidebar-close" onClick={() => setSidebarOpen(false)} aria-label="Menüyü kapat"><X size={18} /></button></div>
         <div className="sidebar-content">
           <nav className="main-nav" aria-label="Ana menü">

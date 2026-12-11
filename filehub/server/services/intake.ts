@@ -20,7 +20,7 @@ import type { AuditRequestContext } from "./audit.js";
 import { appendVersion, auditEntry, createDocument, getDocumentAccess, physicalDocumentBytes, requireMountPoint, transferSpaceUsage } from "./documents.js";
 import { getEffectiveSystemSettings } from "./settings.js";
 import { documentTypeCatalogue, resolveDocumentMetadata } from "./document-types.js";
-import { assertSpaceAllowance, getSpaceAllowance, provisionSpace } from "./spaces.js";
+import { assertSpaceAllowance, getSpaceAllowance, provisionSpace, type SpaceAllowance } from "./spaces.js";
 import { assertMoveStorageManifest, beginStorageOperation, markStorageWritten, requestStorageRecovery } from "./storage-operations.js";
 import { storageWriteDeadlineMs } from "../dms/storage-operations.js";
 
@@ -106,6 +106,36 @@ async function ensurePersonalSpaceInspector(request: AuditRequestContext, spaceI
   await createActivityAudit(auditEntry(request, { action: "PERSONAL_SPACE_INSPECTOR_ADDED", objectType: "user", objectId: inspectorId, objectName: `${department} · Kişisel alan`, spaceId, metadata: { department, ownerId, inspectorId, role: "VIEWER" } }));
 }
 
+const gibibyte = 1024n ** 3n;
+const mebibyte = 1024n ** 2n;
+
+/** Kota değerlerini arayüzdeki gibi GB/MB olarak yazar; tam bölünmeyen değerler iki ondalıkla GB'a çevrilir. */
+function formatQuota(bytes: bigint): string {
+  if (bytes <= 0n) return "0 GB";
+  if (bytes % gibibyte === 0n) return `${bytes / gibibyte} GB`;
+  if (bytes < gibibyte && bytes % mebibyte === 0n) return `${bytes / mebibyte} MB`;
+  return `${new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 2 }).format(Number(bytes) / Number(gibibyte))} GB`;
+}
+
+/**
+ * Departman kurulumunun açacağı alanların tamamını (eksik departmanlar + gerekiyorsa belge kabul alanı) kalan
+ * kullanıcı kotasıyla tek seferde karşılaştırır. Yetersizse hiçbir alan açılmadan 422 döner; böylece kurulum
+ * yarıda kalmaz ve mesaj gereken ile kalan miktarı birlikte söyler. Kurumsal departman alanları yöneticinin
+ * kişisel alan adet limitine girmediğinden adet limiti burada denetlenmez.
+ */
+export function assertDepartmentSetupAllowance(allowance: SpaceAllowance, spacesNeeded: number, quotaBytes: bigint): void {
+  if (spacesNeeded <= 0) return;
+  const quotaNeeded = BigInt(spacesNeeded) * quotaBytes;
+  if (quotaNeeded > allowance.remainingQuota) {
+    throw new AppError(
+      422,
+      "QUOTA_EXCEEDED",
+      `Departman kurulumu için ${spacesNeeded} alan × ${formatQuota(quotaBytes)} = ${formatQuota(quotaNeeded)} kota gerekiyor; kullanıcı kotanızın kalan kısmı ${formatQuota(allowance.remainingQuota)}. Hiçbir alan oluşturulmadı. Alan başına kotayı düşürün ya da kullanıcı kotanızı (Yönetim → Kullanıcılar) artırın.`,
+      { spacesNeeded, quotaBytes: quotaBytes.toString(), quotaNeededBytes: quotaNeeded.toString(), remainingQuotaBytes: allowance.remainingQuota.toString() },
+    );
+  }
+}
+
 type DepartmentSetupResult = {
   departments: Array<{ id: string; name: string; department: string; created: boolean }>;
   intake: { id: string; name: string; created: boolean };
@@ -121,9 +151,25 @@ export async function setupDepartments(
   names: string[],
   quotaBytes: bigint,
 ): Promise<DepartmentSetupResult> {
+  const requested = [...new Set(names.map((name) => name.trim()).filter(Boolean))];
+  const existingSpaces = await prisma.sharedSpace.findMany({
+    where: { ownerId: userId, kind: "SHARED", department: { in: requested }, deletedAt: null },
+    orderBy: { createdAt: "asc" },
+    select: { id: true, name: true, department: true },
+  });
+  const existingByDepartment = new Map<string, { id: string; name: string }>();
+  for (const space of existingSpaces) {
+    if (space.department && !existingByDepartment.has(space.department)) existingByDepartment.set(space.department, { id: space.id, name: space.name });
+  }
+  let intake = await prisma.sharedSpace.findFirst({ where: { ownerId: userId, kind: "INTAKE", deletedAt: null }, select: { id: true, name: true } });
+  // Ön kontrol: açılacak alanların tamamı (eksik departmanlar + gerekiyorsa kabul alanı) kalan kotaya sığmıyorsa
+  // hiçbir alan oluşturulmadan durulur. Döngü içindeki tekil denetimler yalnız eşzamanlı isteklere karşı güvencedir.
+  const spacesNeeded = requested.filter((department) => !existingByDepartment.has(department)).length + (intake ? 0 : 1);
+  if (spacesNeeded > 0) assertDepartmentSetupAllowance(await getSpaceAllowance(config, userId), spacesNeeded, quotaBytes);
+
   const departments: DepartmentSetupResult["departments"] = [];
-  for (const department of [...new Set(names.map((name) => name.trim()).filter(Boolean))]) {
-    const existing = await prisma.sharedSpace.findFirst({ where: { ownerId: userId, kind: "SHARED", department, deletedAt: null }, select: { id: true, name: true } });
+  for (const department of requested) {
+    const existing = existingByDepartment.get(department);
     if (existing) {
       departments.push({ id: existing.id, name: existing.name, department, created: false });
       continue;
@@ -152,7 +198,6 @@ export async function setupDepartments(
     departments.push({ id: result.space.id, name: result.space.name, department, created: true });
   }
 
-  let intake = await prisma.sharedSpace.findFirst({ where: { ownerId: userId, kind: "INTAKE", deletedAt: null }, select: { id: true, name: true } });
   let intakeCreated = false;
   if (!intake) {
     assertSpaceAllowance(await getSpaceAllowance(config, userId), quotaBytes, { ignoreSpaceCount: true });

@@ -8,6 +8,7 @@ import {
   BookOpen,
   type LucideIcon,
   Factory,
+  FolderOpen,
   ChevronDown,
   ChevronRight,
   ClipboardCheck,
@@ -71,6 +72,7 @@ const groups: { name: string; icon: LucideIcon; items: NavItem[] }[] = [
     icon: BookOpen,
     items: [
       { path: '/dokumanlar', label: 'Genel Dokümanlar' },
+      { path: '/filehub', label: 'FileHub · Doküman ve kalite merkezi' },
       { path: '/dokumanlar/cevrimici-arsiv', label: 'Çevrimiçi Belge Arşivi' },
       { path: '/dokumanlar/dijital-arsiv', label: 'Dijital Belge Arşivi' },
       { path: '/dokumanlar/e-imzali', label: 'E-imzalı Belgeler' },
@@ -294,6 +296,7 @@ function PortalLayout({ data }: { data: Organization }) {
                 { name: 'İş Sağlığı ve Güvenliği', icon: HardHat, action: () => navigate('/isg') },
                 { name: 'Kalite', icon: BadgeCheck, action: () => navigate('/kalite') },
                 { name: 'Doküman Yönetimi', icon: BookOpen, action: () => navigate('/dokumanlar') },
+                { name: 'FileHub', icon: FolderOpen, action: () => navigate('/filehub') },
               ]}
             />
           </div>

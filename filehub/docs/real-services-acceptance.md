@@ -1,5 +1,17 @@
 # Gerçek Nextcloud ve ClamAV servis kabulü
 
+## 17 Kasım 2026 — Güncel yayın kabulü
+
+`32672f62bed4a2b9fccf0587f8f24e26f23764e8` kaynağı Linux x64 Node 22.23.2 ile gerçek Nextcloud ve ClamAV üzerinde tekrar doğrulandı. Servis fixture'ı `FileHub-Acceptance-5ac43d0d-7100-4c79-b110-00445a5a5591` için 10:49:20 UTC'de PASS: küçük/20 MiB CLEAN, bellekte EICAR reddi, olmayan socket'te fail-closed, literal dosya yolu, PUT/GET/SHA, same-mount MOVE ve ZIP güçlü ETag/koşullu yazım/indirme/silme geçti. Üç PUT, altı GET, bir MOVE, 10 PROPFIND ve beş DELETE kullanıldı; yalnız test dosyaları ve klasörleri temizlendi. Canlı uygulama veritabanına yazılmadı.
+
+Ardından `FileHub-Acceptance-a958792a-f7ae-4cd9-baac-d0912988b619`, ayrı ve yeni `filehub_acceptance_3d7cb25a08b24e73953ee73c8376931a` veritabanında gerçek provider rollback/recovery kabulünü geçti. Değiştirilemez commit makbuzu korundu, SQL rollback sonrası koşullu temizlik ve idempotent tekrar doğrulandı; iki mount arasındaki MOVE telafi edildi. Observer COMPLETE: bir bilinen dosya, sıfır eksik/bilinmeyen. Canlı veritabanından yalnız iki mount'un metadata'sı okundu; canlı kayıtlar kopyalanmadı veya değiştirilmedi. Taze katalog koruması yeni migration'ların 12 tür/16 şema kaydını açıkça doğrular; kullanıcı/belge/alan/journal için boşluk şartı korunur.
+
+Kurtarma fixture'ında iki PUT ve iki MOVE kullanıldı. Dosyalar taze içerik/ETag kanıtıyla koşullu temizlendi. Aşağıda açıklanan aynı Nextcloud klasör precondition sınırı nedeniyle, yalnız altı doğrulanmış boş UUID test klasörü için açık non-atomic directory cleanup seçeneği kullanıldı; üretim dosya silme davranışı değiştirilmedi. Cluster durduruldu; sentetik veritabanı canlı verinin kopyası değildir.
+
+Bu kabulün ardından kullanıcı yetkisiyle gerçek canlı migration ve PM2 geçişi de tamamlandı; [yayın kaydı](production.md) veri korunumu, sağlık, ERP yapılandırması ve mevcut sayaç farkını ayrı raporlar. Aşağıdaki 6 Ekim kayıtları tarihsel kanıttır.
+
+## 6 Ekim 2026 — Tarihsel servis kabulü
+
 6 Ekim 2026 00:56 Europe/Istanbul tarihinde, kullanıcı tarafından yetkilendirilmiş ayrılmış sentetik test klasörlerinde gerçek Nextcloud ve ClamAV servis kabulü geçti. Test Linux x64 üzerinde Node v22.23.2 ile çalıştı; Nextcloud sürümü 34.0.2 olarak yeniden doğrulandı. Canlı uygulama kodu, environment dosyası, kullanıcı belgeleri ve uygulama veritabanı değişmedi; deploy, migration ve servis restart yapılmadı.
 
 ## Doğrulanan davranışlar

@@ -1,0 +1,101 @@
+name: Birleşik ürün kabulü
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    env:
+      CI: '1'
+      EXPO_NO_TELEMETRY: '1'
+      FILEHUB_BUILD_TARGET: node
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            filehub/package-lock.json
+            apps/mobile/package-lock.json
+      - run: npm run demo:setup
+      - run: npm exec --prefix filehub -- playwright install --with-deps chromium
+      - run: npm test && npm --prefix apps/mobile run typecheck && npm --prefix filehub run build:api && npm --prefix filehub run lint
+      - run: npm --prefix filehub test && npm --prefix filehub run test:production-portal && npm --prefix filehub run test:local-lifecycle
+      - run: npm audit --audit-level=high && npm --prefix filehub audit --audit-level=high && npm --prefix apps/mobile audit --audit-level=high
+      - name: Birleşik ekranlar ve veri kalıcılığı
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .local
+          launch() {
+            npm run demo >.local/kabul-baslatma.log 2>&1 &
+            pid=$!
+            for _ in {1..240}; do
+              if grep -q 'Birleşik demo hazır' .local/kabul-baslatma.log; then return; fi
+              if ! kill -0 "$pid" 2>/dev/null; then tail -60 .local/kabul-baslatma.log; return 1; fi
+              sleep 2
+            done
+            tail -60 .local/kabul-baslatma.log
+            return 1
+          }
+          trap 'npm run demo:stop || true' EXIT
+          launch
+          npm run demo:check
+          node scripts/demo/inventory.mjs >.local/ilk-sayim.json
+          npm run demo:stop
+          wait "$pid"
+          launch
+          npm run demo:check
+          node scripts/demo/inventory.mjs >.local/ikinci-sayim.json
+          diff -u .local/ilk-sayim.json .local/ikinci-sayim.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: birlesik-ekran-kabulu
+          path: .local/birlesik-demo/kabul/
+  filehub-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    defaults:
+      run:
+        working-directory: filehub
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '24', cache: npm, cache-dependency-path: filehub/package-lock.json}
+      - run: npm ci && npm run db:generate && npm run processors:prepare
+      - run: npm run test:local -- --skip-e2e && npm run test:production-boundary
+  filehub-worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env: {FILEHUB_BUILD_TARGET: node}
+    defaults:
+      run:
+        working-directory: filehub
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '24', cache: npm, cache-dependency-path: filehub/package-lock.json}
+      - run: npm ci && npm run db:generate && npm run processors:prepare && npx playwright install --with-deps chromium
+      - run: npm run test:local -- --server-processing --skip-integration && npm run test:delivery2
+  filehub-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    env:
+      FILEHUB_BUILD_TARGET: node
+    defaults:
+      run:
+        working-directory: filehub
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '24', cache: npm, cache-dependency-path: filehub/package-lock.json}
+      - run: npm ci && npm run db:generate && npm run processors:prepare && npx playwright install --with-deps chromium
+      - run: npm run test:local -- --skip-integration --browser-shard=${{ matrix.shard }}/8

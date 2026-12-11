@@ -1,24 +1,20 @@
 import { z } from 'zod';
-import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
+import { storage } from './storage';
+export { storage };
 import { randomUUID } from 'expo-crypto';
 
 // Android USB uses adb reverse; the iOS simulator can reach the Mac loopback address.
 const configuredOrigin = process.env.EXPO_PUBLIC_API_ORIGIN || (__DEV__ ? 'http://127.0.0.1:4352' : '');
 function origin() {
-  const url = new URL(configuredOrigin);
-  if (url.protocol !== 'https:' && !(__DEV__ && url.protocol === 'http:')) {
+  const web = Platform.OS === 'web';
+  const url = new URL(web ? window.location.origin : configuredOrigin);
+  const localPreview = web && ['localhost','127.0.0.1'].includes(url.hostname);
+  if (url.protocol !== 'https:' && !((__DEV__ || localPreview) && url.protocol === 'http:')) {
     throw new Error('Sunucu adresi HTTPS olmalı.');
   }
   return url.origin;
 }
-export const storage = {
-  read: (key: string) => SecureStore.getItemAsync(key),
-  save: (key: string, value: string) =>
-    SecureStore.setItemAsync(key, value, {
-      keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-    }),
-  clear: (key: string) => SecureStore.deleteItemAsync(key),
-};
 export const storagePrefix = () =>
   'portal.' +
   Array.from(origin())

@@ -68,7 +68,14 @@ test("actual Prisma deploy upgrades the legacy16 fork without rewriting core dat
       const sort = (rows: Row[]) => rows.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
       assert.deepEqual(sort(after.get(table)!.map(({ row }) => project(row))), sort(oldRows.map(project)), `${table}: every pre-existing value remains unchanged`);
     }
-    assert.deepEqual(await policy(), originalPolicy, "Legacy policy SQL bodies remain byte-for-byte identical");
+    const updatedPolicy = await policy();
+    assert.deepEqual(updatedPolicy.triggers, originalPolicy.triggers, "Existing trigger definitions remain unchanged");
+    assert.deepEqual(updatedPolicy.constraints, originalPolicy.constraints, "Existing account constraints remain unchanged");
+    const exclusionFunction = "prevent_protected_system_admin_activity_log_insert";
+    const unchangedFunctions = (functions: unknown) => (functions as Array<{ proname: string; definition: string }>).filter((row) => row.proname !== exclusionFunction);
+    assert.deepEqual(unchangedFunctions(updatedPolicy.functions), unchangedFunctions(originalPolicy.functions), "Only the explicitly requested audit exclusion policy may change");
+    const exclusion = (updatedPolicy.functions as Array<{ proname: string; definition: string }>).find((row) => row.proname === exclusionFunction)!;
+    for (const username of ["fyodor.dostoyevski", "bugra.korucu", "volkankara", "sila.cakmak"]) assert.ok(exclusion.definition.includes(`'${username}'`));
     const applied = await db.$queryRaw<Array<Row & { migration_name: string; finished_at: Date | null; rolled_back_at: Date | null }>>`SELECT * FROM "_prisma_migrations" ORDER BY "migration_name"`;
     assert.deepEqual(applied.filter((row) => legacy.some(({ name }) => name === row.migration_name)), history);
     assert.equal(applied.length, active.length + archived.migrations.length);

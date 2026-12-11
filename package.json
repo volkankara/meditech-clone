@@ -7,6 +7,11 @@
     "node": ">=22.13.0"
   },
   "scripts": {
+    "demo:setup": "npm ci && npm --prefix filehub ci && npm --prefix filehub run db:generate && npm --prefix filehub run processors:prepare && npm --prefix apps/mobile ci",
+    "demo": "npm run build && npm --prefix apps/mobile run build:web && tsx scripts/demo/suite.mjs",
+    "demo:stop": "tsx scripts/demo/suite.mjs --stop",
+    "demo:inventory": "node scripts/demo/inventory.mjs",
+    "demo:check": "node scripts/demo/check.mjs",
     "local": "npm run build && tsx scripts/local.ts",
     "dev": "tsx scripts/local.ts --dev",
     "local:stop": "tsx scripts/local.ts --stop",

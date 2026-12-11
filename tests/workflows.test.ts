@@ -35,6 +35,7 @@ import {
   session,
   type Role,
 } from '@portal/contracts';
+import { filehubConfig } from '../apps/api/src/modules/filehub/routes';
 import { createApp } from '../apps/api/src/app';
 import { connect, migrateDb } from '../apps/api/src/shared/db';
 import { startPostgres } from '../scripts/postgres';
@@ -58,7 +59,8 @@ test('PostgreSQL üzerinde kurumsal iş akışları', async (t) => {
   const { db, pool } = connect(pg.url);
   const port = await freePort(),
     origin = 'http://127.0.0.1:' + port;
-  const server = createServer(createApp(db, { origin, demo: true }));
+  const integrationsEnv={FILEHUB_PUBLIC_URL:'http://localhost:3060',FILEHUB_SSO_SECRET:randomBytes(32).toString('hex'),FILEHUB_ORGANIZATION_ID:'1'};
+  const server = createServer(createApp(db, { origin, demo: true, integrationsEnv }));
   t.after(async () => {
     if (server.listening) await new Promise<void>((done) => server.close(() => done()));
     await pool.end();
@@ -140,6 +142,19 @@ test('PostgreSQL üzerinde kurumsal iş akışları', async (t) => {
     hr = await login('hr');
   const refs = await read('/lookups', admin, lookups);
   const self = (await read('/auth/session', member, session)).user!;
+  await t.test('FileHub bağlantısı etkin kurum ve oturum ile sınırlandırılır', async () => {
+    assert.equal(filehubConfig({},true),undefined);
+    assert.throws(()=>filehubConfig(integrationsEnv,true));
+    assert.throws(()=>filehubConfig({...integrationsEnv,FILEHUB_PUBLIC_URL:'https://dosya.example.com/yanlis'},true));
+    assert.equal((await send('/integrations/filehub/launch','',{section:'quality'})).status,401);
+    const current = await (await send('/integrations/filehub',admin)).json();
+    assert.equal(current.enabled,true); assert.ok(z.uuid().safeParse(current.profile.sub).success);
+    const launch = await (await send('/integrations/filehub/launch',admin,{section:'intake'})).json();
+    const url=new URL(launch.url); assert.equal(url.searchParams.get('section'),'intake'); assert.equal(url.origin,integrationsEnv.FILEHUB_PUBLIC_URL);
+    const payload=JSON.parse(Buffer.from(url.hash.slice(9).split('.')[1]!,'base64url').toString('utf8'));
+    assert.equal(payload.sub,current.profile.sub); assert.equal(payload.tenantId,current.profile.tenantId);assert.equal(payload.exp-payload.iat,45);
+    assert.equal((await send('/integrations/filehub/launch',admin,{section:'settings'})).status,400);
+  });
   await t.test('Oturum, rol, genel bakış ve sunucu sayfalaması', async () => {
     assert.equal((await send('/hr/employees')).status, 401);
     const dashboard = await read('/overview', admin, overview);
@@ -616,6 +631,8 @@ test('PostgreSQL üzerinde kurumsal iş akışları', async (t) => {
     const org = (await pool.query<{ id: number }>("INSERT INTO organizations (name) VALUES ('İkinci kurum') RETURNING id")).rows[0]!.id;
     await pool.query("INSERT INTO organization_members VALUES ($1, $2, 'admin', NULL)", [org, adminId]);
     const scope = (path: string) => path + (path.includes('?') ? '&' : '?') + 'org=' + org;
+    assert.deepEqual(await (await send(scope('/integrations/filehub'),admin)).json(),{enabled:false});
+    assert.equal((await send(scope('/integrations/filehub/launch'),admin,{section:'spaces'})).status,403);
     assert.equal((await send(scope('/overview'), member)).status, 403);
     assert.equal((await read(scope('/overview'), admin, overview)).activeEmployees, 0);
     assert.equal((await read(scope('/approvals'), admin, z.object({ total: z.number() }))).total, 0);

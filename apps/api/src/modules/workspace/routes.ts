@@ -9,7 +9,8 @@ import { approvals, overviewData } from './service';
 export function workspaceRoutes(root: RootDatabase) {
   const router = scopedRouter(root);
   router.get('/lookups', async (db, _req, res) => {
-    const [departments, categories] = await Promise.all([departmentList(db), categoryList(db)]);
+    const departments = await departmentList(db);
+    const categories = await categoryList(db);
     res.json({ departments, categories });
   });
   router.get('/overview', async (db, _req, res) => res.json(await overviewData(db, activeUser(res))));

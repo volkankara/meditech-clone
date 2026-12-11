@@ -1,5 +1,5 @@
 import type { FastifyRequest } from "fastify";
-import { loadDocumentAccess } from "../access/guard.js";
+import { assertDocumentVersionAccess, loadDocumentAccess, type DocumentAccess } from "../access/guard.js";
 import type { AppConfig } from "../config.js";
 import { archiveEntryLimit, archiveManifestSchema, type ArchiveDocumentManifest } from "../dms/archive.js";
 import { assertScannedVersion } from "../dms/malware.js";
@@ -50,7 +50,7 @@ export async function assertArchiveManifest(value: unknown, spaceId: string, use
   const parsed = archiveManifestSchema.safeParse(value);
   if (!parsed.success) throw new AppError(409, "ARCHIVE_REBUILD_REQUIRED", "Bu eski arşivin belge güvenliği doğrulanamıyor. Arşivi yeniden oluşturun.");
   const manifest = parsed.data;
-  const checked = new Set<string>();
+  const checked = new Map<string, DocumentAccess>();
   for (let offset = 0; offset < manifest.entries.length; offset += 500) {
     const batch = manifest.entries.slice(offset, offset + 500);
     const versions = await prisma.documentVersion.findMany({
@@ -75,11 +75,13 @@ export async function assertArchiveManifest(value: unknown, spaceId: string, use
       const version = byId.get(entry.versionId);
       if (!version || version.documentId !== entry.documentId || version.storagePath !== entry.path || version.sha256 !== entry.sha256 || version.size.toString() !== entry.size) throw mismatch();
       assertScannedVersion(version, config);
-      if (!checked.has(entry.documentId)) {
-        const access = await loadDocumentAccess(entry.documentId, userId, "download", request);
+      let access = checked.get(entry.documentId);
+      if (!access) {
+        access = await loadDocumentAccess(entry.documentId, userId, "download", request);
         if (access.space.id !== spaceId) throw mismatch();
-        checked.add(entry.documentId);
+        checked.set(entry.documentId, access);
       }
+      assertDocumentVersionAccess(access, entry.versionId, request);
     }
   }
   return manifest;

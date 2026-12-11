@@ -33,6 +33,7 @@ const envSchema = z.object({
   // Only an explicit operator capacity may replace an unavailable/unlimited provider quota.
   ARCHIVE_SERVICE_CAPACITY_BYTES: z.preprocess((value) => value === "" ? undefined : value, z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional()),
   PUBLIC_APP_URL: z.string().url(),
+  MEDITECH_PORTAL_URL: optionalSecret,
   TRUST_PROXY: booleanString.default(false),
   // IP başına hız sınırları; yerel test yığını yüksek değerler verir, üretimde varsayılanlar korunur.
   RATE_LIMIT_GLOBAL_MAX: z.coerce.number().int().min(1).default(240),
@@ -99,6 +100,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const data = parsed.data;
   if (data.ERP_COMPANY_LOOKUP_ENABLED && (!data.ERP_API_URL || !data.ERP_COMPANY_READ_TOKEN || !data.ERP_COMPANY_TENANT_ID || /\s/.test(data.ERP_COMPANY_READ_TOKEN))) {
     throw new Error("ERP firma aramasi icin ERP_API_URL, ERP_COMPANY_READ_TOKEN ve ERP_COMPANY_TENANT_ID gerekli.");
+  }
+  if (data.MEDITECH_PORTAL_URL) {
+    const url = new URL(data.MEDITECH_PORTAL_URL);
+    if ((url.protocol !== "https:" && !(data.NODE_ENV !== "production" && url.protocol === "http:" && ["localhost","127.0.0.1"].includes(url.hostname))) ||
+        url.username || url.password || url.search || url.hash) throw new Error("MEDITECH_PORTAL_URL geçersiz.");
   }
   if (data.ERP_AUTH_ENABLED) {
     if (!data.ERP_API_URL || !data.ERP_SSO_SECRET || data.ERP_SSO_SECRET.length < 32 || data.ERP_SSO_SECRET.length > 512 || /\s/.test(data.ERP_SSO_SECRET) || /development-only|change.?me|example|placeholder/i.test(data.ERP_SSO_SECRET)) {

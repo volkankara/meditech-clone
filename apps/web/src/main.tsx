@@ -1,3 +1,4 @@
+import { FilehubPage } from './modules/filehub/page';
 import { QualityPage, SafetyPage, WorkplacesPage } from './modules/operations/pages';
 import { StrictMode, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -58,6 +59,7 @@ function App() {
             <Routes>
               <Route element={<Layout />}>
                 {workspaceRoutes}
+                <Route path="/filehub" element={<FilehubPage />} />
                 <Route path="/isyerleri" element={<WorkplacesPage />} />
                 <Route path="/isg/:id?" element={<SafetyPage />} />
                 <Route path="/kalite/:id?" element={<QualityPage />} />

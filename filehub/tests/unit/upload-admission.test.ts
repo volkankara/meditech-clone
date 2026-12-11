@@ -55,7 +55,10 @@ test("real HTTP admission precedes parsing and recovers abort/error/timeout with
     onError: uploads.onError, onSend: uploads.onSend,
     preHandler: async () => { parsed++; },
   };
-  for (const url of ["/create", "/version"]) app.post(url, options, uploads.run(async (request) => {
+  for (const url of ["/create", "/version", "/generate"]) {
+    // Independent route modules must receive one shared process budget.
+    const admission = documentUploadAdmission(app, config);
+    app.post(url, { ...options, onRequest: [options.onRequest[0], admission.onRequest], onError: admission.onError, onSend: admission.onSend }, admission.run(async (request) => {
     if (request.headers["x-storage"] === "hold") {
       const wait = new Promise<void>((resolve) => { completeStorage = resolve; });
       enteredStorage?.();
@@ -63,7 +66,8 @@ test("real HTTP admission precedes parsing and recovers abort/error/timeout with
     }
     if (request.headers["x-fail"]) throw new AppError(503, "STORAGE_FAILED", "test");
     return { ok: true };
-  }));
+    }));
+  }
   const address = await app.listen({ host: "127.0.0.1", port: 0 });
   const clients = new Set<import("node:http").ClientRequest>();
   t.after(async () => { completeStorage?.(); for (const client of clients) client.destroy(); await app.close(); });
@@ -96,8 +100,9 @@ test("real HTTP admission precedes parsing and recovers abort/error/timeout with
   await started;
   held.client.destroy();
   assert.equal(await send("/version").result, 429, "disconnect during storage must keep its permit until storage settles");
+  assert.equal(await send("/generate").result, 429, "generated files cannot bypass the upload memory budget");
   completeStorage!();
-  assert.equal(await send("/version").result, 200);
+  assert.equal(await send("/generate").result, 200);
   assert.equal(await send("/create", { "x-fail": "yes" }).result, 503);
   assert.equal(await send().result, 200, "failed storage must return its permit");
   assert.equal(await send("/create", {}, true, Buffer.concat([body.subarray(0, body.indexOf("text\r\n")), Buffer.alloc(2048, 65), Buffer.from("\r\n--test--\r\n")])).result, 413);

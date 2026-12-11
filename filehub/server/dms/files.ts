@@ -30,17 +30,24 @@ function startsWith(bytes: Buffer, signature: number[]): boolean {
   return signature.every((value, index) => bytes[index] === value);
 }
 
-/** Dosya adını gösterim adı olarak temizler; yol ayraçları ve kontrol karakterleri kaldırılır. */
-export function sanitizeDocumentFilename(filename: string): string {
+/** Preserve the extension and whole Unicode characters within the provider's byte budget. */
+export function sanitizeDocumentFilename(filename: string, maxBytes = 200): string {
   const cleaned = Array.from(filename.normalize("NFC"))
     .map((character) => {
       const code = character.charCodeAt(0);
       return code <= 31 || code === 127 || character === "/" || character === "\\" ? "_" : character;
     })
     .join("")
-    .trim()
-    .slice(0, 200);
-  return cleaned || "belge";
+    .trim();
+  const extension = /\.[a-z0-9]{1,10}$/i.exec(cleaned)?.[0] ?? "";
+  const stem = extension ? cleaned.slice(0, -extension.length) : cleaned;
+  let size = Buffer.byteLength(extension), result = "";
+  for (const character of stem) {
+    const bytes = Buffer.byteLength(character);
+    if (size + bytes > maxBytes) break;
+    result += character; size += bytes;
+  }
+  return result + extension || "belge";
 }
 
 function assertDocxStructure(bytes: Buffer): void {

@@ -10,3 +10,6 @@ Adsız
 *.log
 
 apps/mobile
+# FileHub is released independently. Keep its sources, dependencies and fixture assets out of the portal image.
+filehub
+.github

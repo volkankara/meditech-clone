@@ -3,7 +3,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import mammoth from "mammoth";
 import type { AppConfig } from "../config.js";
-import { loadDocumentAccess, requireSystemAdmin } from "../access/guard.js";
+import { assertDocumentVersionAccess, loadDocumentAccess, requireSystemAdmin } from "../access/guard.js";
 import { subjectForSpace } from "../access/subject.js";
 import { findGrant } from "../access/policy.js";
 import { parseDocumentMetadata } from "../dms/domain.js";
@@ -14,6 +14,7 @@ import { validateDocumentFile } from "../dms/files.js";
 import { assertScannedVersion, MalwareScanner } from "../dms/malware.js";
 import { DocumentStorage } from "../dms/storage.js";
 import { storageCommitFingerprint } from "../dms/storage-commit-receipt.js";
+import { documentUploadAdmission } from "../dms/upload-admission.js";
 import { AppError, forbidden, notFound } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
 import type { NextcloudClient } from "../nextcloud/client.js";
@@ -29,10 +30,13 @@ const generationInput = z.object({ templateVersionId: z.string().uuid(), spaceId
 
 export async function documentTemplateRoutes(app: FastifyInstance, config: AppConfig, nextcloud: NextcloudClient) {
   const storage = new DocumentStorage(nextcloud), scanner = new MalwareScanner(config);
+  const uploads = documentUploadAdmission(app, config);
+  const { run: _run, ...uploadHooks } = uploads; void _run;
   async function sourceFile(versionId: string, request: FastifyRequest) {
     const version = await prisma.documentVersion.findUnique({ where: { id: versionId } });
     if (!version) throw notFound();
     const access = await loadDocumentAccess(version.documentId, request.auth!.userId, "download", request);
+    assertDocumentVersionAccess(access, version.id, request);
     if (version.mime !== "application/vnd.openxmlformats-officedocument.wordprocessingml.document") throw new AppError(400, "TEMPLATE_DOCX_REQUIRED", "Şablon için bir DOCX dosyası seçin.");
     assertScannedVersion(version, config);
     await prisma.$transaction((tx) => assertNoActiveStorageOperation(tx, version.documentId));
@@ -58,7 +62,10 @@ export async function documentTemplateRoutes(app: FastifyInstance, config: AppCo
     const result = [];
     for (const definition of definitions) {
       const version = definition.versions[0]; if (!version) continue;
-      try { await loadDocumentAccess(version.sourceVersion.documentId, request.auth!.userId, "download"); }
+      try {
+        const access = await loadDocumentAccess(version.sourceVersion.documentId, request.auth!.userId, "download");
+        assertDocumentVersionAccess(access, version.sourceVersionId);
+      }
       catch (error) { if (error instanceof AppError && [403, 404, 409].includes(error.statusCode)) continue; throw error; }
       result.push({ id: definition.id, name: definition.name, active: definition.active, currentVersion: definition.currentVersion,
         version: { id: version.id, version: version.version, typeSchemaId: version.typeSchemaId, sourceVersionId: version.sourceVersionId, documentId: version.sourceVersion.documentId, filename: version.sourceVersion.filename, bindings: version.bindings },
@@ -115,7 +122,7 @@ export async function documentTemplateRoutes(app: FastifyInstance, config: AppCo
     });
     return { ok: true };
   });
-  for (const action of ["preview", "generate"] as const) app.post(`/api/dms/templates/:id/${action}`, { preHandler: [requireAuth, requireCsrf], bodyLimit: 128 * 1024, config: { rateLimit: { max: 60, timeWindow: "1 hour" } } }, async (request, reply) => {
+  for (const action of ["preview", "generate"] as const) app.post(`/api/dms/templates/:id/${action}`, { ...uploadHooks, preHandler: [requireAuth, requireCsrf], bodyLimit: 128 * 1024, config: { rateLimit: { max: 60, timeWindow: "1 hour" } } }, uploads.run(async (request, reply) => {
     const { id } = idParams.parse(request.params), body = generationInput.parse(request.body);
     const definition = await prisma.documentTemplate.findUnique({ where: { id }, include: { versions: { where: { id: body.templateVersionId }, include: { typeSchema: { include: { definition: true } } } } } });
     const version = definition?.versions[0];
@@ -127,21 +134,21 @@ export async function documentTemplateRoutes(app: FastifyInstance, config: AppCo
     const subject = await subjectForSpace(request.auth!.userId, space);
     if (!findGrant(subject, spaceCreateContext(space, subject, request.auth!.userId), "document.create")) throw forbidden();
     if (space.closedAt) throw new AppError(409, "SPACE_CLOSED", "Ortak alan kapalıdır.");
-    const metadata = await resolveErpCompanyMetadata(config, request.auth!.userId, parseDocumentMetadata(body.metadata));
+    let metadata = await resolveErpCompanyMetadata(config, request.auth!.userId, parseDocumentMetadata(body.metadata));
     if (metadata.type !== version.typeSchema.definition.name || (metadata.typeSchemaId && metadata.typeSchemaId !== version.typeSchemaId)) throw new AppError(400, "TEMPLATE_TYPE_MISMATCH", "Belge türü şablonla eşleşmiyor.");
     metadata.typeSchemaId = version.typeSchemaId;
-    await resolveDocumentMetadata(metadata);
+    metadata = (await resolveDocumentMetadata(metadata)).metadata;
     const bindings = validateTemplateBindings(inspectTemplate(source.bytes), templateBindingsSchema.parse(version.bindings), fieldDefinitionsSchema.parse(version.typeSchema.fields));
-    const render = (number: string) => validateDocumentFile(`${metadata.title}.docx`, renderTemplate(source.bytes, bindings, { ...metadata, number }), config.DMS_MAX_DOCUMENT_BYTES);
+    const render = (values: typeof metadata) => validateDocumentFile(`${values.title}.docx`, renderTemplate(source.bytes, bindings, values), config.DMS_MAX_DOCUMENT_BYTES);
     if (action === "preview") {
-      const file = render(metadata.number || "[Kayıt sırasında atanacak]");
+      const file = render({ ...metadata, number: metadata.number || "[Kayıt sırasında atanacak]" });
       const text = await mammoth.extractRawText({ buffer: file.bytes });
       return { text: text.value, filename: file.filename, content: file.bytes.toString("base64") };
     }
     // Request identity remains stable across fresh ERP capture timestamps and provider master-data changes.
     const fingerprint = storageCommitFingerprint({ templateVersionId: version.id, spaceId: space.id, metadata: { ...parseDocumentMetadata(body.metadata), typeSchemaId: version.typeSchemaId } });
-    const result = await createDocument(storage, { request, userId: request.auth!.userId, space, file: render(metadata.number || ""), metadata, documentId: body.requestId, scanner,
+    const result = await createDocument(storage, { request, userId: request.auth!.userId, space, file: render(metadata), metadata, documentId: body.requestId, scanner,
       generation: { templateVersionId: version.id, fingerprint, render } });
     return reply.code(result.replayed ? 200 : 201).send(result);
-  });
+  }));
 }

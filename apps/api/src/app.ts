@@ -1,4 +1,5 @@
 import { qualityRoutes } from './modules/quality/routes';
+import { filehubConfig, filehubRoutes } from './modules/filehub/routes';
 import { safetyRoutes } from './modules/safety/routes';
 import { organizationRoutes } from './modules/organization/routes';
 import express from 'express';
@@ -24,7 +25,7 @@ declare global {
 }
 export function createApp(
   db: RootDatabase,
-  options: { origin: string; demo?: boolean; secure?: boolean; dev?: boolean },
+  options: { origin: string; demo?: boolean; secure?: boolean; dev?: boolean; integrationsEnv?: NodeJS.ProcessEnv },
 ) {
   const app = express();
   const origin = new URL(options.origin);
@@ -51,6 +52,7 @@ export function createApp(
       strictTransportSecurity: options.secure ? undefined : false,
     }),
   );
+  if (options.demo) app.use('/calisan', express.static(resolve('dist/mobile'), { index: 'index.html' }));
   app.use('/api', (req, res, next) => {
     res.locals.requestId = randomUUID();
     res.setHeader('X-Request-Id', res.locals.requestId);
@@ -84,6 +86,9 @@ export function createApp(
     express.json({ limit: '16kb' }),
     authRoutes(db, options.demo === true, options.secure === true),
   );
+  const bridge = filehubRoutes(db, filehubConfig(options.integrationsEnv ?? process.env, options.secure === true));
+  app.use(['/api/iam', '/api/integrations/filehub'], express.json({ limit: '4kb' }));
+  app.use('/api', bridge);
   app.use('/api', (_req, res, next) => {
     activeUser(res);
     next();

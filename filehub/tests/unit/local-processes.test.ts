@@ -50,12 +50,19 @@ test("group EPERM during post-exit teardown is rechecked, not accepted as succes
     }
     return kill(pid, signal);
   });
+  // Keep escalation after the real exit event even when a shared host delays child startup/exit.
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   try {
-    await stopOwnedProcess(child, { group: true, graceMs: 30 });
+    const exited = once(child, "exit");
+    const stopped = stopOwnedProcess(child, { group: true, graceMs: 30 });
+    await exited;
+    t.mock.timers.tick(30);
+    for (let attempt = 0; attempt < 5; attempt++) t.mock.timers.tick(25);
+    await stopped;
     assert.ok(checks >= 5, "Only the later real ESRCH may resolve the shutdown");
     assert.equal(forceAttempts, 1, "Teardown EPERM on escalation also remains a pending observation");
     assert.equal(child.signalCode, "SIGTERM");
-  } finally { mock.mock.restore(); if (child.signalCode === null) child.kill("SIGKILL"); }
+  } finally { t.mock.timers.reset(); mock.mock.restore(); if (child.signalCode === null) child.kill("SIGKILL"); }
 });
 
 test("persistent post-exit group permission failure rejects at the bounded deadline", { skip: process.platform === "win32" }, async (t) => {

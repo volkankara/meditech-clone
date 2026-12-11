@@ -28,7 +28,8 @@ export const cli = {
 
 // Makineye özel, git tarafından izlenmeyen yığın ayarları (.local/ dizini .gitignore içindedir). Şimdilik yalnız
 // adminUsername ve adminPassword okunur; ortam değişkenleri dosyadaki değerleri geçersiz kılar.
-export const localConfigPath = path.join(projectRoot, ".local", "stack.config.json");
+const localHome = path.resolve(process.env.FILEHUB_LOCAL_HOME || path.join(projectRoot, '.local'));
+export const localConfigPath = path.join(localHome, 'stack.config.json');
 
 function readLocalConfig() {
   if (!existsSync(localConfigPath)) return {};
@@ -59,7 +60,7 @@ export const defaults = {
 // bir kopyaya yönlendirir; aynı yol farklı terminallerde farklı veritabanlarına çıkar.
 export function dataDirectory() {
   if (process.env.FILEHUB_LOCAL_PG_DIR) return process.env.FILEHUB_LOCAL_PG_DIR;
-  return path.join(projectRoot, ".local", "postgres");
+  return path.join(localHome, "postgres");
 }
 
 export function stackEnvironment(options = {}) {
@@ -92,6 +93,7 @@ export function stackEnvironment(options = {}) {
     RATE_LIMIT_GLOBAL_MAX: "5000",
     RATE_LIMIT_LOGIN_MAX: "1000",
     RATE_LIMIT_DOCUMENT_UPLOAD_MAX: "1000",
+    ...(options.maxSharedSpacesPerUser === undefined ? {} : { MAX_SHARED_SPACES_PER_USER: String(options.maxSharedSpacesPerUser) }),
     WRANGLER_LOG_PATH: ".wrangler/wrangler.log",
     WRANGLER_SEND_METRICS: "false",
   };
@@ -99,7 +101,7 @@ export function stackEnvironment(options = {}) {
 
 /** Departman seed'inin yazdığı kimlik dosyasından giriş ekranı için [{ username, password }] listesi (JSON metni); dosya yoksa boş liste. */
 function departmentLoginHints() {
-  const credentialsPath = path.join(projectRoot, ".local", "department-user-credentials.json");
+  const credentialsPath = path.join(localHome, "department-user-credentials.json");
   if (!existsSync(credentialsPath)) return "[]";
   try {
     const entries = Object.entries(JSON.parse(readFileSync(credentialsPath, "utf8")));
@@ -109,8 +111,8 @@ function departmentLoginHints() {
   }
 }
 
-const logDirectory = path.join(projectRoot, ".local", "logs");
-const nextcloudStatePath = process.env.FILEHUB_LOCAL_NEXTCLOUD_STATE_PATH || path.join(projectRoot, ".local", "fake-nextcloud-state.json");
+const logDirectory = path.join(localHome, "logs");
+const nextcloudStatePath = process.env.FILEHUB_LOCAL_NEXTCLOUD_STATE_PATH || path.join(localHome, "fake-nextcloud-state.json");
 
 function logStream(name) {
   mkdirSync(logDirectory, { recursive: true });
@@ -137,7 +139,7 @@ export function runStep(label, args, env, options = {}) {
       options.signal?.removeEventListener("abort", abort);
       if (options.signal?.aborted) { abort(); return; }
       if (code === 0) resolve();
-      else reject(new Error(`${label} adımı ${code} koduyla bitti (bkz. .local/logs/${label}.log)`));
+      else reject(new Error(`${label} adımı ${code} koduyla bitti (bkz. ${path.join(logDirectory, label + ".log")})`));
     });
     if (options.signal?.aborted) abort();
   });
@@ -237,11 +239,16 @@ export async function startStack(options = {}) {
   const { signal } = options;
   signal?.throwIfAborted();
   const env = stackEnvironment(settings);
+  if (settings.demoDatabaseUrl) {
+    const target = new URL(settings.demoDatabaseUrl);
+    if (settings.reset || target.protocol !== 'postgresql:' || target.hostname !== '127.0.0.1' || target.username !== 'filehub_demo' || target.pathname !== '/meditech_demo' || Number(target.port) !== settings.pgPort) throw new Error('Birleşik demo veritabanı adresi geçersiz.');
+    env.DATABASE_URL = target.href;
+  }
   const databaseDir = dataDirectory();
   const say = (message) => console.log(`[yığın] ${message}`);
   // Check before any database reset: an unrelated listener must never impersonate this stack.
   await assertPortsAvailable([
-    { label: "PostgreSQL", port: settings.pgPort }, { label: "API", port: settings.apiPort },
+    ...(settings.demoDatabaseUrl ? [] : [{ label: "PostgreSQL", port: settings.pgPort }]), { label: "API", port: settings.apiPort },
     { label: "Nextcloud test çifti", port: settings.nextcloudPort },
     ...(settings.web ? [{ label: "Portal", port: settings.webPort }] : []),
   ]);
@@ -267,7 +274,7 @@ export async function startStack(options = {}) {
   })();
 
   try {
-    postgres = await startLocalPostgres({ databaseDir, port: settings.pgPort, databaseName: settings.databaseName, reset: settings.reset, nextcloudStatePath, echo: settings.echo }, { signal });
+    if (!settings.demoDatabaseUrl) postgres = await startLocalPostgres({ databaseDir, port: settings.pgPort, databaseName: settings.databaseName, reset: settings.reset, nextcloudStatePath, echo: settings.echo }, { signal });
     say(`PostgreSQL 127.0.0.1:${settings.pgPort} üzerinde çalışıyor`);
     options.onProgress?.({ stage: "postgres", processes: processIds() });
     if (settings.reset) say("Veritabanı ve Nextcloud test çifti durumu sıfırlandı");
@@ -284,7 +291,7 @@ export async function startStack(options = {}) {
       await runStep("admin", [cli.tsx, "server/scripts/create-admin.ts", settings.adminUsername, "Sistem Yöneticisi", settings.adminPassword], env, { echo: settings.echo, signal });
       await runStep("seed", [cli.tsx, "server/scripts/seed-local-personas.ts"], env, { echo: settings.echo, signal });
       // Sistem yöneticisine ait departman alanları varsa her birine beş ünvanlı test kullanıcısı bağlar; alan yoksa atlar.
-      await runStep("departments", [cli.tsx, "server/scripts/seed-department-users.ts"], env, { echo: settings.echo, signal });
+      if (!settings.demoDatabaseUrl) await runStep("departments", [cli.tsx, "server/scripts/seed-department-users.ts"], env, { echo: settings.echo, signal });
       say(`Tek test yöneticisi (${settings.adminUsername}), yerel personalar ve departman kullanıcıları hazır`);
     }
     // Departman test kullanıcılarının kimlikleri giriş ekranındaki yerel test kutusunda listelenir (yalnız yerel yığın).

@@ -634,6 +634,21 @@ model Document {
   @@index([createdById, deletedAt])
 }
 
+// Durable generation reservation survives retries without a transaction spanning provider I/O.
+// Scalar references intentionally remain valid before the Document exists.
+model DocumentGenerationRequest {
+  id                String @id @db.Uuid
+  userId            String @db.Uuid
+  spaceId           String @db.Uuid
+  templateVersionId String @db.Uuid
+  fingerprint       String @db.Char(64)
+  metadata          Json
+  issued            Json
+  leaseToken        String @db.Uuid
+  leaseExpiresAt    DateTime
+  createdAt         DateTime @default(dbgenerated("timezone('utc'::text, now())"))
+}
+
 // Active duplicates use a partial unique index; removed links retain their history.
 model SavedDocumentView {
   id        String @id @default(uuid()) @db.Uuid

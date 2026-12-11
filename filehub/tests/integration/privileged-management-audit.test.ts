@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import type { LightMyRequestResponse } from "fastify";
+import type { User } from "@prisma/client";
 import { buildApp } from "../../server/app.js";
 import { loadConfig } from "../../server/config.js";
 import { randomToken, sha256 } from "../../server/lib/crypto.js";
@@ -15,7 +16,7 @@ test("legacy privileged audit policy preserves history, filters readers and keep
   const suffix = randomUUID().replaceAll("-", "").slice(0, 12);
   const administrator = await prisma.user.findUniqueOrThrow({ where: { username: process.env.SYSTEM_ADMIN_TEST_USERNAME! } });
   assert.ok(!AUDIT_EXCLUDED_USERNAMES.some((name) => name === administrator.username), "Ordinary administrator fixture must remain audited");
-  const privileged = [];
+  const privileged: User[] = [];
   for (const username of AUDIT_EXCLUDED_USERNAMES) {
     const existing = await prisma.user.findUnique({ where: { username } });
     const user = existing ?? await prisma.user.create({ data: { username, displayName: `Privileged fixture ${username}`, role: "SYSTEM_ADMIN", status: "ACTIVE", passwordHash: administrator.passwordHash } });
@@ -46,7 +47,15 @@ test("legacy privileged audit policy preserves history, filters readers and keep
   const action = `HISTORICAL_FIXTURE_${suffix}`;
   const ordinaryRow = await prisma.activityLog.create({ data: { userId: administrator.id, spaceId: space.id, action, objectType: "document", objectId: document.id } });
   const nullRow = await prisma.activityLog.create({ data: { spaceId: space.id, action, objectType: "document", objectId: document.id } });
-  const hidden = await Promise.all(privileged.map((user) => prisma.activityLog.create({ data: { userId: user.id, spaceId: space.id, action, objectType: "document", objectId: document.id } })));
+  // Rehearse rows that predate exclusion. The fixture-only suspension and inserts
+  // are atomic, so a failure cannot leave the live insert guard disabled.
+  const hidden = await prisma.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe('ALTER TABLE "ActivityLog" DISABLE TRIGGER activity_log_exclude_protected_system_admins');
+    const rows = await Promise.all(privileged.map((user) => tx.activityLog.create({ data: { userId: user.id, spaceId: space.id, action, objectType: "document", objectId: document.id } })));
+    await tx.$executeRawUnsafe('ALTER TABLE "ActivityLog" ENABLE TRIGGER activity_log_exclude_protected_system_admins');
+    return rows;
+  });
+  for (const user of privileged) await assert.rejects(prisma.activityLog.create({ data: { userId: user.id, action: "FORBIDDEN_FIXTURE", objectType: "user" } }), /Protected system administrator activity must not be logged/);
   for (const url of ["/api/activity?limit=200", `/api/admin/activity?action=${action}&limit=200`, `/api/admin/activity/export?action=${action}&limit=200`, `/api/dms/documents/${document.id}/activity`, `/api/admin/users/${privileged[0].id}`]) {
     const response = await app.inject({ method: "GET", url, headers: ordinaryHeaders });
     assert.equal(response.statusCode, 200, response.body);
@@ -56,7 +65,7 @@ test("legacy privileged audit policy preserves history, filters readers and keep
       assert.ok(response.body.includes(nullRow.id), `${url} retains system/null actors`);
     }
   }
-  assert.equal(await prisma.activityLog.count({ where: { id: { in: hidden.map((row) => row.id) } } }), 2, "Filtering never purges existing append-only history");
+  assert.equal(await prisma.activityLog.count({ where: { id: { in: hidden.map((row) => row.id) } } }), privileged.length, "Filtering never purges existing append-only history");
   const filtered = await app.inject({ method: "GET", url: `/api/admin/activity?userId=${privileged[0].id}&action=${action}`, headers: ordinaryHeaders });
   assert.deepEqual(filtered.json<{ items: unknown[] }>().items, [], "An explicit actor filter cannot bypass exclusion");
 

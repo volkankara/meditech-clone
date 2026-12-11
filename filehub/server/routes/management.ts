@@ -503,7 +503,7 @@ export async function managementRoutes(app: FastifyInstance, config: AppConfig, 
     return getEffectiveSystemSettings(config);
   });
 
-  app.get("/api/settings", { preHandler: [requireAuth] }, async () => getEffectiveSystemSettings(config));
+  app.get("/api/settings", { preHandler: [requireAuth] }, async () => ({ ...(await getEffectiveSystemSettings(config)), meditechPortalUrl: config.MEDITECH_PORTAL_URL }));
 
   app.post("/api/settings/sessions/revoke-others", { preHandler: [requireAuth, requireCsrf] }, async (request) => {
     const result = await prisma.session.updateMany({

@@ -1,6 +1,4 @@
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
-import { randomBytes } from "node:crypto";
-import path from "node:path";
+import { credentialsFile, loadCredentials, newPassword, saveCredentials } from "./local-credentials.js";
 import { ensureUnit } from "../access/units.js";
 import { loadConfig } from "../config.js";
 import { hashPassword } from "../lib/crypto.js";
@@ -18,7 +16,7 @@ import { ensurePersonalSpace } from "../services/intake.js";
 // Alan oluşturmaz; departman alanı yoksa uyarıp çıkar. Parolalar yalnız .local/department-user-credentials.json
 // dosyasında tutulur: mevcut hesabın parolasına dokunulmaz, dosyada kaydı yoksa yeni parola üretilip hesaba yazılır.
 
-const credentialsPath = path.resolve(".local/department-user-credentials.json");
+const credentialsPath = credentialsFile("department-user-credentials.json");
 
 const titles = [
   { key: "mudur", label: "Müdürü", spaceRole: "MANAGER", accessRole: "MUDUR" },
@@ -43,27 +41,6 @@ function slugify(value: string): string {
     .toLocaleLowerCase("en-US")
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
-}
-
-type Credentials = Record<string, string>;
-
-function newPassword(): string {
-  return `Fh!${randomBytes(15).toString("base64url")}9a`;
-}
-
-async function loadCredentials(): Promise<Credentials> {
-  try {
-    return JSON.parse(await readFile(credentialsPath, "utf8")) as Credentials;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    return {};
-  }
-}
-
-async function saveCredentials(credentials: Credentials): Promise<void> {
-  await mkdir(path.dirname(credentialsPath), { recursive: true });
-  await writeFile(credentialsPath, `${JSON.stringify(credentials, null, 2)}\n`, { mode: 0o600 });
-  await chmod(credentialsPath, 0o600);
 }
 
 async function departmentSpaces() {
@@ -98,7 +75,7 @@ async function main() {
     if (!roles.has(title.accessRole)) throw new Error(`"${title.accessRole}" rolü bulunamadı; migration'ların uygulandığından emin olun.`);
   }
 
-  const credentials = await loadCredentials();
+  const credentials = await loadCredentials(credentialsPath);
   const generated = new Set<string>();
   const nextcloud = new NextcloudClient(config);
   // Kişisel alan açılışı denetim izine yazılır; seed'in istek bağlamı sabittir (oturum yok).
@@ -169,7 +146,7 @@ async function main() {
     console.log(`${space.department}: ${usernames.join(", ")}`);
   }
 
-  await saveCredentials(credentials);
+  await saveCredentials(credentialsPath, credentials);
   console.log(`Departman kullanıcıları hazır: ${departments.length} departman, ${created} yeni, ${updated} güncellenen hesap (departman başına ${titles.length}); rol atamaları güncel. Kişisel alanlar: ${personalSpaces} yeni, ${personalSkipped} atlandı.`);
   console.log(`Kimlik bilgileri yalnız yerelde tutuluyor: ${credentialsPath}`);
 }

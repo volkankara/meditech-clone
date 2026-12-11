@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import path from 'node:path';
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -8,7 +9,7 @@ import { loadConfig } from "../../server/config.js";
 import { prisma } from "../../server/lib/prisma.js";
 import { NextcloudClient } from "../../server/nextcloud/client.js";
 
-const credentialsPath = new URL("../../.local/test-persona-credentials.json", import.meta.url);
+const credentialsPath = process.env.FILEHUB_LOCAL_HOME ? path.join(process.env.FILEHUB_LOCAL_HOME, "test-persona-credentials.json") : new URL("../../.local/test-persona-credentials.json", import.meta.url);
 
 type Session = { cookie: string; csrfToken: string };
 

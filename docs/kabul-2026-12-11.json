@@ -1,0 +1,416 @@
+{
+  "checkedAt": "2026-12-11T09:35:04.188Z",
+  "sources": {
+    "meditech": "84a76e3f286ab068420e04caa779ed738475f83a",
+    "filehub": "c8113d9b10a7e08bdfd48fb353f55fa67289ef27"
+  },
+  "unchangedTableCountsAfterRestart": {
+    "meditech": {
+      "employees": 24,
+      "departments": 6,
+      "workplaces": 2,
+      "documents": 8,
+      "attendances": 336,
+      "attendance_allocations": 416,
+      "employee_assignments": 1,
+      "hr_blacklist": 1,
+      "sgk_checks": 1,
+      "document_deliveries": 1,
+      "document_signatures": 1,
+      "safety_reports": 2,
+      "quality_actions": 2
+    },
+    "filehub": {
+      "User": 25,
+      "SharedSpace": 21,
+      "Document": 7,
+      "DocumentVersion": 7,
+      "DocumentComment": 1,
+      "DocumentRelation": 1,
+      "ReleaseReadReceipt": 2,
+      "ReleasePaperCopy": 1,
+      "DocumentTemplate": 1,
+      "RetentionPolicy": 1,
+      "InternalAuditPlan": 1,
+      "InternalAuditFinding": 1,
+      "QualityCase": 1,
+      "QualityAction": 1,
+      "CustomerComplaint": 1,
+      "QualityDevice": 1,
+      "QualityCalibration": 1,
+      "QualitySupplier": 1,
+      "SupplierAssessment": 1,
+      "AccessDelegation": 1,
+      "PublicShare": 1,
+      "ArchiveJob": 1
+    }
+  },
+  "screens": [
+    {
+      "name": "Portal · Örnek yönetici girişi",
+      "ok": true
+    },
+    {
+      "name": "Portal · Ana sayfa",
+      "ok": true
+    },
+    {
+      "name": "Portal · Onay merkezi",
+      "ok": true
+    },
+    {
+      "name": "Portal · Çalışan listesi",
+      "ok": true
+    },
+    {
+      "name": "Portal · İzin talepleri",
+      "ok": true
+    },
+    {
+      "name": "Portal · İşe giriş",
+      "ok": true
+    },
+    {
+      "name": "Portal · Departman ağacı",
+      "ok": true
+    },
+    {
+      "name": "Portal · Görevlendirmeler",
+      "ok": true
+    },
+    {
+      "name": "Portal · Puantaj",
+      "ok": true
+    },
+    {
+      "name": "Portal · Tevzi",
+      "ok": true
+    },
+    {
+      "name": "Portal · SGK kontrolü",
+      "ok": true
+    },
+    {
+      "name": "Portal · Kara liste",
+      "ok": true
+    },
+    {
+      "name": "Portal · Kurum belgeleri",
+      "ok": true
+    },
+    {
+      "name": "Portal · Dijital arşiv",
+      "ok": true
+    },
+    {
+      "name": "Portal · Çevrimiçi arşiv",
+      "ok": true
+    },
+    {
+      "name": "Portal · İmzalı belgeler",
+      "ok": true
+    },
+    {
+      "name": "Portal · Dijital imza",
+      "ok": true
+    },
+    {
+      "name": "Portal · Belge teslimi",
+      "ok": true
+    },
+    {
+      "name": "Portal · İşyeri yönetimi",
+      "ok": true
+    },
+    {
+      "name": "Portal · Ramak kala bildirimleri",
+      "ok": true
+    },
+    {
+      "name": "Portal · İSG düzeltici faaliyetleri",
+      "ok": true
+    },
+    {
+      "name": "Portal · FileHub geçişleri",
+      "ok": true
+    },
+    {
+      "name": "Portal · Kayıt ayrıntısı /personel",
+      "ok": true
+    },
+    {
+      "name": "Portal · Kayıt ayrıntısı /izinler",
+      "ok": true
+    },
+    {
+      "name": "Portal · Kayıt ayrıntısı /dokumanlar",
+      "ok": true
+    },
+    {
+      "name": "Portal · Kayıt ayrıntısı /dokumanlar/dijital-arsiv",
+      "ok": true
+    },
+    {
+      "name": "Portal · İşyeri kaydının ayrıntısı /isg",
+      "ok": true
+    },
+    {
+      "name": "Portal · İşyeri kaydının ayrıntısı /kalite",
+      "ok": true
+    },
+    {
+      "name": "Tek oturum · Belge Merkezi",
+      "ok": true
+    },
+    {
+      "name": "Tek oturum · Ortak Alanlar",
+      "ok": true
+    },
+    {
+      "name": "Tek oturum · Belge Kabul",
+      "ok": true
+    },
+    {
+      "name": "Tek oturum · Kalite Merkezi",
+      "ok": true
+    },
+    {
+      "name": "FileHub · DÖF ve denetim kaynağı",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Genel Bakış",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Ortak Alanlar",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Belge Merkezi",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Belge Kabul",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Kalite Merkezi",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Aktivite",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Arşivler",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Kullanıcılar",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Roller ve Yetkiler",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Sistem Durumu",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Ayarlar",
+      "ok": true
+    },
+    {
+      "name": "Kalite · Hat bakım iç denetimi",
+      "ok": true
+    },
+    {
+      "name": "Kalite · Saha raporu gecikti",
+      "ok": true
+    },
+    {
+      "name": "Kalite · Hat ölçüm saati",
+      "ok": true
+    },
+    {
+      "name": "Kalite · Örnek Ölçüm Ltd.",
+      "ok": true
+    },
+    {
+      "name": "FileHub · İnceleme ve onay kuyrukları ve üretilmiş şablon",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Yayımlanan belgenin dosyası, şablonu ve saklama politikası",
+      "ok": true
+    },
+    {
+      "name": "Ortak alan · Dosyalar",
+      "ok": true
+    },
+    {
+      "name": "Ortak alan · Belgeler",
+      "ok": true
+    },
+    {
+      "name": "Ortak alan · Üyeler ve İzinler",
+      "ok": true
+    },
+    {
+      "name": "Ortak alan · Etkinlik",
+      "ok": true
+    },
+    {
+      "name": "Ortak alan · Paylaşımlar",
+      "ok": true
+    },
+    {
+      "name": "Ortak alan · Alan Ayarları",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Meditech’e dönüş",
+      "ok": true
+    },
+    {
+      "name": "Tek oturum · tek kullanımlık giriş ve kurum doğrulaması",
+      "ok": true
+    },
+    {
+      "name": "Rol kapsamı · hr",
+      "ok": true
+    },
+    {
+      "name": "Rol kapsamı · editor",
+      "ok": true
+    },
+    {
+      "name": "Rol kapsamı · member",
+      "ok": true
+    },
+    {
+      "name": "Çalışan uygulaması · giriş, bildirim detayı ve yeni form",
+      "ok": true
+    }
+  ],
+  "regression": {
+    "portal": {
+      "tests": 17,
+      "pass": 17,
+      "fail": 0,
+      "skipped": 0
+    },
+    "filehubLinuxUnit": {
+      "tests": 191,
+      "pass": 191,
+      "fail": 0,
+      "skipped": 0
+    },
+    "filehubWindowsIntegration": {
+      "tests": 76,
+      "pass": 75,
+      "fail": 0,
+      "skipped": 1
+    },
+    "filehubAccountBinding": {
+      "tests": 1,
+      "pass": 1,
+      "fail": 0,
+      "skipped": 0
+    },
+    "filehubLinuxRecovery": {
+      "tests": 1,
+      "pass": 1,
+      "fail": 0,
+      "skipped": 0
+    },
+    "filehubLinuxLifecycle": {
+      "tests": 1,
+      "pass": 1,
+      "fail": 0,
+      "skipped": 0
+    },
+    "filehubProductionPortal": {
+      "tests": 2,
+      "pass": 2,
+      "fail": 0,
+      "skipped": 0
+    },
+    "filehubProductionBoundary": {
+      "tests": 5,
+      "pass": 5,
+      "fail": 0,
+      "skipped": 0
+    }
+  },
+  "browserShards": [
+    {
+      "shard": 1,
+      "passed": 8,
+      "skipped": 0
+    },
+    {
+      "shard": 2,
+      "passed": 6,
+      "skipped": 1
+    },
+    {
+      "shard": 3,
+      "passed": 4,
+      "skipped": 2
+    },
+    {
+      "shard": 4,
+      "passed": 11,
+      "skipped": 0
+    },
+    {
+      "shard": 5,
+      "passed": 3,
+      "skipped": 0
+    },
+    {
+      "shard": 6,
+      "passed": 8,
+      "skipped": 0
+    },
+    {
+      "shard": 7,
+      "passed": 6,
+      "skipped": 2
+    },
+    {
+      "shard": 8,
+      "passed": 5,
+      "skipped": 0
+    }
+  ],
+  "dependencies": {
+    "portal": {
+      "info": 0,
+      "low": 0,
+      "moderate": 0,
+      "high": 0,
+      "critical": 0,
+      "total": 0
+    },
+    "filehub": {
+      "info": 0,
+      "low": 0,
+      "moderate": 0,
+      "high": 0,
+      "critical": 0,
+      "total": 0
+    },
+    "mobile": {
+      "info": 0,
+      "low": 0,
+      "moderate": 0,
+      "high": 0,
+      "critical": 0,
+      "total": 0
+    }
+  }
+}

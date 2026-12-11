@@ -1,6 +1,15 @@
 # Buray Kurumsal Portal
 
-## `sila` dalında ne geliştiriyoruz?
+## Birleşik Meditech ve FileHub ortamı
+
+Güncel kurulum, kaynak karşılaştırması, veri sahipliği ve üretim ayarları [birleşim rehberindedir](docs/BIRLESIM.md). [Kabul raporu](docs/BIRLESIM-KABUL.md) ekran ve regresyon sonuçlarını içerir.
+
+```sh
+npm run demo:setup
+npm run demo
+```
+
+**Birleşik demo hazır** mesajından sonra [portalı](http://127.0.0.1:4360), [FileHub geçiş ekranını](http://127.0.0.1:4360/filehub) ve [çalışan uygulamasını](http://127.0.0.1:4360/calisan/) açın. Ayrı terminalde `npm run demo:check` örnek verilerle kabul kontrollerini çalıştırır. `npm run demo:stop` birleşik ortamı kapatır.
 
 ## FileHub Kalite Merkezi
 

@@ -4,6 +4,8 @@
     "slug": "buray-calisan",
     "version": "0.1.0",
     "scheme": "buraycalisan",
+    "experiments": { "baseUrl": "/calisan" },
+    "web": { "bundler": "metro" },
     "ios": { "bundleIdentifier": "com.buray.portal.calisan" },
     "android": { "package": "com.buray.portal.calisan" },
     "plugins": ["expo-secure-store"]

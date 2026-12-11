@@ -23,7 +23,7 @@ Erişim anlatımı şu ayrımları korur:
 - Nihai onay ilgili sürümü sabitler, belgeyi kendiliğinden bütün çalışanlara açmaz.
 - Bu sürüm fiziksel belge imhası yapmaz. AI ve Gmail ayrı, varsayılan kapalı seçeneklerdir. Canlıya geçiş ayrı yayın kabulüne bağlıdır.
 
-Yeni kaynak `build-ik-teknik-deck.mjs` dosyasıdır. Aşağıdaki yeniden üretim adımları aynı şekilde geçerlidir. Yeni builder için `FILEHUB_PRESENTATION_BUILD` özel build dizinini, `FILEHUB_PRESENTATION_SCREENS` ise güncel `assets/ik-teknik/` ekranlarını seçer. Önceki builder ve ekranlar önceki sunuma aittir.
+Yeni kaynak `build-ik-teknik-deck.mjs` dosyasıdır. Aşağıdaki yeniden üretim adımları aynı şekilde geçerlidir. Yeni builder için `FILEHUB_PRESENTATION_BUILD` özel build dizinini, `FILEHUB_PRESENTATION_SCREENS` isteğe bağlı olarak özel ekran görüntüsü dizinini seçer. Varsayılan görseller `../user-guide/assets/` dizinindeki kullanıcı kılavuzu ile ortaktır. Önceki builder ve ekranlar önceki sunuma aittir.
 
 ## Önceki sunum
 

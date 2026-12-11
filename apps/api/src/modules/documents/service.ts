@@ -101,16 +101,14 @@ export async function listDocuments(
     filter.categoryId ? eq(revisions.categoryId, filter.categoryId) : undefined,
   );
   const base = () => projection(db, user, filter.status === 'published').where(where);
-  const [rows, total] = await Promise.all([
-    base()
-      .orderBy(
-        desc(sql`coalesce(${revisions.decidedAt}, ${revisions.submittedAt}, ${revisions.createdAt})`),
-        desc(documents.id),
-      )
-      .limit(filter.size)
-      .offset(offset(filter)),
-    db.$count(base().as('visible_documents')),
-  ]);
+  const rows = await base()
+    .orderBy(
+      desc(sql`coalesce(${revisions.decidedAt}, ${revisions.submittedAt}, ${revisions.createdAt})`),
+      desc(documents.id),
+    )
+    .limit(filter.size)
+    .offset(offset(filter));
+  const total = await db.$count(base().as('visible_documents'));
   return {
     items: rows.map(({ ownerId: _owner, authorId: _author, submittedBy: _submit, ...row }) => row),
     total,

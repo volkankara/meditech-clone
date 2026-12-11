@@ -238,8 +238,9 @@ export async function runRealStorageAcceptance(args = process.argv.slice(2)): Pr
     assert.equal(schema[0]?.schema, options.schema, "Database search path must be the explicitly isolated schema");
     const tables = await prisma.$queryRaw<Array<{ table_name: string }>>`SELECT table_name FROM information_schema.tables WHERE table_schema = ${options.schema} AND table_type = 'BASE TABLE'`;
     assert.ok(tables.some((row) => row.table_name === "StorageReconciliationObservation") && tables.some((row) => row.table_name === "StorageCommitReceipt"), "Current migrations must be applied before acceptance");
-    // Fresh migrations seed only these catalog tables. No user, document, space or journal is adopted.
-    const migrationCatalogCounts = new Map<string, bigint>([["AccessRole", 4n], ["AccessRolePermission", 61n], ["WorkflowDefinition", 3n], ["WorkflowStep", 6n], ["DocumentTypeDefinition", 9n], ["DocumentTypeSchema", 9n], ["DocumentCodeDefinition", 1n], ["DocumentCodeSchema", 1n]]);
+    // Fresh migrations seed only these catalog tables, including the November form schemas.
+    // No user, document, space or journal is adopted.
+    const migrationCatalogCounts = new Map<string, bigint>([["AccessRole", 4n], ["AccessRolePermission", 61n], ["WorkflowDefinition", 3n], ["WorkflowStep", 6n], ["DocumentTypeDefinition", 12n], ["DocumentTypeSchema", 16n], ["DocumentCodeDefinition", 1n], ["DocumentCodeSchema", 1n]]);
     // All interpolated SQL identifiers originate in the catalog and are independently constrained.
     for (const { table_name: table } of tables) {
       if (table === "_prisma_migrations") continue;

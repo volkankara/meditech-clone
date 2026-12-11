@@ -5,6 +5,7 @@ export async function readPage<T>(
   rows: PromiseLike<T[]>,
   count: PromiseLike<number>,
 ): Promise<Page<T>> {
-  const [items, total] = await Promise.all([rows, count]);
+  const items = await rows;
+  const total = await count;
   return { items, total, page: filter.page, size: filter.size };
 }

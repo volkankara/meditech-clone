@@ -410,7 +410,7 @@ h('Gelişmiş filtreler')
 p('Gelişmiş filtrelerde belge sahibi, departman, firma, etiket, tarih ve gizlilik gibi mevcut alanları kullanabilirsiniz. Proje filtresi eski kayıtlarda tutulan proje bilgisini arayabilir; bu, yeni yükleme formunda Proje alanı bulunduğu anlamına gelmez. Filtreleri uygula ile sonuçları güncelleyin. Başlangıç ve bitiş tarihini karıştırmayın.')
 p('Dinamik alan filtresi için ilgili türü seçin. Filtre, belirtilen şemaya bağlı belgelerde tam değer eşleşmesi yapar. Eski bir şema sürümüne bağlı kayıt, yeni şema için girilen dinamik alan filtresine uymayabilir. Boş filtre alanı bütün kayıtlarda boş değer aramaz; filtreye katılmaz.')
 h('Envanteri indirme')
-p('Envanteri indir düğmesi yetkili belge bilgilerinin, sürüm kimliklerinin ve dosya özetlerinin JSON envanterini verir. Bu, bütün dosyaların PDF olarak toplu indirildiği veya tam yedek alındığı anlamına gelmez. Teknik bir envanter gerektiğinde kullanın; sıradan okuma için belge listesini ve İndir düğmesini tercih edin.')
+p('Envanteri indir düğmesi görebildiğiniz belgelerin listesini okunabilir bir PDF tablo olarak verir: belge no, başlık, tür, ortak alan, durum, gizlilik, tarihler ve güncel sürüm. Bu, belge dosyalarının toplu indirildiği veya tam yedek alındığı anlamına gelmez; tek bir belgenin dosyası için belge satırındaki İndir düğmesini kullanın.')
 note('İK örneği', '2026 eğitim kayıtlarını tür ve tarih aralığıyla arayın. Bir çalışanın adını içerikte ararken metin çıkarımının tamamlanmış olduğundan emin olun. OCR hatası varsa numara veya başlıkla ikinci bir arama yapın.')
 back()
 

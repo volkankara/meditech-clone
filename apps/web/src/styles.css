@@ -2,6 +2,10 @@
 @tailwind components;
 @tailwind utilities;
 
+.filehub-areas { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr)); gap:1rem; }
+.filehub-areas article { padding:1.3rem; display:grid; justify-items:start; align-content:start; gap:.65rem; }
+.filehub-areas h2 { font-size:1.1rem; margin:0; }
+.filehub-areas p { margin:0 0 .6rem; }
 :root {
   font-family: 'Inter Variable', Inter, system-ui, sans-serif;
   color: #1c2e35;

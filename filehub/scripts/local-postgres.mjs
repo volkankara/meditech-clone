@@ -1,4 +1,7 @@
-import { fork } from "node:child_process";
+import { fork, execFile } from "node:child_process";
+import { promisify } from 'node:util';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { stopOwnedProcess } from "./local-processes.mjs";
 
 /** Start the owned cluster in a separate process so dependency exit hooks cannot stop the parent early. */
@@ -11,7 +14,17 @@ export async function startLocalPostgres(settings, { signal } = {}) {
   child.stderr.on("data", (chunk) => { if (settings.echo) process.stderr.write(chunk); });
   let stopping;
   let postgresPid;
-  const stop = () => stopping ??= stopOwnedProcess(child, { group: true });
+  const stop = () => stopping ??= (async () => {
+    // taskkill alone can leave the Windows cluster in crash recovery on restart.
+    if (process.platform === "win32" && postgresPid) {
+      const pid = await readFile(path.join(settings.databaseDir, "postmaster.pid"), "utf8").catch(() => "");
+      if (Number(pid.split(/\r?\n/)[0]) === postgresPid) {
+        const { pg_ctl } = await import("@embedded-postgres/windows-" + process.arch);
+        await promisify(execFile)(pg_ctl, ["-D",settings.databaseDir,"-m","fast","-w","-t","30","stop"],{windowsHide:true});
+      }
+    }
+    await stopOwnedProcess(child, { group:true });
+  })();
   try {
     let clean = () => undefined;
     await new Promise((resolve, reject) => {

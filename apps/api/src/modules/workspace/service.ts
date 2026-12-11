@@ -58,27 +58,23 @@ export async function approvals(
     filter.kind ? eq(queue.kind, filter.kind) : undefined,
     searchFor(filter.q, queue.title, queue.person),
   );
-  const [items, total] = await Promise.all([
-    db
-      .select()
-      .from(queue)
-      .where(where)
-      .orderBy(desc(queue.createdAt), asc(queue.kind), desc(queue.id))
-      .limit(filter.size)
-      .offset(offset(filter)),
-    db.$count(queue, where),
-  ]);
+  const items = await db
+    .select()
+    .from(queue)
+    .where(where)
+    .orderBy(desc(queue.createdAt), asc(queue.kind), desc(queue.id))
+    .limit(filter.size)
+    .offset(offset(filter));
+  const total = await db.$count(queue, where);
   return { items, total, page: filter.page, size: filter.size };
 }
 export async function overviewData(db: Database, user: Actor): Promise<z.infer<typeof overview>> {
-  const [departments, pendingLeaves, onboarding, publishedDocuments, queue, docs] = await Promise.all([
-    departmentList(db),
-    db.$count(leaves, and(personalScope(user, leaves.employeeId), eq(leaves.status, 'pending'))),
-    listOnboardings(db, user, onboardingFilter.parse({ status: 'open', size: 1 })),
-    listDocuments(db, user, docFilter.parse({ status: 'published', size: 1 })),
-    approvals(db, user, approvalFilter.parse({ size: 4 })),
-    listDocuments(db, user, docFilter.parse({ size: 4 })),
-  ]);
+  const departments = await departmentList(db);
+  const pendingLeaves = await db.$count(leaves, and(personalScope(user, leaves.employeeId), eq(leaves.status, 'pending')));
+  const onboarding = await listOnboardings(db, user, onboardingFilter.parse({ status: 'open', size: 1 }));
+  const publishedDocuments = await listDocuments(db, user, docFilter.parse({ status: 'published', size: 1 }));
+  const queue = await approvals(db, user, approvalFilter.parse({ size: 4 }));
+  const docs = await listDocuments(db, user, docFilter.parse({ size: 4 }));
   return {
     activeEmployees: departments.reduce((n, dep) => n + dep.activeCount, 0),
     departments,

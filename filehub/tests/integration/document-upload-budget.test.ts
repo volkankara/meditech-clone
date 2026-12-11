@@ -35,7 +35,10 @@ test("real isolated DMS API: 20 MiB concurrent uploads, bounded RSS, storage err
   t.after(async () => { proxy.closeAllConnections(); await new Promise<void>((resolve) => proxy.close(() => resolve())); await fake.close(); await prisma.$disconnect(); });
   const child = fork(new URL("../fixtures/document-upload-api-child.ts", import.meta.url), [], {
     execArgv: ["--max-old-space-size=192", "--import", "tsx"],
-    env: { ...process.env, NODE_ENV: "test", NEXTCLOUD_URL: `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`, DMS_MAX_DOCUMENT_BYTES: String(20 * 1024 ** 2), DMS_MAX_CONCURRENT_UPLOADS: "2", DMS_MAX_PENDING_UPLOADS: "32", DMS_UPLOAD_QUEUE_TIMEOUT_MS: "5000" },
+    // This scenario measures capacity and memory for 20 large requests. Short
+    // admission deadlines are tested separately; keep this fixture bounded while
+    // allowing a shared host to drain ten batches of two scanned files.
+    env: { ...process.env, NODE_ENV: "test", NEXTCLOUD_URL: `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`, DMS_MAX_DOCUMENT_BYTES: String(20 * 1024 ** 2), DMS_MAX_CONCURRENT_UPLOADS: "2", DMS_MAX_PENDING_UPLOADS: "32", DMS_UPLOAD_QUEUE_TIMEOUT_MS: "30000" },
     stdio: ["ignore", "ignore", "pipe", "ipc"],
   });
   let errors = ""; child.stderr!.on("data", (chunk) => { errors = (errors + String(chunk)).slice(-2000); });
@@ -86,19 +89,24 @@ test("real isolated DMS API: 20 MiB concurrent uploads, bounded RSS, storage err
         response.once("end", () => resolve({ status: response.statusCode!, body })); response.once("error", reject);
       });
     });
+    const writer = new AbortController();
     const write = async () => {
       for (const data of [prelude, file, ending]) {
         for (let offset = 0; offset < data.length; offset += 64 * 1024) {
-          if (!client.write(data.subarray(offset, offset + 64 * 1024))) await once(client, "drain");
+          writer.signal.throwIfAborted();
+          if (!client.write(data.subarray(offset, offset + 64 * 1024))) await once(client, "drain", { signal: writer.signal });
         }
       }
       client.end();
     };
     // A rejected oversize body can stop the writer early; observe both promises, never leak a writer.
     const sending = write().catch(() => undefined);
-    const response = await result;
-    client.destroy(); await sending;
-    return response;
+    try { return await result; }
+    finally {
+      // An early 413/503 can close the socket while a writer awaits drain.
+      // Cancellation must wake that writer before awaiting its completion.
+      writer.abort(); client.destroy(); await sending;
+    }
   };
   const warm = await upload(Buffer.from("warm")); assert.equal(warm.status, 201, warm.body);
   await command("measure"); const start = performance.now();

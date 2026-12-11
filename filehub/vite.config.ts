@@ -90,6 +90,7 @@ export default defineConfig(async ({ command }) => {
   }) : undefined;
 
   return {
+    ...(command === 'serve' && process.env.FILEHUB_VITE_CACHE_DIR ? { cacheDir: process.env.FILEHUB_VITE_CACHE_DIR } : {}),
     server: {
       watch: {
         // Yerel yığın günlükleri, Playwright izleri ve Wrangler durumu proje ağacına yazılır; HMR ve sayfa

@@ -1,0 +1,17 @@
+node_modules
+.local
+.git
+.vinext
+.next
+.wrangler
+dist
+coverage
+test-results
+playwright-report
+*.log
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+artifacts
+docs/presentation/assets

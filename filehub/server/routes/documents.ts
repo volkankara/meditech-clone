@@ -4,7 +4,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { assigneeCandidates } from "../access/assignees.js";
 import { assignablePermissionKeys, confidentialityLabels, confidentialityLevels, confidentialityRank, isPermissionKey, type PermissionKey } from "../access/catalog.js";
-import { documentContext, loadDocumentAccess, type DocumentAccess } from "../access/guard.js";
+import { assertDocumentVersionAccess, documentContext, loadDocumentAccess, type DocumentAccess } from "../access/guard.js";
 import { canSee, findGrant } from "../access/policy.js";
 import { describeGrant, legacyGrants, loadSubject, subjectForSpace } from "../access/subject.js";
 import { applyWorkflowTransition, assignDocument, workflowView, type WorkflowTransitionAction } from "../access/workflow.js";
@@ -243,13 +243,13 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
       manifest = await prepareDocumentManifest(userId, controller.signal);
       request.auth = await resolveSession(request, config); await requireAuth(request);
       await manifest.validateVisibility();
-      await writeAudit(request, { action: "DOCUMENT_MANIFEST_EXPORTED", objectType: "document", objectName: "Belge envanteri JSON", metadata: { phase: "PREPARED", documents: manifest.documents, versions: manifest.versions, spaces: manifest.spaces, bytes: manifest.bytes, exportedAt: manifest.exportedAt } });
+      await writeAudit(request, { action: "DOCUMENT_MANIFEST_EXPORTED", objectType: "document", objectName: "Belge envanteri PDF", metadata: { phase: "PREPARED", format: "pdf", documents: manifest.documents, spaces: manifest.spaces, bytes: manifest.bytes, exportedAt: manifest.exportedAt } });
       if (controller.signal.aborted) throw new AppError(499, "DOCUMENT_EXPORT_CANCELLED", "Envanter isteği iptal edildi.");
       stream = manifest.stream();
       stream.once("close", () => { void release(); });
-      reply.header("Content-Type", "application/json; charset=utf-8");
+      reply.header("Content-Type", "application/pdf");
       reply.header("Content-Length", manifest.bytes);
-      reply.header("Content-Disposition", `attachment; filename="buray-belge-envanteri-${manifest.exportedAt.slice(0, 10)}.json"`);
+      reply.header("Content-Disposition", `attachment; filename="buray-belge-envanteri-${manifest.exportedAt.slice(0, 10)}.pdf"`);
       return reply.send(stream);
     } catch (error) { task.abort(); await release(); throw error; }
   });
@@ -318,7 +318,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     const access = await loadDocumentAccess(id, request.auth!.userId, undefined, request);
     const canHistory = access.permissions.includes("document.view_history");
     const [versions, decisions, intake, reviewCount, comments, grants, assignee, sod] = await Promise.all([
-      prisma.documentVersion.findMany({ where: { documentId: id }, orderBy: { sequence: "desc" }, include: { typeSchema: true, codeSchema: true, createdBy: { select: { id: true, displayName: true } } } }),
+      prisma.documentVersion.findMany({ where: { documentId: id, ...(!canHistory ? { id: access.document.currentVersionId ?? "00000000-0000-0000-0000-000000000000" } : {}) }, orderBy: { sequence: "desc" }, include: { typeSchema: true, codeSchema: true, createdBy: { select: { id: true, displayName: true } } } }),
       canHistory ? prisma.documentDecision.findMany({ where: { documentId: id }, orderBy: { createdAt: "desc" }, include: { actor: { select: { id: true, displayName: true } } } }) : Promise.resolve([]),
       prisma.intakeRecord.findUnique({ where: { documentId: id }, include: { targetSpace: { select: { id: true, name: true } } } }),
       prisma.contractReview.count({ where: { documentId: id } }),
@@ -373,6 +373,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     if (!versionId) return [];
     const record = await prisma.documentVersion.findFirst({ where: { id: versionId, documentId: id }, select: { id: true, malwareScan: true, scanEngine: true } });
     if (!record) throw notFound("Sürüm bulunamadı.");
+    assertDocumentVersionAccess(access, record.id, request);
     assertScannedVersion(record, config);
     return prisma.documentPage.findMany({ where: { versionId }, orderBy: { number: "asc" }, select: { number: true, text: true, confidence: true } });
   });
@@ -425,6 +426,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     const versionId = query.version ?? access.document.currentVersionId;
     const version = versionId ? await prisma.documentVersion.findFirst({ where: { id: versionId, documentId: id } }) : null;
     if (!version) throw notFound("Sürüm bulunamadı.");
+    assertDocumentVersionAccess(access, version.id, request);
     assertScannedVersion(version, config);
     await prisma.$transaction((tx) => assertNoActiveStorageOperation(tx, id));
     const response = await storage.get(requireMountPoint(access.space), version.storagePath);

@@ -1,10 +1,11 @@
 import { sql } from 'drizzle-orm';
-import { integer, pgTable, serial, uniqueIndex, varchar } from 'drizzle-orm/pg-core';
+import { integer, pgTable, serial, uniqueIndex, uuid, varchar } from 'drizzle-orm/pg-core';
 
 export const organizations = pgTable(
   'organizations',
   {
     id: serial().primaryKey(),
+    identityId: uuid('identity_id').defaultRandom().notNull().unique(),
     name: varchar({ length: 160 }).notNull(),
   },
   (t) => [uniqueIndex('organization_name_uq').on(sql`lower(${t.name})`)],

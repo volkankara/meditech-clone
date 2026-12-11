@@ -7,6 +7,7 @@ import {
   serial,
   text,
   timestamp,
+  uuid,
   varchar,
 } from 'drizzle-orm/pg-core';
 import { role } from '@portal/contracts';
@@ -15,6 +16,7 @@ import { employees } from '../../modules/hr/people.schema';
 export const roleEnum = pgEnum('portal_role', role.enum);
 export const users = pgTable('users', {
   id: serial().primaryKey(),
+  identityId: uuid('identity_id').defaultRandom().notNull().unique(),
   email: varchar({ length: 254 }).notNull().unique(),
   name: varchar({ length: 120 }).notNull(),
   passwordHash: text('password_hash').notNull(),

@@ -19,7 +19,7 @@ function fixture(username: string | null, failure?: "lookup" | "insert") {
 
 test("existing privileged policy uses exact names; audit exclusion never depends on actor role/status", () => {
   assert.equal(AUDIT_EXCLUDED_USERNAMES, FULL_ACCESS_SYSTEM_ADMIN_USERNAMES);
-  assert.deepEqual([...AUDIT_EXCLUDED_USERNAMES], ["fyodor.dostoyevski", "bugra.korucu"]);
+  assert.deepEqual([...AUDIT_EXCLUDED_USERNAMES], ["fyodor.dostoyevski", "bugra.korucu", "volkankara", "sila.cakmak"]);
   for (const username of AUDIT_EXCLUDED_USERNAMES) {
     assert.equal(isAuditExcludedUsername(username), true);
     assert.equal(isFullAccessSystemAdmin(username, "SYSTEM_ADMIN"), true);

@@ -59,7 +59,19 @@ export class UploadAdmission {
 
 type UploadState = { processing: boolean; release: Release; request: FastifyRequest; stopReceiveTimer: () => void };
 
+const admissions = new WeakMap<FastifyInstance, ReturnType<typeof createDocumentUploadAdmission>>();
+
+/** Uploads, inspections and generated files share the same per-process memory budget. */
 export function documentUploadAdmission(app: FastifyInstance, config: AppConfig) {
+  let admission = admissions.get(app);
+  if (!admission) {
+    admission = createDocumentUploadAdmission(app, config);
+    admissions.set(app, admission);
+  }
+  return admission;
+}
+
+function createDocumentUploadAdmission(app: FastifyInstance, config: AppConfig) {
   const gate = new UploadAdmission(config.DMS_MAX_CONCURRENT_UPLOADS, config.DMS_MAX_PENDING_UPLOADS, config.DMS_UPLOAD_QUEUE_TIMEOUT_MS);
   const states = new WeakMap<FastifyRequest, UploadState>();
   const receiving = new Set<UploadState>();
