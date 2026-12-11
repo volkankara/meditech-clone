@@ -7,6 +7,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { demoHome, demoPorts, requireAcceptanceProfile } from './config.mjs';
+import { approvalJourneys } from './approval-journeys.mjs';
 await requireAcceptanceProfile();
 const { chromium, expect } = createRequire(new URL('../../filehub/package.json', import.meta.url))(
   '@playwright/test',
@@ -90,7 +91,7 @@ async function ok(p, path, body, method) {
   assert(r.s < 300, path + ' ' + JSON.stringify(r));
   return r.d;
 }
-async function makeDoc(p, name) {
+async function makeDoc(p, name, targetSpace) {
   const state = await ok(
     p,
     '/api/filehub/dms/documents?q=' + encodeURIComponent('Hat ölçüm ve kalibrasyon kaydı'),
@@ -99,15 +100,30 @@ async function makeDoc(p, name) {
   assert(sample, 'Yerel Kalite belgesi gerekli');
   const detail = await ok(p, '/api/filehub/dms/documents/' + sample.id);
   return p.evaluate(
-    async ({ spaceId, name }) => {
+    async ({ spaceId, name, restricted, pdf }) => {
       const h = { 'content-type': 'application/json' },
         conn = await fetch('/api/filehub/connect', { method: 'POST', headers: h, body: '{}' }),
         { csrfToken } = await conn.json(),
         form = new FormData();
       form.set('spaceId', spaceId);
       form.set('uploadId', crypto.randomUUID());
-      form.set('metadata', JSON.stringify({ title: name, type: 'Diğer', project: 'Akış testi' }));
-      form.set('file', new File(['Örnek belge içeriği.'], name + '.txt', { type: 'text/plain' }));
+      form.set(
+        'metadata',
+        JSON.stringify({
+          title: name,
+          type: 'Diğer',
+          project: 'Akış testi',
+          ...(restricted ? { confidentiality: 'TOP_SECRET' } : {}),
+        }),
+      );
+      form.set(
+        'file',
+        pdf
+          ? new File([Uint8Array.from(atob(pdf), (c) => c.charCodeAt(0))], name + '.pdf', {
+              type: 'application/pdf',
+            })
+          : new File(['Örnek belge içeriği.'], name + '.txt', { type: 'text/plain' }),
+      );
       const r = await fetch('/api/filehub/dms/documents', {
         method: 'POST',
         headers: { 'x-csrf-token': csrfToken },
@@ -117,15 +133,24 @@ async function makeDoc(p, name) {
       if (!r.ok) throw Error('Belge örneği ' + r.status + ' ' + JSON.stringify(d));
       return { ...d, name };
     },
-    { spaceId: detail.space.id, name },
+    {
+      spaceId: targetSpace ?? detail.space.id,
+      name,
+      restricted: !!targetSpace,
+      pdf: targetSpace
+        ? (
+            await readFile(new URL('../../filehub/tests/fixtures/pilot-digital.pdf', import.meta.url))
+          ).toString('base64')
+        : null,
+    },
   );
 }
 async function openDoc(p, d) {
   await p.goto(origin + '/filehub/belgeler');
   await p.locator('.dms-doc-link').filter({ hasText: d.name }).first().click();
   const dialog = p.getByRole('dialog');
-  await dialog.getByRole('tab', { name: 'Okuma akışı' }).click();
-  const panel = dialog.getByRole('region', { name: 'Belgenin okuma akışı' });
+  await dialog.getByRole('tab', { name: 'Belge iş akışı' }).click();
+  const panel = dialog.getByRole('region', { name: 'Belgenin iş akışı' });
   await expect(panel).toBeVisible();
   return panel;
 }
@@ -380,7 +405,7 @@ try {
     await expect(btn(panel, 'İptali onayla')).toBeDisabled();
     await panel.getByLabel('İptal gerekçesi').fill('Kabul testi tamamlandı');
     await btn(panel, 'İptali onayla').click();
-    await expect(panel.getByText('İptal edilen atamalar (1)')).toBeVisible();
+    await expect(panel.getByText('Durdurulan atamalar (1)')).toBeVisible();
     assert.equal(
       (
         await req(admin, flowPath(doc2) + '/assign', {
@@ -485,8 +510,8 @@ try {
     assert.equal(current.run, null);
     assert.equal(current.current, true);
     const panel = await openDoc(admin, doc2);
-    await expect(panel.getByRole('heading', { name: 'Okuma akışı · Sürüm 2' })).toBeVisible();
-    await expect(panel.getByText('Bu belge sürümüne okuma akışı atanmamış.')).toBeVisible();
+    await expect(panel.getByRole('heading', { name: 'Belge iş akışı · Sürüm 2' })).toBeVisible();
+    await expect(panel.getByText('Bu belge sürümüne iş akışı atanmamış.')).toBeVisible();
   });
   await check('Yayımlanmış belgeye atama onay durumunu ve dağıtılan sürümü korur', async () => {
     const name = 'Hat ölçüm ve kalibrasyon kaydı';
@@ -519,6 +544,26 @@ try {
         reason: 'Yerel kabul testi sona erdi.',
       });
     }
+  });
+  await approvalJourneys({
+    admin,
+    hr,
+    member,
+    editor,
+    base,
+    apiBase,
+    btn,
+    check,
+    ok,
+    req,
+    makeDoc,
+    openDoc,
+    flowPath,
+    tag,
+    origin,
+    folder,
+    expect,
+    assert,
   });
   assert.deepEqual(errors, []);
   console.log('Tüm akış senaryoları geçti:', passed.length);

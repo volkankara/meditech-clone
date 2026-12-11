@@ -719,6 +719,7 @@ model DocumentRelation {
 
 model DocumentVersion {
   readingFlows ReadingFlowRun[]
+  readingFlowRevisions ReadingFlowRevision[]
   complaintEvidence ComplaintEvent[]
   auditFindingPhotos AuditFindingPhoto[]
   id              String             @id @default(uuid()) @db.Uuid
@@ -1638,7 +1639,7 @@ model DocumentAccessGrant {
   @@index([userId, revokedAt])
 }
 
-// Ordered acknowledgements are independent of approval workflows and never grant document access.
+// The active approval step can grant temporary, document-scoped access.
 model ReadingFlowRun {
   id String @id @default(uuid()) @db.Uuid
   versionId String @db.Uuid
@@ -1648,6 +1649,8 @@ model ReadingFlowRun {
   name String @db.VarChar(120)
   status String @db.VarChar(12)
   position Int @default(1)
+  grantsAccess Boolean @default(false)
+  clearance Int @default(2)
   assignedById String @db.Uuid
   assignedAt DateTime @default(now())
   endedAt DateTime?
@@ -1657,6 +1660,7 @@ model ReadingFlowRun {
   assignedBy User @relation("ReadingFlowCreator",fields:[assignedById],references:[id],onDelete:Restrict)
   cancelledBy User? @relation("ReadingFlowCanceller",fields:[cancelledById],references:[id],onDelete:SetNull)
   steps ReadingFlowStep[]
+  revisions ReadingFlowRevision[]
   @@index([versionId,assignedAt])
 }
 model ReadingFlowStep {
@@ -1664,11 +1668,23 @@ model ReadingFlowStep {
   position Int
   key String @db.VarChar(170)
   label String @db.VarChar(200)
+  mode String @default("ACK") @db.VarChar(8)
+  decision String? @db.VarChar(12)
+  decidedSequence Int?
   acknowledgedAt DateTime?
   readerId String? @db.Uuid
   reader User? @relation("ReadingFlowReader",fields:[readerId],references:[id],onDelete:SetNull)
   run ReadingFlowRun @relation(fields:[runId],references:[id],onDelete:Cascade)
   @@id([runId,position])
+}
+
+model ReadingFlowRevision {
+  runId String @db.Uuid
+  versionId String @db.Uuid
+  run ReadingFlowRun @relation(fields:[runId],references:[id],onDelete:Cascade)
+  version DocumentVersion @relation(fields:[versionId],references:[id],onDelete:Cascade)
+  @@id([runId,versionId])
+  @@index([versionId])
 }
 
 model WorkflowDefinition {

@@ -62,9 +62,10 @@ async function save(db: Database, a: Actor, templateId: number | null, body: unk
         sql`insert into flow_publications(template_id,version,name,published_by) values(${record.id},${record.version},${input.name},${a.id})`,
       );
       await tx.execute(
-        sql`insert into flow_steps(template_id,version,position,target_key,label) values ${sql.join(
+        sql`insert into flow_steps(template_id,version,position,target_key,label,mode) values ${sql.join(
           order.map(
-            (n, i) => sql`(${record.id},${record.version},${i + 1},${n.key},${targets.get(n.key)!.label})`,
+            (n, i) =>
+              sql`(${record.id},${record.version},${i + 1},${n.key},${targets.get(n.key)!.label},${n.mode ?? 'ACK'})`,
           ),
           sql`,`,
         )}`,

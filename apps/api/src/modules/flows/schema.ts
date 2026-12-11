@@ -97,6 +97,7 @@ export const flowSteps = pgTable(
     version: integer().notNull(),
     position: integer().notNull(),
     targetKey: varchar('target_key', { length: 170 }).notNull(),
+    mode: varchar({ length: 8 }).notNull().default('ACK'),
     label: varchar({ length: 200 }).notNull(),
   },
   (t) => [primaryKey({ columns: [t.organizationId, t.templateId, t.version, t.position] })],

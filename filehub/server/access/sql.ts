@@ -1,6 +1,7 @@
 // SQL projection of the existing Subject/catalogue policy, not a second role/permission store.
 // Aliases d (Document), s (SharedSpace), m (this user's SpaceMember) are fixed internal identifiers.
 import { Prisma } from "@prisma/client";
+import { flowPermissionSql } from "./flow-access.js";
 import { confidentialityRank, confidentialPermissionThreshold, documentActions, legacyPermissionMap, type DocumentAction, type PermissionKey } from "./catalog.js";
 import { holdBlockedActions, readOnlyActions, type GrantScope } from "./policy.js";
 import { unitPath, type SubjectDetails } from "./subject.js";
@@ -47,7 +48,7 @@ export function documentPermissionSql(subject: SubjectDetails, permission: Permi
   const granted = permission === "document.view" ? Prisma.sql`TRUE` : permission === "document.view_confidential"
     ? Prisma.sql`(dg."clearance" >= 4 OR dg."permissions" @> ${JSON.stringify([permission])}::jsonb)`
     : Prisma.sql`dg."permissions" @> ${JSON.stringify([permission])}::jsonb`;
-  return Prisma.sql`(NOT ${deny} AND ${or([...grants, legacyPermission(permission, subject.userId), documentGrant(subject.userId, now, granted)])})`;
+  return Prisma.sql`(NOT ${deny} AND ${or([...grants, legacyPermission(permission, subject.userId), documentGrant(subject.userId, now, granted), flowPermissionSql(subject.flowMember,permission)])})`;
 }
 /** Join only this user's membership; no candidate document universe or record ceiling is materialized in Node. */
 export function documentAccessFrom(userId: string): Prisma.Sql {
@@ -63,6 +64,7 @@ export function documentVisibilitySql(subject: SubjectDetails, now = new Date())
     ...subject.grants.filter((entry) => entry.permission === "document.view").map((entry) => Prisma.sql`(${covers(entry, subject)} AND ${entry.clearance} >= ${level})`),
     Prisma.sql`(${legacyPermission("document.view", subject.userId)} AND ${legacyClearance} >= ${level})`,
     documentGrant(subject.userId, now, Prisma.sql`dg."clearance" >= ${level}`),
+    flowPermissionSql(subject.flowMember,"document.view",level),
   ]);
   return Prisma.sql`(d."deletedAt" IS NULL AND s."deletedAt" IS NULL AND s."provisioningStatus" = 'ACTIVE'
     AND ${documentPermissionSql(subject, "document.view", now)}

@@ -3,6 +3,7 @@
 // iptal edilmiş veya henüz başlamamış kayıtlar dikkate alınmaz; vekalet süresi bitince yetki kendiliğinden düşer.
 import type { AccessEffect, AccessScope, Prisma, SharedSpace, SpaceVisibility, UserRole } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
+import { documentFlowGrant, flowGrants, workflowMember, type FlowMember, type ActiveGrant } from "./flow-access.js";
 import { effectivePermissions } from "../services/access.js";
 import { isPermissionKey, legacyClearance, legacyPermissionMap, type PermissionKey, type Scope } from "./catalog.js";
 import type { Denial, Grant, Subject } from "./policy.js";
@@ -91,6 +92,8 @@ export type SubjectRole = {
 };
 
 export type SubjectDetails = Subject & {
+  flowMember?: FlowMember;
+  flowGrant?: ActiveGrant;
   roles: SubjectRole[];
   /** Rol atamasıyla erişilen birimler; null girdisi kurum geneli atamayı gösterir. */
   unitIds: Array<string | null>;
@@ -117,7 +120,11 @@ export async function loadSubject(userId: string, options: SubjectOptions = {}, 
       : Promise.resolve([]),
     loadUnits(db),
   ]);
-  return assembleSubject(userId, { role: user?.role ?? null, assignments, overrides, delegations, documentGrants, units }, options.spaces);
+  const subject=assembleSubject(userId, { role: user?.role ?? null, assignments, overrides, delegations, documentGrants, units }, options.spaces);
+  subject.flowMember=await workflowMember(userId,db);
+  if(options.documentId){subject.flowGrant=await documentFlowGrant(db,subject.flowMember,options.documentId);
+    if(subject.flowGrant)subject.grants.push(...flowGrants(subject.flowGrant,options.documentId));}
+  return subject;
 }
 
 type RoleRow = { key: string; name: string; clearance: number; permissions: Array<{ permission: string; scope: AccessScope }> };

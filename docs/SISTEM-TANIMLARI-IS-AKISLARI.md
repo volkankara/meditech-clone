@@ -1,18 +1,26 @@
-# Sistem Tanımları ve belge okuma akışları
+# Sistem Tanımları ve departmanlar arası belge onayı
 
-Bir belgenin hangi sırayla okunacağını kurum yöneticisi veya yetkilendirdiği kişi tasarlar. Örneğin önce İnsan Kaynakları adına bir kişi, sonra Genel Müdür adına bir kişi **Okudum** diyebilir. FileHub her adımda kimden, ne zaman teyit alındığını saklar. Belge onayı, e-imza ve erişim izinleri mevcut kurallarına göre çalışmaya devam eder.
+Bir belgenin hangi sırayla görüntüleneceğini, düzenleneceğini ve onaylanacağını kurum yöneticisi veya yetkilendirdiği kişi tasarlar. Yerel örnekte İK belgeyi görüntüleyip onaylar. Ardından Operasyon belgeyi düzenler, yeni sürümü kaydeder ve onaylar. FileHub her kararda kişiyi, zamanı ve karar verilen belge sürümünü kaydeder. Belgenin resmî yayını ve e-imza ayrı süreçlerdir.
 
-[Tasarım ekranı](kullanici-kabulu/is-akislari/tasarim.png) · [FileHub’da belgeye atanan sıra](kullanici-kabulu/is-akislari/belge-atamasi.png) · [Telefonda belge akışı](kullanici-kabulu/is-akislari/mobil.png) · [12 yerel kabul senaryosunun sonucu](kullanici-kabulu/is-akislari/sonuc.json)
+[Departman kartları ve izinleri](kullanici-kabulu/is-akislari/departman-onay-tasarimi.png) · [Telefonda düzenleme sonrası onay](kullanici-kabulu/is-akislari/departman-sirasi.png) · [Okuma teyidi tasarımı](kullanici-kabulu/is-akislari/tasarim.png) · [Yerel kabul sonuçları](kullanici-kabulu/is-akislari/sonuc.json)
 
 ## Yerelde deneyin
 
 1. Birleşik demoyu `npm run demo` ile başlatın. [İş Akışları](http://127.0.0.1:4360/sistem-tanimlari/is-akislari) ekranı portalın **Sistem Tanımları** menüsündedir. Yönetici hesabıyla **Tasarım yetkileri** bölümünden bir kurum üyesine yetki verin. O kişi tekrar girdiğinde tasarım ekranını açabilir. Yetkiyi aynı bölümden geri alabilirsiniz.
 2. Yetkili kullanıcı **Yeni şablon** düğmesine basıp bir ad girer. **Organizasyon** listesinden İK kartını şemaya, sonra Genel Müdür kartını onun altına sürükler. İK kartının alt bağlantı noktasını Genel Müdür kartının üst bağlantı noktasına bırakır. Klavyeyle de kartı, ardından ilk kartın çıkışını ve sonraki kartın girişini seçebilir. **Sırayı dene** işlem sırasını kayıtlara dokunmadan gösterir.
 3. **Taslağı kaydet** ile ara verin veya **Yayımla** ile şablonu kullanıma açın. Yerel demo, **Sıralı okuma teyidi** şablonunu İK ve Genel Müdür adımlarıyla hazır getirir. Kendi kurumunuzda Genel Müdür gibi bir rolün üyelerini yönetici **Özel roller** bölümünden seçer.
-4. [FileHub Belge Merkezi](http://127.0.0.1:4360/filehub/belgeler) içinde bir belgeyi açın. **Okuma akışı** sekmesinde yayımlanmış bir şablon seçip **Akışı belgeye ata** düğmesine basın. Belgeyi görebilen ve atama yetkisi bulunan bir hesap gerekir. Bir adım için uygun okuyucu yoksa hiçbir atama oluşturulmaz.
+4. [FileHub Belge Merkezi](http://127.0.0.1:4360/filehub/belgeler) içinde bir belgeyi açın. **Belge iş akışı** sekmesinde yayımlanmış bir şablon seçip **Akışı belgeye ata** düğmesine basın. Belgeyi görebilen ve atama yetkisi bulunan bir hesap gerekir. Bir adım için uygun okuyucu yoksa hiçbir atama oluşturulmaz.
 5. İK hesabıyla belgede **Okudum** düğmesine basın. Genel Müdür hesabı aynı belgeyi açtığında veya **Yenile** dediğinde ikinci adımı tamamlayabilir. Yerel örnekte İK üyesi Ece Arslan, Genel Müdür rolündeki kişi Deniz Aydın’dır. Normal çalışanda düğme yalnızca sıra üyesi olduğu bir role geldiğinde görünür.
 
 ## Kurallar ve kayıtlar
+
+### A departmanı görüntülesin, B departmanı düzenlesin
+
+1. [İş Akışları](http://127.0.0.1:4360/sistem-tanimlari/is-akislari) ekranında iki departman kartı ekleyip A’nın çıkışını B’nin girişine bağlayın. A’yı seçip **Seçili kartın işlemi** alanında **Görüntüle ve onayla**, B’de **Düzenle ve onayla** seçin. Her kart bağımsızdır. B yalnız görüntüleyecekse B’ye de ilk seçeneği verin. Yerel demoda **Departmanlar arası belge onayı** şablonu hazırdır.
+2. Şablonu yayımlayın. [FileHub Belge Merkezi](http://127.0.0.1:4360/filehub/belgeler) içinde yerel örnek **Vardiya kontrol formu** belgesini açın. **Belge iş akışı** sekmesinde **Departmanlar arası belge onayı** şablonunu seçip **Akışı belgeye ata** düğmesine basın. Geçici erişim verebilmek için belge üzerinde hem atama hem erişim yönetimi yetkisi gerekir. Bir düzenleme adımı varsa atayan kişinin de bu belgeyi düzenleyebilmesi gerekir. Kilitli, yayımlanmış kontrollü belgede önce normal FileHub revizyonunu başlatın.
+3. A’nın üyeleri belgeyi kendi belge listelerinde görür. İçeriği önizleyebilir, **Adımı onayla** veya gerekçe girerek **Adımı reddet** diyebilir. Salt görüntüleme adımı ayrıca dosya indirme, paylaşma, eski sürümleri görme veya düzenleme izni vermez.
+4. A onayladığı anda A’nın **bu akıştan gelen** erişimi kapanır, B’ninki açılır. B yeni dosya sürümü yükleyebilir veya belge bilgilerini güncelleyebilir. Akış aynı adımda kalır. B onay verdiğinde karar güncel sürüme yazılır. Önceki kararlar kendi sürümlerini korur. Son adımda geçici erişim biter.
+5. Ret sonraki adıma geçişi durdurur. Ret gerekçesi ve kararı veren kişi geçmişte kalır. Yetkili kişi yeniden atama yapabilir. Rol üyeliği değişince yeni istekte güncel üyelik kullanılır. Belge sahibinin ve önceden bağımsız erişimi olan kullanıcıların kalıcı izinleri korunur. Erişim veren bir akış etkinken içerik değişikliği yalnız sıradaki düzenleme adımında yapılabilir.
 
 | Durum | Davranış |
 | --- | --- |
@@ -21,7 +29,7 @@ Bir belgenin hangi sırayla okunacağını kurum yöneticisi veya yetkilendirdi�
 | Taslak veya geçersiz sıra | Taslakta bağlantısız kartlar bulunabilir. Yayımlama için 1–64 kart tek bir sırada bağlanmalıdır. Döngü, kendine bağlantı ve çatallanmalar kabul edilmez. |
 | Yetki veya üyelik sonradan değişir | Tasarım yetkisi belgeyi görme, atama veya başkası adına okuma yetkisi vermez. Teyit sırasında güncel üyelik ve belge erişimi yeniden kontrol edilir. Uygun okuyucu kalmazsa yönetici rol üyeliğini düzeltebilir veya belge sorumlusu atamayı gerekçeyle iptal edebilir. |
 | Şablon değişir veya arşivlenir | Her yayın ayrı sürümdür. Belgeye atama sırasında adlar ve sıra saklanır. Arşivleme yeni atamaları kapatır. Mevcut atamalar ve geçmiş teyitler korunur. |
-| Belge sürümü değişir | Eski sürümün ataması ve teyitleri geçmiş iznine sahip kullanıcılarca okunabilir. Yeni belge sürümü için ayrı atama gerekir. |
+| Belge sürümü değişir | Salt okuma teyidinde yeni sürüm için ayrı atama gerekir. Bir düzenleme ve onay adımında kaydedilen yeni sürüm, aynı akışta sonraki karara taşınır. Geçmişi görme izni olanlar önceki sürümlerin kararlarını inceleyebilir. |
 | İptal, tekrar veya çakışma | Bir belge sürümünde aynı anda bir geçerli atama bulunabilir. İptal gerekçesi geçmişte saklanır. İptalden sonra yeniden atama yapılabilir. İki tasarımcı aynı şablonu düzenlerse eski revizyondan gelen kayıt reddedilir. |
 
 ## ERP departman dizini
@@ -37,3 +45,5 @@ Portal, şablonları, yayımlanmış sürümleri, kart sırasını, kurum roller
 Temel kontroller için depo kökünde `npm test` çalıştırın. Gerçek tarayıcı kabulü için örnek verileriyle **ayrı bir yerel profil** açın. PowerShell’de örneğin `$env:MEDITECH_DEMO_PROFILE='akis-kabul'` belirleyip `npm run demo` çalıştırın. Aynı profil ve portlarla ikinci terminalde `npm run demo:check:flows` komutunu verin. İkinci bir demo eşzamanlı çalışıyorsa iki terminalde de `DEMO_PORTAL_PORT`, `DEMO_FILEHUB_PORT`, `DEMO_API_PORT`, `DEMO_PORTAL_PG_PORT` ve `DEMO_STORAGE_PORT` için boş portlar seçin. Senaryo raporu ve ekran görüntüleri profilin `.local/birlesik-demo-<profil>/akis-kabulu/` klasörüne yazılır. Test belgeleri ve roller yalnız seçili test ortamında oluşturulur.
 
 ERP eşleme ve kesinti senaryosunu da tekrarlamak için [kabul iş akışındaki](../.github/workflows/birlesik-kabul.yml) yerel ERP değişkenlerini aynı değerlerle iki terminalde de ayarlayın. Test bu modda yalnızca kendi açtığı yerel HTTP servisini kullanır. Canlı ERP’ye erişim bilgisi gerekmez.
+
+11 Aralık 2026 yerel kabulünde 69 ekran kontrolü, 110 kullanıcı senaryosu ve [18 iş akışı senaryosu](kullanici-kabulu/is-akislari/sonuc.json) geçti. Özel belge testinde İK ilk sürümü görüntüleyip onayladı. Operasyon ikinci sürümü yükledi ve onayladı. Operasyon’a yalnız görüntüleme verilen ikinci örnekte düzenleme kapalı kaldı ve gerekçeli ret birinci sürüme kaydedildi. Ret, iptal ve rol üyeliğinin kaldırılmasında dosyaya geçici erişimin kapanması da kontrol edildi.

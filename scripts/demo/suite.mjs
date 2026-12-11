@@ -9,6 +9,11 @@ const root=fileURLToPath(new URL('../../',import.meta.url));
 process.chdir(root);
 const home=demoHome(), fhHome=path.join(home,'filehub');
 Object.assign(process.env, { NODE_ENV:'development', PORTAL_DATA_DIR:path.join(home,'portal'), FILEHUB_LOCAL_HOME:fhHome });
+// Each demo profile owns its development server cache and Vite process lock.
+process.env.FILEHUB_VITE_CACHE_DIR ??= path.join(fhHome, 'vite-cache');
+// Vinext also maintains one lock for the entire checkout. Named profiles have separate
+// databases, cache locks and port checks, so they can run alongside the ordinary demo.
+if (process.env.MEDITECH_DEMO_PROFILE) process.env.VINEXT_NO_DEV_LOCK = '1';
 const {activePort,registerRun,stopLocal}=await import('../local-control.ts');
 if (process.argv.includes('--stop')) { await stopLocal(); process.exit(0); }
 const running=await activePort();

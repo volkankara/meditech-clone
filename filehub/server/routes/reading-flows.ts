@@ -7,6 +7,7 @@ import { AppError, conflict, forbidden, notFound } from '../lib/errors.js';
 import { requireAuth, requireCsrf } from '../services/auth.js';
 import { loadDocumentAccess, type DocumentAccess } from '../access/guard.js';
 import { assigneeCandidates } from '../access/assignees.js';
+import { confidentialityRank } from '../access/catalog.js';
 import { auditEntry, createActivityAudit } from '../services/audit.js';
 import { portalReadingDirectory } from '../services/reading-directory.js';
 
@@ -81,13 +82,17 @@ export async function readingFlowRoutes(app: FastifyInstance, config: AppConfig)
       select: { erpTenantId: true, erpUserId: true },
     });
     if (!identity.erpTenantId || !identity.erpUserId) throw forbidden('Bu ekran için portal hesabı gerekli.');
-    const where = { versionId, tenantId: identity.erpTenantId };
+    const where = {
+      tenantId: identity.erpTenantId,
+      ...(current ? { versionId } : { OR: [{ versionId }, { revisions: { some: { versionId } } }] }),
+    };
     const run = await prisma.readingFlowRun.findFirst({
-      where: { ...where, status: { not: 'CANCELLED' } },
+      where: { ...where, status: { in: ['ACTIVE', 'COMPLETED'] } },
+      orderBy: { assignedAt: 'desc' },
       include: fields,
     });
     const past = await prisma.readingFlowRun.findMany({
-      where: { ...where, status: 'CANCELLED' },
+      where: { ...where, status: { in: ['CANCELLED', 'REJECTED'] } },
       orderBy: { assignedAt: 'desc' },
       take: 20,
       include: fields,
@@ -110,8 +115,23 @@ export async function readingFlowRoutes(app: FastifyInstance, config: AppConfig)
       editable,
       canAssign: !!data && manager && !run,
       canCancel: !!data && manager && run?.status === 'ACTIVE',
-      canAck: !!data && editable && run?.status === 'ACTIVE' && !!step && data.keys.includes(step.key),
-      templates: data?.templates ?? [],
+      canAck:
+        !!data &&
+        editable &&
+        run?.status === 'ACTIVE' &&
+        !!step &&
+        step.mode === 'ACK' &&
+        data.keys.includes(step.key),
+      canDecide:
+        !!data &&
+        editable &&
+        run?.status === 'ACTIVE' &&
+        !!step &&
+        step.mode !== 'ACK' &&
+        data.keys.includes(step.key),
+      templates: (data?.templates ?? []).filter(
+        (t) => !t.grantsAccess || a.permissions.includes('document.manage_access'),
+      ),
       warning,
     };
   });
@@ -128,11 +148,19 @@ export async function readingFlowRoutes(app: FastifyInstance, config: AppConfig)
     const tpl = ctx.template;
     if (!tpl || tpl.id !== input.template || tpl.version !== input.version)
       throw conflict('READING_TEMPLATE_CHANGED', 'Şablon güncel değil.');
+    const grantsAccess = tpl.steps.some((s) => s.mode !== 'ACK');
     const result = await locked(id, input.versionId, req, async (tx, a) => {
       if (!assigns(a)) throw forbidden('Bu belge için atama yetkisi gerekiyor.');
+      if (grantsAccess && !a.permissions.includes('document.manage_access'))
+        throw forbidden('Geçici belge erişimi veren şablonlar için erişim yönetimi yetkisi gerekiyor.');
+      if (tpl.steps.some((s) => s.mode === 'EDIT') && !a.actions.includes('edit'))
+        throw conflict(
+          'FLOW_EDIT_UNAVAILABLE',
+          'Belge düzenlemeye açık olmalıdır. Yayımlanmış kontrollü belgede önce revizyon başlatın.',
+        );
       if (
         await tx.readingFlowRun.findFirst({
-          where: { versionId: input.versionId, status: { not: 'CANCELLED' } },
+          where: { versionId: input.versionId, status: { in: ['ACTIVE', 'COMPLETED'] } },
         })
       )
         throw conflict('READING_ALREADY_ASSIGNED', 'Bu sürüme zaten bir akış atanmış.');
@@ -151,7 +179,7 @@ export async function readingFlowRoutes(app: FastifyInstance, config: AppConfig)
       const visible = new Set(candidates.map((c) => c.id));
       const eligible = new Set(users.filter((u) => visible.has(u.id)).map((u) => u.erpUserId));
       for (const step of tpl.steps)
-        if (!step.users.some((user) => eligible.has(user)))
+        if (step.mode === 'ACK' ? !step.users.some((user) => eligible.has(user)) : !step.users.length)
           throw new AppError(
             422,
             'READING_NO_RECIPIENT',
@@ -166,7 +194,12 @@ export async function readingFlowRoutes(app: FastifyInstance, config: AppConfig)
           name: tpl.name,
           status: 'ACTIVE',
           assignedById: uid,
-          steps: { create: tpl.steps.map((s, i) => ({ position: i + 1, key: s.key, label: s.label })) },
+          grantsAccess,
+          clearance: confidentialityRank[a.document.confidentiality],
+          ...(grantsAccess ? { revisions: { create: { versionId: input.versionId } } } : {}),
+          steps: {
+            create: tpl.steps.map((s, i) => ({ position: i + 1, key: s.key, label: s.label, mode: s.mode })),
+          },
         },
       });
       await record(tx, req, a, 'READING_FLOW_ASSIGNED', {
@@ -179,27 +212,41 @@ export async function readingFlowRoutes(app: FastifyInstance, config: AppConfig)
     });
     return reply.code(201).send(result);
   });
-  for (const action of ['ack', 'cancel'] as const)
+  for (const action of ['ack', 'approve', 'reject', 'cancel'] as const)
     app.post(path + '/' + action, mutate, async (req) => {
       const { id } = params.parse(req.params),
         uid = req.auth!.userId;
       const input =
-        action === 'cancel'
+        action === 'cancel' || action === 'reject'
           ? target
               .extend({ reason: z.string().trim().min(1).max(500) })
               .strict()
               .parse(req.body)
           : { ...target.parse(req.body), reason: '' };
       await loadDocumentAccess(id, uid, undefined, req);
-      const ctx = await portalReadingDirectory(config, uid, 'member');
       return locked(id, input.versionId, req, async (tx, a) => {
+        const ctx = await portalReadingDirectory(config, uid, 'member', undefined, tx);
         const run = await tx.readingFlowRun.findFirst({
           where: { id: input.runId, versionId: input.versionId, tenantId: ctx.tenant },
           include: { steps: { orderBy: { position: 'asc' } } },
         });
         if (!run) throw notFound('Atanmış akış bulunamadı.');
         const step = run.steps[input.position - 1];
-        if (action === 'ack' && step?.readerId === uid && step.acknowledgedAt && run.status !== 'CANCELLED')
+        const decision =
+          action === 'ack'
+            ? 'ACK'
+            : action === 'approve'
+              ? 'APPROVED'
+              : action === 'reject'
+                ? 'REJECTED'
+                : null;
+        if (
+          decision &&
+          step?.readerId === uid &&
+          step.acknowledgedAt &&
+          step.decision === decision &&
+          run.status !== 'CANCELLED'
+        )
           return { ok: true };
         if (run.status !== 'ACTIVE' || run.position !== input.position || !step)
           throw conflict('READING_STEP_CHANGED', 'Akışın sırası değişmiş. Ekranı yenileyin.');
@@ -218,23 +265,43 @@ export async function readingFlowRoutes(app: FastifyInstance, config: AppConfig)
           });
         } else {
           if (!ctx.keys.includes(step.key)) throw forbidden('Sıradaki adım için yetkili değilsiniz.');
+          if ((step.mode === 'ACK') !== (action === 'ack'))
+            throw conflict('FLOW_DECISION_REQUIRED', 'Bu adım için doğru kararı seçin.');
           await tx.readingFlowStep.update({
             where: { runId_position: { runId: run.id, position: step.position } },
-            data: { readerId: uid, acknowledgedAt: now },
+            data: {
+              readerId: uid,
+              acknowledgedAt: now,
+              decision,
+              decidedSequence: a.document.currentVersion!.sequence,
+            },
           });
           await tx.readingFlowRun.update({
             where: { id: run.id },
             data:
-              run.position === run.steps.length
-                ? { status: 'COMPLETED', endedAt: now }
-                : { position: { increment: 1 } },
+              action === 'reject'
+                ? { status: 'REJECTED', endedAt: now, reason: input.reason }
+                : run.position === run.steps.length
+                  ? { status: 'COMPLETED', endedAt: now }
+                  : { position: { increment: 1 } },
           });
-          await record(tx, req, a, 'READING_FLOW_ACKNOWLEDGED', {
-            runId: run.id,
-            versionId: input.versionId,
-            position: step.position,
-            target: step.key,
-          });
+          await record(
+            tx,
+            req,
+            a,
+            action === 'approve'
+              ? 'DOCUMENT_FLOW_APPROVED'
+              : action === 'reject'
+                ? 'DOCUMENT_FLOW_REJECTED'
+                : 'READING_FLOW_ACKNOWLEDGED',
+            {
+              runId: run.id,
+              versionId: input.versionId,
+              position: step.position,
+              target: step.key,
+              ...(action === 'reject' ? { reason: input.reason } : {}),
+            },
+          );
         }
         return { ok: true };
       });

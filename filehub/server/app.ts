@@ -44,6 +44,7 @@ import { resolveSession } from "./services/auth.js";
 
 z.config(z.locales.tr());
 
+import { withFlowAccess } from './access/flow-access.js';
 export async function buildApp(config: AppConfig) {
   const app = Fastify({
     logger: {
@@ -97,6 +98,7 @@ export async function buildApp(config: AppConfig) {
   app.addContentTypeParser("application/octet-stream", (request, payload, done) => done(null, payload));
   app.decorateRequest("auth", null);
   app.decorateRequest("accessDenial", null);
+  app.addHook("onRequest", (_request,_reply,done)=>withFlowAccess(config,done));
   app.addHook("onRequest", async (request) => {
     request.auth = await resolveSession(request, config);
   });

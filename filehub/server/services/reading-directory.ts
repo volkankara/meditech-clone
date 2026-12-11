@@ -3,11 +3,13 @@ import { z } from 'zod';
 import type { AppConfig } from '../config.js';
 import { AppError, forbidden } from '../lib/errors.js';
 import { prisma } from '../lib/prisma.js';
+import type { Prisma } from '@prisma/client';
 
 const brief = z.object({
   id: z.number().int().positive(),
   name: z.string().max(120),
   version: z.number().int().positive(),
+  grantsAccess: z.boolean().optional(),
 });
 const response = z.object({
   keys: z.array(z.string()),
@@ -15,7 +17,14 @@ const response = z.object({
   template: brief
     .extend({
       steps: z
-        .array(z.object({ key: z.string().max(170), label: z.string().max(200), users: z.array(z.uuid()) }))
+        .array(
+          z.object({
+            key: z.string().max(170),
+            label: z.string().max(200),
+            mode: z.enum(['ACK', 'VIEW', 'EDIT']).default('ACK'),
+            users: z.array(z.uuid()),
+          }),
+        )
         .min(1)
         .max(64),
     })
@@ -26,6 +35,7 @@ export async function portalReadingDirectory(
   userId: string,
   op: 'member' | 'list' | 'template',
   selection?: { template: number; version: number },
+  db: Prisma.TransactionClient = prisma,
 ) {
   if (
     !config.MEDITECH_PORTAL_URL ||
@@ -34,7 +44,7 @@ export async function portalReadingDirectory(
     !config.ERP_API_URL
   )
     throw new AppError(503, 'READING_DIRECTORY_OFF', 'Portal akış dizini yapılandırılmamış.');
-  const who = await prisma.user.findFirst({
+  const who = await db.user.findFirst({
     where: { id: userId, status: 'ACTIVE' },
     select: { erpTenantId: true, erpUserId: true },
   });

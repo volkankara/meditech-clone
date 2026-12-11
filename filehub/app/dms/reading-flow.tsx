@@ -4,12 +4,12 @@ import { CheckCircle2, RefreshCw, Workflow } from 'lucide-react';
 import { errorMessage, formatDateTime, type ApiClient } from '../portal-ui';
 import { postJson } from './shared';
 
-type Brief = { id: number; version: number; name: string };
+type Brief = { id: number; version: number; name: string; grantsAccess?: boolean };
 type Run = {
   id: string;
   name: string;
   templateVersion: number;
-  status: 'ACTIVE' | 'COMPLETED' | 'CANCELLED';
+  status: 'ACTIVE' | 'COMPLETED' | 'CANCELLED' | 'REJECTED';
   position: number;
   assignedAt: string;
   assignedBy: { displayName: string };
@@ -17,6 +17,9 @@ type Run = {
   steps: {
     position: number;
     label: string;
+    mode: 'ACK' | 'VIEW' | 'EDIT';
+    decision: 'ACK' | 'APPROVED' | 'REJECTED' | null;
+    decidedSequence: number | null;
     reader: { displayName: string } | null;
     acknowledgedAt: string | null;
   }[];
@@ -29,6 +32,7 @@ type State = {
   canAssign: boolean;
   canCancel: boolean;
   canAck: boolean;
+  canDecide: boolean;
   templates: Brief[];
   warning: string;
 };
@@ -41,14 +45,25 @@ function Steps({ run }: { run: Run }) {
           data-current={(run.status === 'ACTIVE' && run.position === s.position) || undefined}
         >
           <b>{s.label}</b>
+          {s.mode !== 'ACK' && (
+            <small>{s.mode === 'EDIT' ? 'Düzenleme ve onay' : 'Görüntüleme ve onay'}</small>
+          )}
           <span>
             {s.acknowledgedAt
-              ? (s.reader?.displayName ?? 'Kullanıcı') + ' · ' + formatDateTime(s.acknowledgedAt)
+              ? (s.decision === 'REJECTED' ? 'Reddetti · ' : s.decision === 'APPROVED' ? 'Onayladı · ' : '') +
+                (s.reader?.displayName ?? 'Kullanıcı') +
+                (s.decidedSequence ? ' · Sürüm ' + s.decidedSequence : '') +
+                ' · ' +
+                formatDateTime(s.acknowledgedAt)
               : run.status === 'CANCELLED'
                 ? 'İptal edildi'
-                : s.position === run.position
-                  ? 'Okuma teyidi bekleniyor'
-                  : 'Sırada'}
+                : run.status === 'REJECTED'
+                  ? 'Akış durdu'
+                  : s.position === run.position
+                    ? s.mode === 'ACK'
+                      ? 'Okuma teyidi bekleniyor'
+                      : 'Departman onayı bekleniyor'
+                    : 'Sırada'}
           </span>
         </li>
       ))}
@@ -60,11 +75,13 @@ export function ReadingFlowPanel({
   versionId,
   sequence,
   api,
+  handoff,
 }: {
   id: string;
   versionId: string;
   sequence: number;
   api: ApiClient;
+  handoff: (message: string) => void;
 }) {
   const [state, setState] = useState<State | null>(null),
     [failure, fail] = useState(''),
@@ -73,6 +90,7 @@ export function ReadingFlowPanel({
     [selection, select] = useState(''),
     [reason, setReason] = useState(''),
     [cancel, setCancel] = useState(false),
+    [reject, setReject] = useState(false),
     [counter, reload] = useState(0);
   const path = '/api/dms/documents/' + id + '/reading-flow';
   useEffect(() => {
@@ -89,7 +107,7 @@ export function ReadingFlowPanel({
       });
     return () => controller.abort();
   }, [api, path, versionId, counter]);
-  async function send(action: 'assign' | 'ack' | 'cancel') {
+  async function send(action: 'assign' | 'ack' | 'cancel' | 'approve' | 'reject') {
     if (busy || !state) return;
     const tpl = state.templates.find((t) => t.id === Number(selection)),
       run = state.run;
@@ -107,9 +125,19 @@ export function ReadingFlowPanel({
               versionId,
               runId: run!.id,
               position: run!.position,
-              ...(action === 'cancel' ? { reason } : {}),
+              ...(action === 'cancel' || action === 'reject' ? { reason } : {}),
             },
       );
+      if (action === 'approve' || action === 'reject') {
+        handoff(
+          action === 'reject'
+            ? 'Adım reddedildi. Akış durduruldu.'
+            : run!.position === run!.steps.length
+              ? 'Son adım onaylandı. Akış tamamlandı.'
+              : 'Adım onaylandı. Belge sıradaki adıma geçti.',
+        );
+        return;
+      }
       tell(
         action === 'assign'
           ? 'Akış belge sürümüne atandı.'
@@ -127,10 +155,10 @@ export function ReadingFlowPanel({
     }
   }
   return (
-    <section className="dms-panel dms-reading" aria-label="Belgenin okuma akışı">
+    <section className="dms-panel dms-reading" aria-label="Belgenin iş akışı">
       <div className="section-heading">
         <h3>
-          <Workflow size={18} /> Okuma akışı · Sürüm {sequence}
+          <Workflow size={18} /> Belge iş akışı · Sürüm {sequence}
         </h3>
         <button
           type="button"
@@ -162,6 +190,58 @@ export function ReadingFlowPanel({
               </p>
               <Steps run={state.run} />
               {state.run.status === 'COMPLETED' && <p role="status">Tüm adımlar tamamlandı.</p>}
+              {state.canDecide && (
+                <div className="dms-inline-actions start">
+                  <button
+                    type="button"
+                    className="primary-button"
+                    disabled={busy}
+                    onClick={() => void send('approve')}
+                  >
+                    Adımı onayla
+                  </button>
+                  {reject ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void send('reject');
+                      }}
+                    >
+                      <label>
+                        Ret gerekçesi
+                        <input
+                          required
+                          maxLength={500}
+                          value={reason}
+                          onChange={(e) => setReason(e.target.value)}
+                        />
+                      </label>
+                      <button disabled={busy || !reason.trim()}>Reddi kaydet</button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReject(false);
+                          setReason('');
+                        }}
+                      >
+                        Vazgeç
+                      </button>
+                    </form>
+                  ) : (
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={() => {
+                        setReject(true);
+                        setCancel(false);
+                        setReason('');
+                      }}
+                    >
+                      Adımı reddet
+                    </button>
+                  )}
+                </div>
+              )}
               {state.canAck && (
                 <button
                   type="button"
@@ -203,14 +283,18 @@ export function ReadingFlowPanel({
                     type="button"
                     disabled={busy}
                     className="secondary-button"
-                    onClick={() => setCancel(true)}
+                    onClick={() => {
+                      setCancel(true);
+                      setReject(false);
+                      setReason('');
+                    }}
                   >
                     Akışı iptal et
                   </button>
                 ))}
             </>
           ) : (
-            <p>Bu belge sürümüne okuma akışı atanmamış.</p>
+            <p>Bu belge sürümüne iş akışı atanmamış.</p>
           )}
           {state.canAssign &&
             (state.templates.length ? (
@@ -232,6 +316,7 @@ export function ReadingFlowPanel({
                     {state.templates.map((t) => (
                       <option key={t.id} value={t.id}>
                         {t.name} · v{t.version}
+                        {t.grantsAccess ? ' · Adım erişimi verir' : ''}
                       </option>
                     ))}
                   </select>
@@ -245,13 +330,15 @@ export function ReadingFlowPanel({
             ))}
           {state.past.length > 0 && (
             <details>
-              <summary>İptal edilen atamalar ({state.past.length})</summary>
+              <summary>Durdurulan atamalar ({state.past.length})</summary>
               {state.past.map((r) => (
                 <div key={r.id}>
                   <b>
                     {r.name} · v{r.templateVersion}
                   </b>
-                  <p>{r.reason}</p>
+                  <p>
+                    {r.status === 'REJECTED' ? 'Reddedildi' : 'İptal edildi'} · {r.reason}
+                  </p>
                   <Steps run={r} />
                 </div>
               ))}

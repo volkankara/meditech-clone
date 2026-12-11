@@ -146,6 +146,7 @@ export type WorkflowStepView = { order: number; name: string; status: DocumentSt
 export type WorkflowView = { governed: boolean; workflow: { id: string; key: string; name: string } | null; steps: WorkflowStepView[]; currentStep: number; currentStepName: string | null };
 export type AccessRoleView = { roleKey: string; roleName: string; unitName: string | null; clearance: number; viaDelegation: { fromDisplayName: string; endsAt: string } | null };
 export type AccessSummary = {
+  flowPreview?: boolean;
   actions: DocumentActionKey[];
   permissions: string[];
   isOwner: boolean;

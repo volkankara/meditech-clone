@@ -11,7 +11,13 @@
     "Atamayı gerekçeyle iptal etme ve eski sürümü yeniden atayamama",
     "Üyesiz rol, eşzamanlı atama ve üyeliği kaldırılan okuyucu",
     "Yeni belge sürümü boş başlar, önceki sürümün okuma kaydı korunur",
-    "Yayımlanmış belgeye atama onay durumunu ve dağıtılan sürümü korur"
+    "Yayımlanmış belgeye atama onay durumunu ve dağıtılan sürümü korur",
+    "İki departman için görüntüleme ve düzenleme onaylarını tasarımcıda yayımlama",
+    "Özel belgede yalnız A departmanına görüntüleme ve onay verilmesi",
+    "B departmanı düzenler ve güncel sürümü onaylar, geçici erişimler kapanır",
+    "Gerekçeli ret B’ye erişim açmaz ve iptal geçici erişimi geri alır",
+    "Etkin kartta rol üyeliği değişince belge listesi ve içerik erişimi anında değişir",
+    "B için yalnız görüntüleme seçilirse düzenleme açılmaz ve ikinci departmanın reddi kaydedilir"
   ],
   "errors": []
 }

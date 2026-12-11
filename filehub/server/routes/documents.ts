@@ -132,6 +132,7 @@ async function accessSummary(access: DocumentAccess, separationOfDuties: boolean
   const unitPath = access.context.unitPath;
   return {
     actions: access.actions,
+    flowPreview: Boolean(access.subject.flowGrant),
     permissions: access.permissions,
     isOwner: access.isOwner,
     governed: access.context.governed,
@@ -423,11 +424,13 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     const { id } = documentParams.parse(request.params);
     const query = fileQuery.parse(request.query);
     const access = await loadDocumentAccess(id, request.auth!.userId, undefined, request);
-    if (!access.permissions.includes("document.download")) throw forbidden("Bu belgeyi indirme yetkiniz yok.");
+    const canDownload=access.permissions.includes("document.download");
+    if (!canDownload && !(access.subject.flowGrant && query.disposition==="inline")) throw forbidden("Bu belgeyi indirme yetkiniz yok.");
     const versionId = query.version ?? access.document.currentVersionId;
     const version = versionId ? await prisma.documentVersion.findFirst({ where: { id: versionId, documentId: id } }) : null;
     if (!version) throw notFound("Sürüm bulunamadı.");
     assertDocumentVersionAccess(access, version.id, request);
+    if(!canDownload && (version.id!==access.document.currentVersionId || !previewableMimeTypes.has(version.mime)))throw forbidden("Bu dosya için satır içi önizleme kullanılamıyor.");
     assertScannedVersion(version, config);
     await prisma.$transaction((tx) => assertNoActiveStorageOperation(tx, id));
     const response = await storage.get(requireMountPoint(access.space), version.storagePath);

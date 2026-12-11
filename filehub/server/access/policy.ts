@@ -15,7 +15,7 @@ import {
 } from "./catalog.js";
 
 export type GrantScope = Scope | "SPACE" | "DOCUMENT";
-export type GrantSource = "role" | "override" | "delegation" | "legacy" | "grant";
+export type GrantSource = "role" | "override" | "delegation" | "legacy" | "grant" | "flow";
 
 export type Grant = {
   permission: PermissionKey;

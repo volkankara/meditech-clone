@@ -13,7 +13,7 @@ npm run demo
 
 ## FileHub Kalite Merkezi
 
-[Sistem Tanımları ve belge okuma akışları](docs/SISTEM-TANIMLARI-IS-AKISLARI.md) kılavuzu, tasarım yetkisi vermeyi, İK ve Genel Müdür kartlarını bağlamayı, ERP departmanı eşlemeyi ve yayımlanan şablonu FileHub’da bir belge sürümüne atamayı açıklar.
+[Sistem Tanımları ve departmanlar arası belge onayı](docs/SISTEM-TANIMLARI-IS-AKISLARI.md) kılavuzu, tasarım yetkisi vermeyi, ERP departmanlarını bağlamayı ve FileHub’da her adım için görüntüleme, düzenleme veya okuma teyidi seçmeyi açıklar.
 
 Bu dalda Buray Kurumsal Portal depo kökünde, FileHub ise `filehub/` dizininde bulunur. FileHub komutlarını bu dizinde çalıştırın. [FileHub kurulumu](filehub/README.md)
 

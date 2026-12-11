@@ -13,6 +13,7 @@ import { documentStoragePath, type DocumentStorage } from "../dms/storage.js";
 import { AppError, forbidden } from "../lib/errors.js";
 import { Permission } from "../lib/permissions.js";
 import { prisma } from "../lib/prisma.js";
+import { checkFlowRevision } from "../access/flow-access.js";
 import { createActivityAudit, auditEntry } from "./audit.js";
 import { assertMetadataSchemaCurrent, resolveDocumentMetadata } from "./document-types.js";
 import { issueDocumentNumber } from "./document-codes.js";
@@ -385,6 +386,8 @@ export async function appendVersion(storage: DocumentStorage, input: AppendVersi
     }
     const sequence = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw(Prisma.sql`SELECT "id" FROM "Document" WHERE "id" = ${document.id}::uuid FOR UPDATE`);
+      const activeFlow=await checkFlowRevision(tx,request,document.id,document.currentVersionId,userId,metadata.confidentiality!==document.confidentiality||Boolean(input.documentPatch?.spaceId&&input.documentPatch.spaceId!==document.spaceId));
+      if(activeFlow)await loadDocumentAccess(document.id,userId,'edit',request,tx);
       await assertNoActiveStorageOperation(tx, document.id, operation?.id);
       if (operation) await assertStorageOperationLease(tx, operation);
       await assertMetadataSchemaCurrent(tx, resolved);
@@ -436,6 +439,7 @@ export async function appendVersion(storage: DocumentStorage, input: AppendVersi
         },
       });
       await tx.document.update({ where: { id: document.id }, data: { currentVersionId: versionId } });
+      if(activeFlow){await tx.readingFlowRun.update({where:{id:activeFlow},data:{versionId}});await tx.readingFlowRevision.create({data:{runId:activeFlow,versionId}});}
       if (content.kind === "generated") {
         await tx.documentPage.createMany({
           data: content.pages.map((page) => ({ versionId, number: page.number, text: page.text, searchText: normalizeSearchText(page.text), confidence: page.confidence })),

@@ -526,7 +526,7 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, initialT
           <button type="button" {...tabAttributes("metadata")} className={tab === "metadata" ? "active" : ""}>Belge bilgileri</button>
           <button type="button" {...tabAttributes("tasks")} className={tab === "tasks" ? "active" : ""}>Görevler</button>
           <button type="button" {...tabAttributes("distribution")} className={tab === "distribution" ? "active" : ""}>Dağıtım ve okuma</button>
-          {settings?.readingFlowsEnabled && <button type="button" {...tabAttributes("reading")} className={tab === "reading" ? "active" : ""}>Okuma akışı</button>}
+          {settings?.readingFlowsEnabled && <button type="button" {...tabAttributes("reading")} className={tab === "reading" ? "active" : ""}>Belge iş akışı</button>}
           <button type="button" {...tabAttributes("relations")} className={tab === "relations" ? "active" : ""}>İlişkiler</button>
           <button type="button" {...tabAttributes("retention")} className={tab === "retention" ? "active" : ""}>Saklama</button>
           <button type="button" {...tabAttributes("versions")} className={tab === "versions" ? "active" : ""}>Sürümler ({detail.versions.length})</button>
@@ -541,7 +541,7 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, initialT
         <div className="dms-tab-panel" role="tabpanel" id={`${tabId}-${tab}-panel`} aria-labelledby={`${tabId}-${tab}-tab`} tabIndex={0}>
           {tab === "preview" && <>
             {version && version.id !== document.currentVersionId && <InlineNotice kind="info">Sürüm {version.sequence} görüntüleniyor. Güncel sürüm için Sürümler sekmesinden seçim yapın.</InlineNotice>}
-            {canDownload ? <DocumentPreview key={`${versionId}:${previewPage}`} url={previewUrl} mime={version?.mime ?? ""} pages={pages} start={previewPage} /> : <InlineNotice kind="info">Dosya içeriğini görüntülemek için indirme yetkisi gerekir. Çıkarılan metin aşağıda listelenir.</InlineNotice>}
+            {(canDownload || (access?.flowPreview && versionId===document.currentVersionId)) ? <DocumentPreview key={`${versionId}:${previewPage}`} url={previewUrl} mime={version?.mime ?? ""} pages={pages} start={previewPage} /> : <InlineNotice kind="info">Dosya içeriğini görüntülemek için indirme yetkisi gerekir. Çıkarılan metin aşağıda listelenir.</InlineNotice>}
             {pages.length > 0 && <details className="dms-extracted"><summary>Çıkarılan metni göster · {pages.length} {version?.mime.includes("wordprocessing") ? "metin bölümü" : "sayfa"}</summary>{pages.map((page) => <div key={page.number}><strong>Sayfa / bölüm {page.number}</strong><pre>{page.text || "Bu sayfada metin bulunamadı."}</pre>{page.confidence != null && <span className="dms-muted">OCR güven puanı: %{page.confidence}</span>}</div>)}</details>}
           </>}
           {tab === "metadata" && <form onSubmit={saveMetadata} className="dms-metadata-form">
@@ -558,7 +558,7 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, initialT
           </form>}
           {tab === "tasks" && <DocumentTasksPanel api={api} document={document} canAssign={can("assign")} onChanged={refreshAll} />}
           {tab === "distribution" && <DistributionPanel api={api} document={document} versions={detail.versions} canDownload={canDownload} onChanged={refreshAll} />}
-          {tab === "reading" && version && <ReadingFlowPanel key={id+version.id} id={id} versionId={version.id} sequence={version.sequence} api={api}/>}
+          {tab === "reading" && version && <ReadingFlowPanel key={id+version.id} id={id} versionId={version.id} sequence={version.sequence} api={api} handoff={message=>{notify("success",message);onClose();void onChanged();}}/>}
           {tab === "relations" && <DocumentRelationsPanel key={id} api={api} document={document} canManage={can("manage_relations")} onChanged={refreshAll} onOpen={onOpenDocument} />}
           {tab === "retention" && <DocumentRetentionPanel key={`${id}:${document.revision}`} api={api} document={document} onChanged={refreshAll} />}
           {tab === "versions" && <div className="dms-version-list">{detail.versions.map((item) => <article className="dms-version-card" key={item.id}>

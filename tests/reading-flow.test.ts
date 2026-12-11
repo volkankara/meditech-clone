@@ -3,6 +3,14 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { flowGraph, orderedSteps, type FlowGraph } from '@portal/contracts';
 import { erpSource, readErpUnits } from '../apps/api/src/modules/flows/erp';
+test('Aynı şablonun kartları bağımsız işlem türleri taşır, tanımsız bir erişim düzeyi yayımlanamaz', () => {
+  const id = randomUUID();
+  const node = { id, key: 'department:2', x: 0.5, y: 0.5 };
+  for (const mode of ['ACK', 'VIEW', 'EDIT'])
+    assert(flowGraph.safeParse({ nodes: [{ ...node, mode }], edges: [] }).success);
+  assert(!flowGraph.safeParse({ nodes: [{ ...node, mode: 'ADMIN' }], edges: [] }).success);
+  assert(flowGraph.safeParse({ nodes: [node], edges: [] }).success);
+});
 const a = { id: randomUUID(), key: 'role:hr', x: 0.1, y: 0.1 },
   b = { ...a, id: randomUUID() },
   c = { ...a, id: randomUUID() };

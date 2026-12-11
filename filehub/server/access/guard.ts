@@ -4,6 +4,7 @@ import type { Document, DocumentVersion, Prisma, SharedSpace } from "@prisma/cli
 import type { FastifyRequest } from "fastify";
 import { AppError, notFound } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
+import { rememberFlowEdit } from "./flow-access.js";
 import { effectivePermissions } from "../services/access.js";
 import { requireAuth } from "../services/auth.js";
 import type { DocumentAction, PermissionKey } from "./catalog.js";
@@ -70,7 +71,7 @@ export function denialError(reason: DenialReason, action: DocumentAction): AppEr
  * (REQUEST_DENIED) yazılabilsin diye isteğe iliştirilir.
  */
 export async function loadDocumentAccess(documentId: string, userId: string, action?: DocumentAction, request?: FastifyRequest, db: Prisma.TransactionClient = prisma): Promise<DocumentAccess> {
-  const document = await db.document.findUnique({ where: { id: documentId }, include: { currentVersion: true, space: true } });
+  const document = await db.document.findUnique({ where: { id: documentId }, include: { currentVersion: {include:{readingFlows:{where:{status:'ACTIVE',grantsAccess:true},select:{id:true},take:1}}}, space: true } });
   if (!document || document.deletedAt) throw notFound("Belge bulunamadı.");
   const { space, ...rest } = document;
   if (space.deletedAt || space.provisioningStatus !== "ACTIVE") throw notFound("Belge bulunamadı.");
@@ -81,6 +82,9 @@ export async function loadDocumentAccess(documentId: string, userId: string, act
     if (request) request.accessDenial = { documentId, action: action ?? "view", reason: visible.reason };
     throw notFound("Belge bulunamadı.");
   }
+  const activeApproval=document.currentVersion?.readingFlows[0];
+  const mayChangeVersion=!activeApproval||(subject.flowGrant?.id===activeApproval.id&&subject.flowGrant.mode==='EDIT');
+  if(action==='edit'&&!mayChangeVersion)throw new AppError(403,'FLOW_EDIT_STEP_REQUIRED','Belge yalnız sıradaki düzenleme adımında değiştirilebilir.');
   let grant: Grant | null = visible.grant;
   if (action) {
     const decision = evaluate(subject, context, action);
@@ -89,14 +93,17 @@ export async function loadDocumentAccess(documentId: string, userId: string, act
       throw denialError(decision.reason, action);
     }
     grant = decision.grant;
+    if(action==="edit"&&request&&subject.flowGrant)rememberFlowEdit(request,subject.flowGrant);
   }
   const legacy = effectivePermissions(space, subject.memberPermissions, userId);
+  let clientVersion:DocumentVersion|null=null;
+  if(rest.currentVersion){const {readingFlows:internal,...version}=rest.currentVersion;void internal;clientVersion=version;}
   return {
-    document: rest,
+    document: {...rest,currentVersion:clientVersion},
     space,
     subject,
     context,
-    actions: allowedActions(subject, context),
+    actions: allowedActions(subject, context).filter(a=>a!=='edit'||mayChangeVersion),
     permissions: heldPermissions(subject, context),
     legacyPermissions: legacy.permissions,
     isOwner: legacy.isOwner,

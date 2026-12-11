@@ -35,7 +35,7 @@ export function DocumentPreview({ url, mime, pages, start = 1 }: { url: string; 
       })
       .catch(() => {
         if (!live) return;
-        setError("Önizleme oluşturulamadı. Orijinal dosyayı indirebilirsiniz.");
+        setError("Önizleme oluşturulamadı. Belgeyi yeniden açıp deneyin.");
         setLoading(false);
       });
     return () => {
@@ -84,7 +84,7 @@ export function DocumentPreview({ url, mime, pages, start = 1 }: { url: string; 
       </div>
       <canvas ref={canvasRef} className="dms-pdf-canvas" />
     </> : mime.startsWith("image/") ? <img className="dms-image-preview" src={url} alt="Belge önizlemesi" /> : <div className="dms-text-preview">
-      {pages.length ? pages.map((item) => <pre key={item.number}>{item.text}</pre>) : <p>Önizleme için belgeyi işleyin. Orijinal dosya indirilebilir.</p>}
+      {pages.length ? pages.map((item) => <pre key={item.number}>{item.text}</pre>) : <p>Bu sürümün metin önizlemesi henüz hazır değil.</p>}
     </div>}
   </div>;
 }

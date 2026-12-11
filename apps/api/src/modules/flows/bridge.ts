@@ -55,8 +55,11 @@ export function flowBridge(db: RootDatabase, config: FilehubConfig | undefined) 
     if (q.op === 'list') {
       res.json({
         keys,
-        templates: (await db.execute(sql`select t.id,p.name,p.version ${published} order by p.name,t.id`))
-          .rows,
+        templates: (
+          await db.execute(
+            sql`select t.id,p.name,p.version,exists(select 1 from flow_steps s where s.organization_id=t.organization_id and s.template_id=t.id and s.version=p.version and s.mode<>'ACK') as "grantsAccess" ${published} order by p.name,t.id`,
+          )
+        ).rows,
       });
       return;
     }
@@ -69,9 +72,9 @@ export function flowBridge(db: RootDatabase, config: FilehubConfig | undefined) 
     ensure(tpl, 409, 'Şablon arşivlenmiş veya yeni sürümü yayımlanmış. Listeyi yenileyin.');
     const steps = (
       await db.execute<{ key: string; label: string; users: string[] }>(sql`${memberships(org)}
-      select s.target_key as key,s.label,coalesce(array_agg(r.identity_id) filter(where r.identity_id is not null),'{}') as users
+      select s.target_key as key,s.label,s.mode,coalesce(array_agg(r.identity_id) filter(where r.identity_id is not null),'{}') as users
       from flow_steps s left join recipients r on r.key=s.target_key where s.organization_id=${org} and s.template_id=${tpl.id} and s.version=${tpl.version}
-      group by s.position,s.target_key,s.label order by s.position`)
+      group by s.position,s.target_key,s.label,s.mode order by s.position`)
     ).rows;
     res.json({ keys, template: { ...tpl, steps } });
   });

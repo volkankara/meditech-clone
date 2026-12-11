@@ -9,10 +9,17 @@ export const flowTarget = z.object({
   members: z.number().int().nonnegative(),
 });
 export type FlowTarget = z.infer<typeof flowTarget>;
+export const stepMode = z.enum(['ACK', 'VIEW', 'EDIT']);
+export const stepModeLabels = {
+  ACK: 'Okuma teyidi',
+  VIEW: 'Görüntüle ve onayla',
+  EDIT: 'Düzenle ve onayla',
+} as const;
 export const graphNode = z
   .object({
     id: z.uuid(),
     key: z.string().min(1).max(170),
+    mode: stepMode.optional(),
     x: z.number().min(0).max(1),
     y: z.number().min(0).max(1),
   })

@@ -263,7 +263,7 @@ export async function startStack(options = {}) {
     const stoppedWeb = await attempt(() => stopProcess(processes.web));
     // Zorla kapatılan vinext kilidini geride bırakır (kilitteki PID, CLI'nin yeniden başlattığı alt sürece ait olabilir);
     // yalnız bu proje ve bu yığının web portu için yazılmış kilit silinir.
-    const lock = startedWeb && stoppedWeb ? readWebLock() : null;
+    const lock = startedWeb && stoppedWeb && env.VINEXT_NO_DEV_LOCK !== '1' ? readWebLock() : null;
     if (lock && lock.port === settings.webPort && path.resolve(String(lock.cwd)) === path.resolve(projectRoot)) rmSync(webLockPath, { force: true });
     await attempt(() => stopProcess(processes.dmsWorker));
     await attempt(() => stopProcess(processes.api));
@@ -308,7 +308,7 @@ export async function startStack(options = {}) {
     }
 
     if (settings.web) {
-      await clearStaleWebLock(say);
+      if (env.VINEXT_NO_DEV_LOCK !== '1') await clearStaleWebLock(say);
       signal?.throwIfAborted();
       processes.web = startProcess("web", [cli.vinext, "dev", "--port", String(settings.webPort)], env);
       await waitForProcessHttp(processes.web, `http://localhost:${settings.webPort}/healthz`, 240_000, signal);

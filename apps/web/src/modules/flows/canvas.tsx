@@ -9,7 +9,7 @@ import {
   Unlink,
   Users,
 } from 'lucide-react';
-import { orderedSteps, type FlowGraph, type FlowTarget } from '@portal/contracts';
+import { orderedSteps, stepMode, stepModeLabels, type FlowGraph, type FlowTarget } from '@portal/contracts';
 export const kindLabels: Record<FlowTarget['kind'], string> = {
   department: 'Portal departmanı',
   erp: 'ERP departmanı',
@@ -338,8 +338,8 @@ export function FlowCanvas({
                     <span>
                       <b>{name(n.key)}</b>
                       <small>
-                        {chain.length ? chain.findIndex((v) => v.id === n.id) + 1 + '. adım · ' : ''}Okuma
-                        teyidi
+                        {chain.length ? chain.findIndex((v) => v.id === n.id) + 1 + '. adım · ' : ''}
+                        {stepModeLabels[n.mode ?? 'ACK']}
                       </small>
                     </span>
                   </button>
@@ -384,6 +384,27 @@ export function FlowCanvas({
           </span>
           {selectedNode && !disabled && (
             <div>
+              <label>
+                Seçili kartın işlemi
+                <select
+                  aria-label="Seçili kartın işlemi"
+                  value={selectedNode.mode ?? 'ACK'}
+                  onChange={(e) =>
+                    change({
+                      ...graph,
+                      nodes: graph.nodes.map((n) =>
+                        n.id === selected ? { ...n, mode: stepMode.parse(e.target.value) } : n,
+                      ),
+                    })
+                  }
+                >
+                  {stepMode.options.map((m) => (
+                    <option key={m} value={m}>
+                      {stepModeLabels[m]}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <button
                 type="button"
                 onClick={() => {

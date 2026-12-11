@@ -50,7 +50,9 @@ function Studio({ data }: { data: FlowSettings }) {
         <div>
           <small>SİSTEM TANIMLARI</small>
           <h1>İş Akışları</h1>
-          <p>Kurumun kullanacağı okuma sırasını bir şablon olarak hazırlayın.</p>
+          <p>
+            Departmanların belgeyi hangi sırayla okuyacağını, düzenleyeceğini veya onaylayacağını belirleyin.
+          </p>
         </div>
         <span>
           <ShieldCheck size={16} /> Akış yönetme yetkisi
@@ -58,8 +60,8 @@ function Studio({ data }: { data: FlowSettings }) {
       </header>
       <div className="flow-picker">
         <label>
-          Akış şablonu
-          <select value={choice ?? ''} onChange={(e) => choose(Number(e.target.value) || null)}>
+          <span id="flow-template-label">Akış şablonu</span>
+          <select aria-labelledby="flow-template-label" value={choice ?? ''} onChange={(e) => choose(Number(e.target.value) || null)}>
             <option value="">Yeni şablon</option>
             {data.templates.map((t) => (
               <option key={t.id} value={t.id}>
@@ -197,7 +199,8 @@ function Editor({
             ? 'Sırayı dene'
             : trial >= chain.length
               ? 'Tekrar dene'
-              : 'Okudum · ' + targetName(chain[trial]!.key)}
+              : ((chain[trial]!.mode ?? 'ACK') === 'ACK' ? 'Okudum · ' : 'Onayla · ') +
+                targetName(chain[trial]!.key)}
         </button>
         {!item?.archived && (
           <>
