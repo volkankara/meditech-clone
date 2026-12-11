@@ -3,12 +3,13 @@ import { useEffect, useState } from 'react';
 import { CheckCircle2, RefreshCw, Workflow } from 'lucide-react';
 import { errorMessage, formatDateTime, type ApiClient } from '../portal-ui';
 import { postJson } from './shared';
+import { DirectAssignment, type Operation } from './direct-assignment';
 
 type Brief = { id: number; version: number; name: string; grantsAccess?: boolean };
 type Run = {
   id: string;
   name: string;
-  templateVersion: number;
+  templateVersion: number | null;
   status: 'ACTIVE' | 'COMPLETED' | 'CANCELLED' | 'REJECTED';
   position: number;
   assignedAt: string;
@@ -22,6 +23,7 @@ type Run = {
     decidedSequence: number | null;
     reader: { displayName: string } | null;
     acknowledgedAt: string | null;
+    incoming: { fromPosition: number }[];
   }[];
 };
 type State = {
@@ -33,18 +35,22 @@ type State = {
   canCancel: boolean;
   canAck: boolean;
   canDecide: boolean;
+  readyPositions: number[];
+  myPositions: number[];
+  directModes: Operation[];
   templates: Brief[];
   warning: string;
 };
-function Steps({ run }: { run: Run }) {
+function Steps({ run, ready = [] }: { run: Run; ready?: number[] }) {
   return (
     <ol className="dms-reading-steps">
       {run.steps.map((s) => (
         <li
           key={s.position}
-          data-current={(run.status === 'ACTIVE' && run.position === s.position) || undefined}
+          data-current={(run.status === 'ACTIVE' && ready.includes(s.position)) || undefined}
         >
           <b>{s.label}</b>
+          {s.incoming?.length > 1 && <small>Önceki kartlar · {s.incoming.map((edge) => run.steps.find((v) => v.position === edge.fromPosition)?.label).join(', ')}</small>}
           {s.mode !== 'ACK' && (
             <small>{s.mode === 'EDIT' ? 'Düzenleme ve onay' : 'Görüntüleme ve onay'}</small>
           )}
@@ -59,10 +65,10 @@ function Steps({ run }: { run: Run }) {
                 ? 'İptal edildi'
                 : run.status === 'REJECTED'
                   ? 'Akış durdu'
-                  : s.position === run.position
+                  : ready.includes(s.position)
                     ? s.mode === 'ACK'
                       ? 'Okuma teyidi bekleniyor'
-                      : 'Departman onayı bekleniyor'
+                      : 'Onay bekleniyor'
                     : 'Sırada'}
           </span>
         </li>
@@ -75,12 +81,14 @@ export function ReadingFlowPanel({
   versionId,
   sequence,
   api,
+  directRequest,
   handoff,
 }: {
   id: string;
   versionId: string;
   sequence: number;
   api: ApiClient;
+  directRequest: number;
   handoff: (message: string) => void;
 }) {
   const [state, setState] = useState<State | null>(null),
@@ -91,13 +99,19 @@ export function ReadingFlowPanel({
     [reason, setReason] = useState(''),
     [cancel, setCancel] = useState(false),
     [reject, setReject] = useState(false),
+    [position, choosePosition] = useState(0),
     [counter, reload] = useState(0);
   const path = '/api/dms/documents/' + id + '/reading-flow';
   useEffect(() => {
     const controller = new AbortController();
     api<State>(path + '?versionId=' + encodeURIComponent(versionId), { signal: controller.signal })
       .then((data) => {
-        if (!controller.signal.aborted) setState(data);
+        if (!controller.signal.aborted) setState({
+          ...data,
+          readyPositions: data.readyPositions ?? (data.run?.status === 'ACTIVE' ? [data.run.position] : []),
+          myPositions: data.myPositions ?? (data.run && (data.canAck || data.canDecide) ? [data.run.position] : []),
+          directModes: data.directModes ?? [],
+        });
       })
       .catch((e) => {
         if (!controller.signal.aborted) {
@@ -107,6 +121,8 @@ export function ReadingFlowPanel({
       });
     return () => controller.abort();
   }, [api, path, versionId, counter]);
+  const selectedPosition = state?.myPositions.includes(position) ? position : state?.myPositions[0];
+  const card = state?.run?.steps.find((s) => s.position === selectedPosition);
   async function send(action: 'assign' | 'ack' | 'cancel' | 'approve' | 'reject') {
     if (busy || !state) return;
     const tpl = state.templates.find((t) => t.id === Number(selection)),
@@ -116,7 +132,7 @@ export function ReadingFlowPanel({
     fail('');
     tell('');
     try {
-      await postJson(
+      const result = await postJson<{ completed?: boolean }>(
         api,
         path + '/' + action,
         action === 'assign'
@@ -124,7 +140,7 @@ export function ReadingFlowPanel({
           : {
               versionId,
               runId: run!.id,
-              position: run!.position,
+              position: action === 'cancel' ? run!.position : selectedPosition,
               ...(action === 'cancel' || action === 'reject' ? { reason } : {}),
             },
       );
@@ -132,9 +148,9 @@ export function ReadingFlowPanel({
         handoff(
           action === 'reject'
             ? 'Adım reddedildi. Akış durduruldu.'
-            : run!.position === run!.steps.length
+            : (result.completed ?? (run!.steps.length === 1))
               ? 'Son adım onaylandı. Akış tamamlandı.'
-              : 'Adım onaylandı. Belge sıradaki adıma geçti.',
+              : 'Onayınız kaydedildi. Diğer kartların durumu güncellendi.',
         );
         return;
       }
@@ -182,15 +198,22 @@ export function ReadingFlowPanel({
           {!state.editable && <p>Bu belge sürümünün akış kaydı salt okunur.</p>}
           {state.run ? (
             <>
+              {directRequest > 0 && state.run.status === 'ACTIVE' && <p>Bu sürümde etkin bir atama var. Alıcıları değiştirmek için yetkiniz varsa mevcut atamayı gerekçeyle iptal edip yeniden atayabilirsiniz.</p>}
+              {directRequest > 0 && state.run.status === 'COMPLETED' && <p>Bu sürümün kararları tamamlandı. Yeni atamayı yeni belge sürümünde yapabilirsiniz.</p>}
               <h4>
-                {state.run.name} · Şablon v{state.run.templateVersion}
+                {state.run.name}{state.run.templateVersion !== null && ' · Şablon v' + state.run.templateVersion}
               </h4>
               <p>
                 {state.run.assignedBy.displayName} tarafından atandı · {formatDateTime(state.run.assignedAt)}
               </p>
-              <Steps run={state.run} />
+              {state.readyPositions.length > 1 && <p><strong>{state.readyPositions.length} kart aynı anda işlem bekliyor.</strong></p>}
+              <Steps run={state.run} ready={state.readyPositions} />
               {state.run.status === 'COMPLETED' && <p role="status">Tüm adımlar tamamlandı.</p>}
-              {state.canDecide && (
+              {state.myPositions.length > 1 && <label>Karar verilecek kart
+                <select aria-label="Karar verilecek kart" value={selectedPosition} onChange={(e) => { choosePosition(Number(e.target.value)); setReject(false); setReason(''); }}>
+                  {state.run.steps.filter((s) => state.myPositions.includes(s.position)).map((s) => <option key={s.position} value={s.position}>{s.position}. {s.label}</option>)}
+                </select></label>}
+              {card && card.mode !== 'ACK' && (
                 <div className="dms-inline-actions start">
                   <button
                     type="button"
@@ -242,7 +265,7 @@ export function ReadingFlowPanel({
                   )}
                 </div>
               )}
-              {state.canAck && (
+              {card?.mode === 'ACK' && (
                 <button
                   type="button"
                   className="primary-button"
@@ -328,13 +351,15 @@ export function ReadingFlowPanel({
             ) : (
               <p>Sistem Tanımları altında yayımlanmış akış şablonu yok.</p>
             ))}
+          {state.canAssign && state.directModes.length > 0 && <DirectAssignment key={id + versionId + ':' + directRequest} initiallyOpen={directRequest > 0} api={api} path={path} versionId={versionId} modes={state.directModes}
+            saved={() => { tell('Seçilen kişilere atama yapıldı.'); reload((v) => v + 1); }} />}
           {state.past.length > 0 && (
             <details>
               <summary>Durdurulan atamalar ({state.past.length})</summary>
               {state.past.map((r) => (
                 <div key={r.id}>
                   <b>
-                    {r.name} · v{r.templateVersion}
+                    {r.name}{r.templateVersion !== null && ' · v' + r.templateVersion}
                   </b>
                   <p>
                     {r.status === 'REJECTED' ? 'Reddedildi' : 'İptal edildi'} · {r.reason}

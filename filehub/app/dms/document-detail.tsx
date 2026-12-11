@@ -140,6 +140,7 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, initialT
   const [versionId, setVersionId] = useState("");
   const [tab, setTab] = useState<DetailTab>(initialTab);
   const [focusedTab, setFocusedTab] = useState<DetailTab>(initialTab);
+  const [directRequest, openDirect] = useState(0);
   const tabId = useId();
   const activateTab = (key: DetailTab) => { setTab(key); setFocusedTab(key); };
   const [busy, setBusy] = useState(false);
@@ -479,6 +480,8 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, initialT
           {can("reject") && <button type="button" className="secondary-button" disabled={busy} onClick={() => { setReasonMode(reasonMode === "reject" ? null : "reject"); setReason(""); }}>Reddet</button>}
           {can("return") && <button type="button" className="secondary-button" disabled={busy} onClick={() => { setReasonMode(reasonMode === "return" ? null : "return"); setReason(""); }}><CornerUpLeft size={15} />İade et</button>}
           {can("assign") && <button type="button" className="secondary-button" disabled={busy} onClick={() => openPicker("assign")}><UserCheck size={15} />Görev ata</button>}
+          {settings?.readingFlowsEnabled && can("assign") && versionId === document.currentVersionId && <button type="button" className="secondary-button" disabled={busy}
+            onClick={() => { openDirect((n) => n + 1); activateTab("reading"); }}><UserCheck size={15}/> Çoklu onay ata</button>}
           {can("transfer") && <button type="button" className="secondary-button" disabled={busy} onClick={openTransfer}><Building2 size={15} />Departmana yönlendir</button>}
           {can("revise") && <button type="button" className="secondary-button" disabled={busy} onClick={() => { setReasonMode(reasonMode === "revise" ? null : "revise"); setReason(""); }}><FilePen size={15} />Revizyon oluştur</button>}
           {can("cancel") && <button type="button" className="secondary-button" disabled={busy} onClick={() => { setReasonMode(reasonMode === "cancel" ? null : "cancel"); setReason(""); }}><Ban size={15} />İptal et</button>}
@@ -558,7 +561,7 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, initialT
           </form>}
           {tab === "tasks" && <DocumentTasksPanel api={api} document={document} canAssign={can("assign")} onChanged={refreshAll} />}
           {tab === "distribution" && <DistributionPanel api={api} document={document} versions={detail.versions} canDownload={canDownload} onChanged={refreshAll} />}
-          {tab === "reading" && version && <ReadingFlowPanel key={id+version.id} id={id} versionId={version.id} sequence={version.sequence} api={api} handoff={message=>{notify("success",message);onClose();void onChanged();}}/>}
+          {tab === "reading" && version && <ReadingFlowPanel key={id+version.id} id={id} versionId={version.id} sequence={version.sequence} api={api} directRequest={directRequest} handoff={message=>{notify("success",message);onClose();void onChanged();}}/>}
           {tab === "relations" && <DocumentRelationsPanel key={id} api={api} document={document} canManage={can("manage_relations")} onChanged={refreshAll} onOpen={onOpenDocument} />}
           {tab === "retention" && <DocumentRetentionPanel key={`${id}:${document.revision}`} api={api} document={document} onChanged={refreshAll} />}
           {tab === "versions" && <div className="dms-version-list">{detail.versions.map((item) => <article className="dms-version-card" key={item.id}>

@@ -13,6 +13,8 @@ const brief = z.object({
 });
 const response = z.object({
   keys: z.array(z.string()),
+  people: z.array(z.object({ id: z.uuid(), name: z.string(), department: z.string().nullable() })).optional(),
+  more: z.boolean().optional(),
   templates: z.array(brief).optional(),
   template: brief
     .extend({
@@ -23,6 +25,7 @@ const response = z.object({
             label: z.string().max(200),
             mode: z.enum(['ACK', 'VIEW', 'EDIT']).default('ACK'),
             users: z.array(z.uuid()),
+            predecessors: z.array(z.number().int().min(1).max(64)).max(63).optional(),
           }),
         )
         .min(1)
@@ -33,8 +36,8 @@ const response = z.object({
 export async function portalReadingDirectory(
   config: AppConfig,
   userId: string,
-  op: 'member' | 'list' | 'template',
-  selection?: { template: number; version: number },
+  op: 'member' | 'list' | 'template' | 'people',
+  selection?: { template?: number; version?: number; search?: string; ids?: string[] },
   db: Prisma.TransactionClient = prisma,
 ) {
   if (
@@ -52,7 +55,8 @@ export async function portalReadingDirectory(
   const q = { sub: who.erpUserId, tenant: who.erpTenantId, op, ...selection, time: Date.now() };
   const proof = createHmac('sha256', config.ERP_SSO_SECRET)
     .update(
-      JSON.stringify(['portal.reading.v1', q.sub, q.tenant, q.op, q.template ?? 0, q.version ?? 0, q.time]),
+      JSON.stringify(['portal.reading.v1', q.sub, q.tenant, q.op, q.template ?? 0, q.version ?? 0, q.time,
+        ...(q.op === 'people' ? [q.search ?? '', q.ids ?? []] : [])]),
     )
     .digest('hex');
   const offline = () =>

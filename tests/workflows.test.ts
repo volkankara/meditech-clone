@@ -95,7 +95,17 @@ test('PostgreSQL üzerinde kurumsal iş akışları', async (t) => {
           VALUES ('test@example.org', 'Pilot çalışan', 'test', 'member', 1);
         INSERT INTO leaves(employee_id, type, start_date, end_date, reason, requested_by)
           VALUES (1, 'annual', '2026-01-01', '2026-01-02', '', 1)`);
+      const beforeParallel = JSON.parse(await readFile(join(folder, 'meta/_journal.json'), 'utf8'));
+      beforeParallel.entries = beforeParallel.entries.filter((entry: { idx: number }) => entry.idx <= 6);
+      for (const entry of beforeParallel.entries) await copyFile(join(folder, entry.tag + '.sql'), join(previous, entry.tag + '.sql'));
+      await writeFile(join(previous, 'meta/_journal.json'), JSON.stringify(beforeParallel));
+      await migrate(upgrade.db, { migrationsFolder: previous });
+      await upgrade.pool.query(`insert into flow_templates (name,revision,version,graph,updated_by) values('Eski şablon',1,1,'{}',1);
+        insert into flow_publications(template_id,version,name,published_by) values(1,1,'Eski şablon',1);
+        insert into flow_steps(template_id,version,position,target_key,label) select 1,1,n,'role:hr','İK' from generate_series(1,3) as n`);
       await migrateDb(upgrade.pool);
+      assert.deepEqual((await upgrade.pool.query('select from_position,to_position from flow_step_edges order by from_position')).rows,
+        [{ from_position: 1, to_position: 2 }, { from_position: 2, to_position: 3 }]);
       const migrated = await upgrade.pool.query(`SELECT e.code, l.organization_id, m.role
         FROM employees e JOIN leaves l ON l.employee_id = e.id
         JOIN organization_members m ON m.employee_id = e.id AND m.organization_id = l.organization_id`);

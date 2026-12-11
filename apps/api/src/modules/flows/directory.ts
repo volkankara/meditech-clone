@@ -12,6 +12,7 @@ export function memberships(org: number) {
     where m.organization_id=${org} and (m.employee_id is null or e.status='active')
   ), recipients as (
     select identity_id,'role:'||role as key from active
+    union all select identity_id,'person:'||identity_id from active
     union all select identity_id,'department:'||department_id from active where department_id is not null
     union all select identity_id,'title:'||title from active where title is not null
     union all select a.identity_id,'group:'||g.group_id from active a join flow_group_members g on g.user_id=a.user_id and g.organization_id=${org}
@@ -22,6 +23,9 @@ export async function directory(db: Database, org: number): Promise<FlowTarget[]
   const base = (
     await db.execute<{ key: string; label: string; kind: FlowTarget['kind'] }>(sql`
     select 'department:'||id key,name label,'department' kind from departments where organization_id=${org}
+    union all select 'person:'||u.identity_id,u.name,'person' from organization_members m join users u on u.id=m.user_id
+      left join employees e on e.organization_id=m.organization_id and e.id=m.employee_id
+      where m.organization_id=${org} and (m.employee_id is null or e.status='active')
     union all select distinct 'title:'||trim(title),trim(title),'title' from employees where organization_id=${org} and status='active' and trim(title)<>''
     union all select 'group:'||id,name,'group' from flow_groups where organization_id=${org}
     union all select 'erp:'||id,name,'erp' from flow_erp_units where organization_id=${org} and active`)

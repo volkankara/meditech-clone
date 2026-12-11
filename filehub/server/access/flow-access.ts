@@ -24,13 +24,14 @@ export async function checkFlowRevision(
   if (!versionId) return;
   const active = await db.readingFlowRun.findFirst({
     where: { versionId, status: 'ACTIVE', grantsAccess: true },
-    select: { id: true, position: true },
+    select: { id: true },
   });
   const observed = observedEdits.get(request);
-  if (observed && (!active || active.id !== observed.id || active.position !== observed.position))
+  if (observed && active?.id !== observed.id)
     throw conflict('FLOW_STEP_CHANGED', 'Düzenleme adımı değişti. Belgeyi yeniden açın.');
   if (!active) return;
-  const grant = await documentFlowGrant(db, await workflowMember(uid, db, true), docId);
+  const grant = await documentFlowGrant(db, await workflowMember(uid, db, true), docId, observed?.position);
+  if (observed && !grant) throw conflict('FLOW_STEP_CHANGED', 'Düzenleme adımı değişti. Belgeyi yeniden açın.');
   if (grant?.id !== active.id || grant.mode !== 'EDIT' || changedBoundary)
     throw forbidden(
       'Etkin adım yalnız yetkili departmanın içerik düzenlemesine açıktır. Alan ve gizlilik düzeyi korunur.',
@@ -57,7 +58,7 @@ export async function workflowMember(
   const result = (async () => {
     const rows = await db.$queryRaw<
       { ok: number }[]
-    >`SELECT 1 AS ok FROM "ReadingFlowRun" r JOIN "User" u ON u."erpTenantId"=r."tenantId" WHERE u.id=${uid}::uuid AND u.status='ACTIVE' AND r.status='ACTIVE' AND r."grantsAccess" LIMIT 1`;
+    >`SELECT 1 AS ok FROM "ReadingFlowRun" r JOIN "User" u ON u."erpTenantId"=r."tenantId" WHERE u.id=${uid}::uuid AND u.status='ACTIVE' AND r.status='ACTIVE' LIMIT 1`;
     if (!rows.length) return;
     try {
       const { tenant, keys } = await portalReadingDirectory(ctx.config, uid, 'member', undefined, db);
@@ -72,10 +73,18 @@ export async function workflowMember(
 // Aliases d and s are also used by documentAccessFrom. Never materialize every document ID in the list query.
 const active = (
   member: FlowMember,
-) => Prisma.sql`FROM "ReadingFlowRun" r JOIN "ReadingFlowStep" st ON st."runId"=r.id AND st.position=r.position
-  WHERE r."versionId"=d."currentVersionId" AND r.status='ACTIVE' AND r."grantsAccess" AND r."tenantId"=${member.tenant}::uuid
-  AND st.key IN (${Prisma.join(member.keys)}) AND st.mode IN ('VIEW','EDIT')
+  taskOnly = false,
+) => Prisma.sql`FROM "ReadingFlowRun" r JOIN "ReadingFlowStep" st ON st."runId"=r.id
+  WHERE r."versionId"=d."currentVersionId" AND r.status='ACTIVE' AND r."tenantId"=${member.tenant}::uuid
+  AND st.decision IS NULL
+  AND NOT EXISTS (SELECT 1 FROM "ReadingFlowEdge" e JOIN "ReadingFlowStep" p ON p."runId"=e."runId" AND p.position=e."fromPosition"
+    WHERE e."runId"=r.id AND e."toPosition"=st.position AND (p.decision IS NULL OR p.decision NOT IN ('APPROVED','ACK')))
+  AND st.key IN (${Prisma.join(member.keys)}) ${taskOnly ? Prisma.empty : Prisma.sql`AND r."grantsAccess" AND st.mode IN ('VIEW','EDIT')`}
   AND d.status NOT IN ('ARCHIVED','CANCELLED') AND s."closedAt" IS NULL`;
+/** A task is counted only within an already authorized list. An ACK never grants visibility. */
+export function flowTaskSql(member: FlowMember | undefined) {
+  return member?.keys.length ? Prisma.sql`EXISTS(SELECT 1 ${active(member, true)})` : Prisma.sql`FALSE`;
+}
 export function flowPermissionSql(
   member: FlowMember | undefined,
   permission: PermissionKey,
@@ -92,12 +101,15 @@ export async function documentFlowGrant(
   db: Prisma.TransactionClient,
   member: FlowMember | undefined,
   doc: string,
+  position?: number,
 ) {
   if (!member?.keys.length) return;
   const records = await db.$queryRaw<
     ActiveGrant[]
   >(Prisma.sql`SELECT a.* FROM "Document" d JOIN "SharedSpace" s ON s.id=d."spaceId"
-    CROSS JOIN LATERAL(SELECT r.id,r.position,st.mode,r.clearance ${active(member)}) a WHERE d.id=${doc}::uuid LIMIT 1`);
+    CROSS JOIN LATERAL(SELECT r.id,st.position,st.mode,r.clearance ${active(member)}
+      ${position === undefined ? Prisma.empty : Prisma.sql`AND st.position=${position}`}
+      ORDER BY (st.mode='EDIT') DESC,st.position LIMIT 1) a WHERE d.id=${doc}::uuid`);
   return records[0];
 }
 export function flowGrants(g: ActiveGrant, documentId: string): Grant[] {

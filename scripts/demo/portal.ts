@@ -5,7 +5,7 @@ import { verifyDetached } from '../../apps/api/src/modules/documents/cms';
 import type { RootDatabase } from '../../apps/api/src/shared/db';
 import { makeDetached } from '../../apps/web/src/modules/documents/p12';
 import { demoEmail } from '../../apps/api/src/shared/auth/routes';
-import { seedReadingExample, seedApprovalExample } from './reading-flows';
+import { seedReadingExample, seedApprovalExample, seedParallelExample } from './reading-flows';
 
 async function exampleSignature(bytes:Buffer) {
   const keys = forge.pki.rsa.generateKeyPair(2048), cert = forge.pki.createCertificate();
@@ -51,6 +51,7 @@ export async function populatePortal(db:RootDatabase, password:string) {
     await tx.execute(sql`create table if not exists local_demo_releases (version integer primary key)`);
     await seedReadingExample(tx,admin.id,hr.id);
     await seedApprovalExample(tx,admin.id,hr.id,member.id);
+    await seedParallelExample(tx,admin.id,hr,editor,member);
     if (!(await tx.execute(sql`insert into local_demo_releases values(1) on conflict do nothing returning version`)).rows.length) return accounts;
     const hash=await hashPassword(password);
     for(const a of accounts) await tx.execute(sql`update users set password_hash=${hash} where id=${a.id}`);

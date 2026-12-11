@@ -9,7 +9,7 @@ import { documentCursor, documentListQuery, parseDocumentCursor, searchFingerpri
 import { AppError, notFound } from "../lib/errors.js";
 import { prisma } from "../lib/prisma.js";
 import { activeTaskSql } from "./document-tasks.js";
-import { flowPermissionSql } from "../access/flow-access.js";
+import { flowTaskSql } from "../access/flow-access.js";
 
 const pageSize = 30;
 export const documentMetadataSearchText = Prisma.sql`dms_document_search(d."title", d."number", d."project", d."company", d."tags", d."type", d."codeDepartment")`;
@@ -71,7 +71,7 @@ export async function listDocuments(userId: string, input: DocumentListQuery, co
     const now = new Date();
     const subject = await loadSubject(userId, { now }, tx);
     const from = documentAccessFrom(userId);
-    const mine=Prisma.sql`(d."assigneeId"=${userId}::uuid OR ${activeTaskSql(userId)} OR ${flowPermissionSql(subject.flowMember,"document.view")})`;
+    const mine=Prisma.sql`(d."assigneeId"=${userId}::uuid OR ${activeTaskSql(userId)} OR ${flowTaskSql(subject.flowMember)})`;
     const where = Prisma.sql`${documentVisibilitySql(subject, now)} AND ${await filters(tx, query, config)} ${query.queue === "mine" ? Prisma.sql`AND ${mine}` : Prisma.empty}`;
     const fingerprint = searchFingerprint(userId, query);
     const cursor = query.after ? parseDocumentCursor(query.after, fingerprint) : null;
@@ -130,7 +130,7 @@ export async function documentStats(userId: string) {
     const [row] = await tx.$queryRaw<Array<Record<string, bigint>>>(Prisma.sql`
       SELECT count(*) FILTER (WHERE ${active}) AS total,
         count(*) FILTER (WHERE d."status"::text IN (${Prisma.join([...pendingStatuses])})) AS review,
-        count(*) FILTER (WHERE (((d."assigneeId" = ${userId}::uuid OR ${activeTaskSql(userId)}) AND d."status" <> 'APPROVED') OR ${flowPermissionSql(subject.flowMember,"document.view")}) AND ${active}) AS assigned,
+        count(*) FILTER (WHERE (((d."assigneeId" = ${userId}::uuid OR ${activeTaskSql(userId)}) AND d."status" <> 'APPROVED') OR ${flowTaskSql(subject.flowMember)}) AND ${active}) AS assigned,
         count(*) FILTER (WHERE d."status" IN ('RETURNED', 'REJECTED')) AS returned,
         COALESCE(sum(v."pageCount"), 0)::bigint AS pages, COALESCE(sum(v."size"), 0)::bigint AS bytes,
         count(*) FILTER (WHERE ${active} AND d."expiry" >= ${today} AND d."expiry" <= ${horizon}) AS expiring,

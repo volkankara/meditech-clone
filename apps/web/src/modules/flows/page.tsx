@@ -7,6 +7,7 @@ import {
   emptyGraph,
   flowSettings,
   orderedSteps,
+  readyCards,
   type FlowGraph,
   type FlowTemplate,
   type FlowSettings,
@@ -51,7 +52,7 @@ function Studio({ data }: { data: FlowSettings }) {
           <small>SİSTEM TANIMLARI</small>
           <h1>İş Akışları</h1>
           <p>
-            Departmanların belgeyi hangi sırayla okuyacağını, düzenleyeceğini veya onaylayacağını belirleyin.
+            Kişilerin ve departmanların belgeyi hangi sırayla veya birlikte okuyup onaylayacağını belirleyin.
           </p>
         </div>
         <span>
@@ -108,7 +109,7 @@ function Editor({
     [name, setName] = useState(item?.name ?? ''),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false),
-    [trial, simulate] = useState(-1);
+    [trial, simulate] = useState<string[] | null>(null);
   const cache = useQueryClient(),
     locked = busy || !!item?.archived;
   async function submit(publish: boolean, archive = false) {
@@ -158,9 +159,10 @@ function Editor({
     /* incomplete drafts may be saved */
   }
   const targetName = (key: string) => data.targets.find((t) => t.key === key)?.label ?? key;
+  const available = trial === null ? [] : readyCards(graph, new Set(trial));
   function change(g: FlowGraph) {
     setGraph(g);
-    simulate(-1);
+    simulate(null);
     onDirty(true);
     setError('');
   }
@@ -189,19 +191,14 @@ function Editor({
       </div>
       <FlowCanvas graph={graph} targets={data.targets} change={change} disabled={locked} />
       <div className="flow-actions">
-        <button
-          type="button"
-          disabled={!chain.length || busy}
-          onClick={() => simulate(trial < 0 || trial >= chain.length ? 0 : trial + 1)}
-        >
+        {(trial === null || !available.length) && <button type="button" disabled={!chain.length || busy} onClick={() => simulate([])}>
           <Play size={15} />
-          {trial < 0
-            ? 'Sırayı dene'
-            : trial >= chain.length
-              ? 'Tekrar dene'
-              : ((chain[trial]!.mode ?? 'ACK') === 'ACK' ? 'Okudum · ' : 'Onayla · ') +
-                targetName(chain[trial]!.key)}
-        </button>
+          {trial === null ? 'Sırayı dene' : 'Tekrar dene'}
+        </button>}
+        {available.map((node) => <button type="button" key={node.id}
+          onClick={() => simulate((done) => [...(done ?? []), node.id])}><Check size={15}/>
+          {((node.mode ?? 'ACK') === 'ACK' ? 'Okudum · ' : 'Onayla · ') + targetName(node.key)}
+        </button>)}
         {!item?.archived && (
           <>
             <button type="button" disabled={busy} onClick={() => void submit(false)}>
@@ -221,10 +218,11 @@ function Editor({
           </>
         )}
       </div>
-      {trial >= 0 && (
+      {trial !== null && (
         <p className="flow-msg" role="status">
-          {trial < chain.length
-            ? 'Prova · Sıradaki adım ' + (trial + 1) + ' / ' + chain.length
+          {available.length
+            ? available.length === 1 ? 'Prova · Sıradaki adım ' + (trial.length + 1) + ' / ' + chain.length
+              : 'Prova · ' + available.length + ' kart aynı anda açık. Karar verecek kişiyi seçin.'
             : 'Prova tamamlandı. Belge kaydı değiştirilmedi.'}
         </p>
       )}

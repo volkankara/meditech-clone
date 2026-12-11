@@ -1,6 +1,6 @@
 {
-  "at": "2026-12-11T10:41:32.763Z",
-  "passed": 62,
+  "at": "2026-12-11T13:10:02.921Z",
+  "passed": 69,
   "failed": 0,
   "results": [
     {
@@ -88,7 +88,7 @@
       "ok": true
     },
     {
-      "name": "Portal · FileHub geçişleri",
+      "name": "Portal · FileHub Belge Merkezi",
       "ok": true
     },
     {
@@ -113,6 +113,30 @@
     },
     {
       "name": "Portal · İşyeri kaydının ayrıntısı /kalite",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Sol menü, aynı adres ve tarayıcı geçmişi",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Dar ekranda bölüm geçişi ve portal menüsü",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Bulunmayan bölümden Belge Merkezi’ne dönüş",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Bağlantı kesintisinden tekrar deneme",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Yerel PDF ve OCR dosyaları",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Oturum, yazma doğrulaması ve kurum sınırı",
       "ok": true
     },
     {
@@ -245,6 +269,10 @@
     },
     {
       "name": "Rol kapsamı · member",
+      "ok": true
+    },
+    {
+      "name": "FileHub · Çalışan yönetim bağlantısında yetki uyarısı görür",
       "ok": true
     },
     {

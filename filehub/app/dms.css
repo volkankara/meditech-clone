@@ -288,3 +288,15 @@ a.dms-link { color: var(--blue-600); text-decoration: underline; text-underline-
 .dms-reading-steps small { font-size: .82rem; }
 .dms-reading-steps li[data-current] { background: var(--blue-50); color: var(--blue-700); }
 .dms-reading-steps li[data-current]::before { background: var(--blue-700); border-color: var(--blue-700); color: white; }
+.dms-direct { display: grid; gap: .7rem; justify-items: start; min-width: 0; }
+.dms-direct fieldset { display: grid; gap: .7rem; width: 100%; min-width: 0; margin: 0; border: 1px solid var(--ink-200); border-radius: .6rem; padding: .8rem; }
+.dms-direct legend { padding-inline: .35rem; font-weight: 650; }
+.dms-direct p { margin: 0; font-size: .9rem; }
+.dms-direct-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(12rem,100%),1fr)); gap: .6rem; }
+.dms-direct-fields label, .dms-chosen-people label { display: grid; gap: .2rem; }
+.dms-people-list { max-height: 12rem; overflow: auto; display: grid; gap: .15rem; border-block: 1px solid var(--ink-200); }
+.dms-people-list label { display: flex; align-items: center; gap: .65rem; padding: .4rem; cursor: pointer; min-height: 2.5rem; }
+.dms-people-list small { display: block; font-size: .8em; }
+.dms-chosen-people { display: grid; gap: .4rem; list-style: none; padding: 0; margin: 0; }
+.dms-chosen-people li { display: flex; align-items: end; flex-wrap: wrap; gap: .6rem; }
+.dms-direct select,.dms-direct input[type=search] { min-width: 0; max-width: 100%; border: 1px solid var(--ink-200); border-radius: .3rem; padding: .4rem; background: white; }

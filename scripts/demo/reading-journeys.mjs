@@ -8,6 +8,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { demoHome, demoPorts, requireAcceptanceProfile } from './config.mjs';
 import { approvalJourneys } from './approval-journeys.mjs';
+import { parallelJourneys } from './parallel-journeys.mjs';
 await requireAcceptanceProfile();
 const { chromium, expect } = createRequire(new URL('../../filehub/package.json', import.meta.url))(
   '@playwright/test',
@@ -262,7 +263,7 @@ try {
     await btn(hr, 'Yeni şablon').click();
     await hr.getByLabel('Şablon adı', { exact: true }).fill(title);
     await btn(hr, 'Yayımla').click();
-    await expect(hr.getByRole('alert')).toContainText('tek bir sırada');
+    await expect(hr.getByRole('alert')).toContainText('en az bir kart');
     const board = hr.getByRole('group', { name: 'Akış şeması' });
     await board.scrollIntoViewIfNeeded();
     for (const [key, y] of [
@@ -275,7 +276,7 @@ try {
     }
     await expect(hr.locator('[data-node]')).toHaveCount(2);
     await btn(hr, 'Yayımla').click();
-    await expect(hr.getByRole('alert')).toContainText('tek bir sırada');
+    await expect(hr.getByRole('alert')).toContainText('Başlangıç kartlarını bağlayın');
     const nodes = hr.locator('[data-node]');
     await drag(hr, nodes.nth(0).locator('[data-out]'), nodes.nth(1).locator('[data-in]'));
     await expect(hr.getByText('Kartlar bağlandı.')).toBeVisible();
@@ -545,7 +546,7 @@ try {
       });
     }
   });
-  await approvalJourneys({
+  const journeyContext = {
     admin,
     hr,
     member,
@@ -564,7 +565,9 @@ try {
     folder,
     expect,
     assert,
-  });
+  };
+  await approvalJourneys(journeyContext);
+  await parallelJourneys(journeyContext);
   assert.deepEqual(errors, []);
   console.log('Tüm akış senaryoları geçti:', passed.length);
 } catch (e) {

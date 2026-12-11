@@ -1644,8 +1644,8 @@ model ReadingFlowRun {
   id String @id @default(uuid()) @db.Uuid
   versionId String @db.Uuid
   tenantId String @db.Uuid
-  templateId Int
-  templateVersion Int
+  templateId Int?
+  templateVersion Int?
   name String @db.VarChar(120)
   status String @db.VarChar(12)
   position Int @default(1)
@@ -1675,7 +1675,18 @@ model ReadingFlowStep {
   readerId String? @db.Uuid
   reader User? @relation("ReadingFlowReader",fields:[readerId],references:[id],onDelete:SetNull)
   run ReadingFlowRun @relation(fields:[runId],references:[id],onDelete:Cascade)
+  incoming ReadingFlowEdge[] @relation("FlowEdgeTo")
+  outgoing ReadingFlowEdge[] @relation("FlowEdgeFrom")
   @@id([runId,position])
+}
+
+model ReadingFlowEdge {
+  runId String @db.Uuid
+  fromPosition Int
+  toPosition Int
+  predecessor ReadingFlowStep @relation("FlowEdgeFrom",fields:[runId,fromPosition],references:[runId,position],onDelete:Cascade,onUpdate:NoAction)
+  successor ReadingFlowStep @relation("FlowEdgeTo",fields:[runId,toPosition],references:[runId,position],onDelete:Cascade,onUpdate:NoAction)
+  @@id([runId,toPosition,fromPosition])
 }
 
 model ReadingFlowRevision {

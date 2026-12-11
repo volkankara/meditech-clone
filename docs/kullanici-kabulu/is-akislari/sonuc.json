@@ -17,7 +17,14 @@
     "B departmanı düzenler ve güncel sürümü onaylar, geçici erişimler kapanır",
     "Gerekçeli ret B’ye erişim açmaz ve iptal geçici erişimi geri alır",
     "Etkin kartta rol üyeliği değişince belge listesi ve içerik erişimi anında değişir",
-    "B için yalnız görüntüleme seçilirse düzenleme açılmaz ve ikinci departmanın reddi kaydedilir"
+    "B için yalnız görüntüleme seçilirse düzenleme açılmaz ve ikinci departmanın reddi kaydedilir",
+    "Tasarımcıda bir kişiden iki kişiye bağlantı, birleşme ve bağımsız prova",
+    "FileHub şablonunda iki kişi birlikte başlar, biri onaylayınca diğerinin kararı beklenir",
+    "Belge ekranından iki kişi aranıp şablonsuz atanır ve eşzamanlı kararlar ayrı kaydedilir",
+    "Geçersiz toplu atama hiçbir alıcıya erişim açmaz, ret ve iptal tüm açık kolları kapatır",
+    "Aynı kişi iki kartta yetkiliyse seçtiği karta karar verir, kalan görüntüleme kartı düzenleme vermez",
+    "İki kişinin okuma teyitleri ayrı görevlerdir, kendi teyidi biten kişinin kalıcı belge erişimi korunur",
+    "Birlikte başlayan üç kişiden biri çıkarılınca diğer ikisinin paralel başlangıcı korunur"
   ],
   "errors": []
 }

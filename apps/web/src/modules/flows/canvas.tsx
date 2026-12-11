@@ -16,7 +16,23 @@ export const kindLabels: Record<FlowTarget['kind'], string> = {
   title: 'Görev unvanı',
   role: 'Portal rolü',
   group: 'Özel rol',
+  person: 'Kişi',
 };
+function layers(graph: FlowGraph) {
+  const levels = new Map<string, number>(), rows: FlowGraph['nodes'][] = [];
+  for (const node of orderedSteps(graph, false)) {
+    const level = Math.max(0, ...graph.edges.filter((e) => e.to === node.id).map((e) => levels.get(e.from)! + 1));
+    levels.set(node.id, level);
+    (rows[level] ??= []).push(node);
+  }
+  return rows;
+}
+function arranged(graph: FlowGraph): FlowGraph {
+  const rows = layers(graph);
+  return { ...graph, nodes: rows.flatMap((row, i) => row.map((node, col) => ({
+    ...node, x: row.length === 1 ? .5 : (col + .5) / row.length, y: rows.length === 1 ? .5 : i / (rows.length - 1),
+  }))) };
+}
 type Hand = {
   pointer: number;
   kind: 'add' | 'move' | 'wire';
@@ -45,9 +61,13 @@ export function FlowCanvas({
     [note, setNote] = useState(''),
     [search, setSearch] = useState(''),
     [kind, setKind] = useState(''),
+    [bulk, setBulk] = useState(false), [recipients, pick] = useState<string[]>([]),
+    [source, setSource] = useState(''), [bulkMode, setBulkMode] = useState<'ACK'|'VIEW'|'EDIT'>('VIEW'),
     [pointer, setPointer] = useState<{ x: number; y: number } | null>(null);
+  const rows = layers(graph), widest = Math.max(1, ...rows.map((row) => row.length));
+  const parallel = graph.edges.some((e, i) => graph.edges.slice(0, i).some((v) => v.from === e.from || v.to === e.to)) || (!!graph.parallelStart && widest > 1);
   const marker = 'arrow' + useId().replaceAll(':', ''),
-    height = Math.max(382, Math.ceil(graph.nodes.length / 2) * 124 + 146),
+    height = Math.max(382, Math.ceil(graph.nodes.length / 2) * 124 + 146, parallel ? rows.length * 110 : 0),
     half = Math.min(106, (width - 32) / 2);
   const labels = new Map(targets.map((t) => [t.key, t]));
   const name = (key: string) => labels.get(key)?.label ?? 'Dizinde bulunmayan kart · ' + key;
@@ -111,6 +131,19 @@ export function FlowCanvas({
     }
     setArmed('');
     setPointer(null);
+  }
+  function addRecipients() {
+    if (!recipients.length || disabled || graph.nodes.length + recipients.length > 64) return;
+    const parent = graph.nodes.find((node) => node.id === source);
+    const additions = recipients.map((key, i) => ({ id: crypto.randomUUID(), key, mode: bulkMode,
+      x: (i + .5) / recipients.length, y: parent ? Math.min(1, parent.y + .35) : .1 }));
+    const combined = { ...graph, nodes: [...graph.nodes, ...additions],
+      parallelStart: graph.parallelStart || (!parent && (graph.nodes.length > 0 || additions.length > 1)),
+      edges: [...graph.edges, ...(parent ? additions.map((n) => ({ from: parent.id, to: n.id })) : [])] };
+    const layout = arranged(combined);
+    const placed = new Map(layout.nodes.map((n) => [n.id,n]));
+    change({ ...combined, nodes: [...graph.nodes, ...additions.map((n) => placed.get(n.id)!)] });
+    setNote(additions.length + ' alıcı eklendi.'); setBulk(false); pick([]); setArmed('');
   }
   function down(e: PointerEvent<HTMLElement>, type: Hand['kind'], key: string) {
     if (disabled || e.button !== 0 || !e.isPrimary) return;
@@ -201,12 +234,26 @@ export function FlowCanvas({
         <h3>
           <Network size={17} /> Organizasyon
         </h3>
+        <button type="button" className="flow-bulk-toggle" aria-expanded={bulk} disabled={disabled}
+          onClick={() => { setBulk(!bulk); setSource(selected); pick([]); setArmed(''); }}>
+          <Users size={16} /> Çoklu atama
+        </button>
+        {bulk && <div className="flow-bulk">
+          <label>Alıcıları nereye bağlayalım?
+            <select aria-label="Bağlantı kaynağı" value={source} onChange={(e) => setSource(e.target.value)}>
+              <option value="">Akışın başlangıcına</option>
+              {graph.nodes.map((n, i) => <option key={n.id} value={n.id}>{i + 1}. {name(n.key)}</option>)}
+            </select></label>
+          <label>Seçilenlerin işlemi<select aria-label="Seçilenlerin işlemi" value={bulkMode} onChange={(e) => setBulkMode(stepMode.parse(e.target.value))}>
+            {stepMode.options.map((m) => <option key={m} value={m}>{stepModeLabels[m]}</option>)}</select></label>
+          <p>Aşağıdaki listeden alıcıları seçin. Her biri için ayrı bir kart eklenir.</p>
+        </div>}
         <label>
           Kart ara
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Departman, unvan veya rol"
+            placeholder="Kişi, departman, unvan veya rol"
           />
         </label>
         <label>
@@ -226,12 +273,14 @@ export function FlowCanvas({
               className="flow-tile"
               key={t.key}
               type="button"
-              disabled={disabled}
+              disabled={disabled || (bulk && !recipients.includes(t.key) && graph.nodes.length + recipients.length >= 64)}
               data-target={t.key}
-              aria-label={t.label + ' kartını ekle · ' + kindLabels[t.kind]}
-              onPointerDown={(e) => down(e, 'add', t.key)}
+              aria-label={t.label + (bulk ? ' seç · ' : ' kartını ekle · ') + kindLabels[t.kind]}
+              aria-pressed={bulk ? recipients.includes(t.key) : undefined}
+              onPointerDown={(e) => { if (!bulk) down(e, 'add', t.key); }}
               onClick={(e) => {
-                if (clicked(t.key, e.detail)) add(t.key);
+                if (bulk) pick((old) => old.includes(t.key) ? old.filter((k) => k !== t.key) : [...old,t.key]);
+                else if (clicked(t.key, e.detail)) add(t.key);
               }}
             >
               <GripVertical size={15} />
@@ -246,13 +295,18 @@ export function FlowCanvas({
           ))}
           {!shown.length && <p>Eşleşen kart yok.</p>}
         </div>
+        {bulk && <button type="button" className="flow-primary" disabled={disabled || !recipients.length} onClick={addRecipients}>
+          {recipients.length ? recipients.length + ' alıcıyı ekle' : 'Alıcıları seçin'}
+        </button>}
       </aside>
       <div className="flow-drawing">
         <div className="flow-instruction">
-          Kartı şemaya sürükleyin veya seçerek ekleyin. Çıkışı bir sonraki kartın girişine bağlayın.
+          Bir kartın çıkışını birden fazla kartın girişine bağlayabilirsiniz. Birleşen kart her önceki kararı bekler.
         </div>
+        <label className="flow-parallel-start"><input type="checkbox" checked={!!graph.parallelStart} disabled={disabled}
+          onChange={(e) => change({ ...graph, parallelStart: e.target.checked })}/> Birden fazla kart birlikte başlasın</label>
         <div className="flow-scroll">
-          <div className="flow-board" ref={board} style={{ height }} role="group" aria-label="Akış şeması">
+          <div className="flow-board" ref={board} style={{ height, minWidth: parallel ? widest * 250 + 210 : undefined }} role="group" aria-label="Akış şeması">
             <svg aria-hidden="true" width="100%" height={height}>
               <defs>
                 <marker
@@ -272,7 +326,8 @@ export function FlowCanvas({
                   b = graph.nodes.find((n) => n.id === e.to);
                 return a && b ? (
                   <path
-                    key={e.from}
+                    key={e.from + ':' + e.to}
+                    data-edge={e.from + ':' + e.to}
                     d={renderPath(pos(a), pos(b))}
                     fill="none"
                     stroke="currentColor"
@@ -338,7 +393,7 @@ export function FlowCanvas({
                     <span>
                       <b>{name(n.key)}</b>
                       <small>
-                        {chain.length ? chain.findIndex((v) => v.id === n.id) + 1 + '. adım · ' : ''}
+                        {chain.length ? (parallel ? 'Kart ' + (chain.findIndex((v) => v.id === n.id) + 1) : (chain.findIndex((v) => v.id === n.id) + 1) + '. adım') + ' · ' : ''}
                         {stepModeLabels[n.mode ?? 'ACK']}
                       </small>
                     </span>
@@ -380,8 +435,9 @@ export function FlowCanvas({
         <div className="flow-canvas-tools">
           <span role="status">
             {note ||
-              (chain.length ? chain.map((n) => name(n.key)).join(' → ') : 'Bağlantılar henüz tamamlanmadı.')}
+              (chain.length ? parallel ? chain.length + ' kart · ' + graph.edges.length + ' bağlantı' : chain.map((n) => name(n.key)).join(' → ') : 'Bağlantılar henüz tamamlanmadı.')}
           </span>
+          {graph.nodes.length > 1 && <button type="button" disabled={disabled} onClick={() => change(arranged(graph))}><Network size={14}/> Şemayı düzenle</button>}
           {selectedNode && !disabled && (
             <div>
               <label>
@@ -405,6 +461,13 @@ export function FlowCanvas({
                   ))}
                 </select>
               </label>
+              {graph.edges.filter((e) => e.from === selected || e.to === selected).length > 1 && <details>
+                <summary>Tek bağlantı kaldır</summary>
+                {graph.edges.filter((e) => e.from === selected || e.to === selected).map((edge) => <button key={edge.from + edge.to} type="button"
+                  onClick={() => change({ ...graph, edges: graph.edges.filter((e) => e !== edge) })}><Unlink size={13}/>
+                  {name(graph.nodes.find((n) => n.id === edge.from)!.key)} → {name(graph.nodes.find((n) => n.id === edge.to)!.key)}
+                </button>)}
+              </details>}
               <button
                 type="button"
                 onClick={() => {
@@ -423,6 +486,7 @@ export function FlowCanvas({
                 type="button"
                 onClick={() => {
                   change({
+                    ...graph,
                     nodes: graph.nodes.filter((n) => n.id !== selected),
                     edges: graph.edges.filter((e) => e.from !== selected && e.to !== selected),
                   });

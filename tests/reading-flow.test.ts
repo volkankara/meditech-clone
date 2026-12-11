@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { flowGraph, orderedSteps, type FlowGraph } from '@portal/contracts';
+import { flowGraph, orderedSteps, readyCards, type FlowGraph } from '@portal/contracts';
 import { erpSource, readErpUnits } from '../apps/api/src/modules/flows/erp';
 test('Aynı şablonun kartları bağımsız işlem türleri taşır, tanımsız bir erişim düzeyi yayımlanamaz', () => {
   const id = randomUUID();
@@ -20,25 +20,32 @@ test('Yayımlanan sıra kart ekleme veya ekran koordinatları yerine bağlantıl
   assert.deepEqual(orderedSteps(graph([e(b, c), e(a, b)]), true), [a, b, c]);
   assert.deepEqual(orderedSteps(graph([], [b]), true), [b]);
 });
-test('Taslak ayrı parçalar barındırabilir. Yayın tek bir eksiksiz sıra ister', () => {
+test('Birden fazla başlangıç taslakta tutulabilir ve yayımlamak için açıkça seçilir', () => {
   assert.doesNotThrow(() => orderedSteps(graph([e(a, b)]), false));
   assert.doesNotThrow(() => orderedSteps(graph([], []), false));
   for (const g of [graph([], []), graph([]), graph([e(a, b)])]) assert.throws(() => orderedSteps(g, true));
+  assert.doesNotThrow(() => orderedSteps({ ...graph([]), parallelStart: true }, true));
 });
-test('Döngü, kendine bağlantı, eksik kart, çift kenar, paralel kol ve birleşen iki kol engellenir', () => {
+test('Döngü, kendine bağlantı, eksik kart ve çift kenar engellenir', () => {
   for (const g of [
     graph([e(a, a)]),
     graph([e(a, b), e(b, a)]),
     graph([e(a, c)], [a, b]),
     graph([e(a, b), e(a, b)]),
-    graph([e(a, b), e(a, c)]),
-    graph([e(a, c), e(b, c)]),
     graph([], [a, a]),
   ])
     assert.throws(() => orderedSteps(g, false));
   assert.equal(flowGraph.safeParse(graph([], [{ ...a, x: 1.1 }])).success, false);
   const many = Array.from({ length: 65 }, () => ({ ...a, id: randomUUID() }));
   assert.equal(flowGraph.safeParse(graph([], many)).success, false);
+});
+test('İki alıcı beraber açılır, bağımsız kollar kendi hızında ilerler ve son kart iki kararı bekler', () => {
+  const d = { ...a, id: randomUUID() }, f = { ...a, id: randomUUID() };
+  const g = graph([e(a,b),e(a,c),e(c,d),e(b,f),e(d,f)], [a,b,c,d,f]);
+  assert.deepEqual(orderedSteps(g, true).map((n) => n.id), [a,b,c,d,f].map((n) => n.id));
+  const ready = (...items: (typeof a)[]) => readyCards(g, new Set(items.map((n) => n.id))).map((n) => n.id);
+  assert.deepEqual(ready(a), [b.id,c.id]); assert.deepEqual(ready(a,c), [b.id,d.id]);
+  assert.deepEqual(ready(a,c,d), [b.id]); assert.deepEqual(ready(a,c,d,b), [f.id]);
 });
 const tenant = randomUUID(),
   uid = randomUUID(),

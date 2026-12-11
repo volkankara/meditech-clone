@@ -206,6 +206,13 @@
   color: var(--violet);
   pointer-events: none;
 }
+.flow-bulk { display: grid; gap: .6rem; grid-column: 1 / -1; }
+.flow-bulk p { font-size: .8rem; color: var(--muted); }
+.flow-tile[aria-pressed] { touch-action: pan-y; cursor: pointer; }
+.flow-page .flow-tile[aria-pressed=true] { background: var(--wash); border-color: var(--violet); }
+.flow-palette .flow-bulk-toggle { justify-content: flex-start; color: var(--violet); }
+.flow-page .flow-parallel-start { display: flex; align-items: center; gap: .45rem; padding: .4rem .85rem; }
+.flow-canvas-tools details button { display: flex; margin-top: .3rem; }
 .flow-placeholder {
   position: absolute;
   inset: 0;

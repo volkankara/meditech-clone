@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { id, requiredText } from './common';
 
-export const targetKind = z.enum(['department', 'title', 'role', 'group', 'erp']);
+export const targetKind = z.enum(['department', 'title', 'role', 'group', 'erp', 'person']);
 export const flowTarget = z.object({
   key: z.string().min(1).max(170),
   label: z.string(),
@@ -27,40 +27,44 @@ export const graphNode = z
 export const flowGraph = z
   .object({
     nodes: z.array(graphNode).max(64),
-    edges: z.array(z.object({ from: z.uuid(), to: z.uuid() }).strict()).max(63),
+    edges: z.array(z.object({ from: z.uuid(), to: z.uuid() }).strict()).max((64 * 63) / 2),
+    parallelStart: z.boolean().optional(),
   })
   .strict();
 export type FlowGraph = z.infer<typeof flowGraph>;
 export const emptyGraph = (): FlowGraph => ({ nodes: [], edges: [] });
-/** An acknowledgement activates exactly one next step. Drafts may contain unconnected chains. */
+/** Stable topological positions identify cards. They do not serialize independent branches. */
 export function orderedSteps(graph: FlowGraph, publishing: boolean) {
-  const nodes = new Map(graph.nodes.map((n) => [n.id, n])),
-    next = new Map<string, string>(),
-    previous = new Set<string>();
+  const nodes = new Map(graph.nodes.map((n) => [n.id, n]));
+  const next = new Map(graph.nodes.map((n) => [n.id, new Set<string>()]));
+  const remaining = new Map(graph.nodes.map((n) => [n.id, 0]));
   if (nodes.size !== graph.nodes.length) throw new Error('Her kartın kimliği farklı olmalıdır.');
   for (const { from, to } of graph.edges) {
     if (!nodes.has(from) || !nodes.has(to)) throw new Error('Bağlantının iki ucu da şemada olmalıdır.');
     if (from === to) throw new Error('Bir kart kendisine bağlanamaz.');
-    if (next.has(from) || previous.has(to))
-      throw new Error('Her kartın en fazla bir girişi ve bir çıkışı olabilir.');
-    next.set(from, to);
-    previous.add(to);
+    const children = next.get(from)!;
+    if (children.has(to)) throw new Error('Bu iki kart zaten bağlı.');
+    children.add(to);
+    remaining.set(to, remaining.get(to)! + 1);
   }
-  const seen = new Set<string>(),
-    starts = graph.nodes.filter((n) => !previous.has(n.id)),
-    ordered = [];
-  for (const start of starts) {
-    let cursor: string | undefined = start.id;
-    while (cursor !== undefined && !seen.has(cursor)) {
-      seen.add(cursor);
-      ordered.push(nodes.get(cursor)!);
-      cursor = next.get(cursor);
+  const ordered = graph.nodes.filter((n) => remaining.get(n.id) === 0);
+  const roots = ordered.length;
+  for (let i = 0; i < ordered.length; i++) {
+    for (const id of next.get(ordered[i]!.id)!) {
+      const count = remaining.get(id)! - 1;
+      remaining.set(id, count);
+      if (count === 0) ordered.push(nodes.get(id)!);
     }
   }
-  if (seen.size !== nodes.size) throw new Error('Akışta döngü olamaz.');
-  if (publishing && (!nodes.size || starts.length !== 1))
-    throw new Error('Yayımlamak için bütün kartları tek bir sırada bağlayın.');
+  if (ordered.length !== nodes.size) throw new Error('Akışta döngü olamaz.');
+  if (publishing && !nodes.size) throw new Error('Yayımlamak için en az bir kart ekleyin.');
+  if (publishing && roots > 1 && !graph.parallelStart)
+    throw new Error('Başlangıç kartlarını bağlayın veya “Birden fazla kart birlikte başlasın” seçeneğini açın.');
   return ordered;
+}
+export function readyCards(graph: FlowGraph, completed: ReadonlySet<string>) {
+  const waiting = new Set(graph.edges.filter((edge) => !completed.has(edge.from)).map((edge) => edge.to));
+  return graph.nodes.filter((card) => !completed.has(card.id) && !waiting.has(card.id));
 }
 export const flowInput = z
   .object({

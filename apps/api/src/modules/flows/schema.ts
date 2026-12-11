@@ -8,6 +8,8 @@ import {
   jsonb,
   serial,
   primaryKey,
+  foreignKey,
+  check,
   uniqueIndex,
   timestamp,
   index,
@@ -102,6 +104,20 @@ export const flowSteps = pgTable(
   },
   (t) => [primaryKey({ columns: [t.organizationId, t.templateId, t.version, t.position] })],
 );
+export const flowStepEdges = pgTable('flow_step_edges', {
+  organizationId: org(),
+  templateId: integer('template_id').notNull(),
+  version: integer().notNull(),
+  fromPosition: integer('from_position').notNull(),
+  toPosition: integer('to_position').notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.organizationId, t.templateId, t.version, t.toPosition, t.fromPosition] }),
+  foreignKey({ name: 'flow_edge_from', columns: [t.organizationId, t.templateId, t.version, t.fromPosition],
+    foreignColumns: [flowSteps.organizationId, flowSteps.templateId, flowSteps.version, flowSteps.position] }).onDelete('cascade'),
+  foreignKey({ name: 'flow_edge_to', columns: [t.organizationId, t.templateId, t.version, t.toPosition],
+    foreignColumns: [flowSteps.organizationId, flowSteps.templateId, flowSteps.version, flowSteps.position] }).onDelete('cascade'),
+  check('flow_edge_forward', sql`${t.fromPosition}<${t.toPosition}`),
+]);
 export const flowEvents = pgTable(
   'flow_events',
   {

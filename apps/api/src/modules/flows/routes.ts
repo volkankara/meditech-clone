@@ -70,6 +70,12 @@ async function save(db: Database, a: Actor, templateId: number | null, body: unk
           sql`,`,
         )}`,
       );
+      if (input.graph.edges.length) {
+        const positions = new Map(order.map((n, i) => [n.id, i + 1]));
+        await tx.execute(sql`insert into flow_step_edges(template_id,version,from_position,to_position) values ${sql.join(
+          input.graph.edges.map(({ from, to }) => sql`(${record.id},${record.version},${positions.get(from)!},${positions.get(to)!})`), sql`,`,
+        )}`);
+      }
     }
     await event(tx, a, input.publish ? 'publish' : 'save', record.id + '/' + record.version);
     return { id: record.id };
