@@ -5,6 +5,7 @@ import { verifyDetached } from '../../apps/api/src/modules/documents/cms';
 import type { RootDatabase } from '../../apps/api/src/shared/db';
 import { makeDetached } from '../../apps/web/src/modules/documents/p12';
 import { demoEmail } from '../../apps/api/src/shared/auth/routes';
+import { seedReadingExample } from './reading-flows';
 
 async function exampleSignature(bytes:Buffer) {
   const keys = forge.pki.rsa.generateKeyPair(2048), cert = forge.pki.createCertificate();
@@ -48,6 +49,7 @@ export async function populatePortal(db:RootDatabase, password:string) {
       insert into attendance_allocations (organization_id,attendance_id,centre,minutes)
       select 1,id,'Saha bakımı',300 from inserted where minutes>0 union all select 1,id,'Atölye',180 from inserted where minutes>0`);
     await tx.execute(sql`create table if not exists local_demo_releases (version integer primary key)`);
+    await seedReadingExample(tx,admin.id,hr.id);
     if (!(await tx.execute(sql`insert into local_demo_releases values(1) on conflict do nothing returning version`)).rows.length) return accounts;
     const hash=await hashPassword(password);
     for(const a of accounts) await tx.execute(sql`update users set password_hash=${hash} where id=${a.id}`);

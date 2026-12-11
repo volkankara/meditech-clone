@@ -279,3 +279,6 @@ a.dms-link { color: var(--blue-600); text-decoration: underline; text-underline-
 .quality-events { margin: 0; padding-inline-start: 1.5rem; }
 .quality-events li + li { margin-top: .65rem; }
 .quality-events p { margin: .25rem 0; overflow-wrap: anywhere; }
+.dms-reading .section-heading,.dms-reading h3,.dms-reading form {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.dms-reading .section-heading {justify-content:space-between}.dms-reading form {align-items:flex-end}.dms-reading form label {display:grid;gap:5px}
+.dms-reading>button {justify-self:start}.dms-reading-steps {margin:0;padding-inline-start:28px}.dms-reading-steps li {padding:8px}.dms-reading-steps li span {display:block}.dms-reading-steps li[data-current] {color:var(--blue-700);font-weight:600}

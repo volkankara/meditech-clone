@@ -28,6 +28,13 @@ jobs:
       - run: npm audit --audit-level=high && npm --prefix filehub audit --audit-level=high && npm --prefix apps/mobile audit --audit-level=high
       - name: Birleşik ekranlar ve veri kalıcılığı
         shell: bash
+        env:
+          # Yalnız bu çalıştırıcıda açılan örnek ERP. Harici kurum hesabı kullanılmaz.
+          FLOW_TEST_ERP_PORT: '18761'
+          FLOW_ERP_API_URL: http://127.0.0.1:18761/api
+          FLOW_ERP_READ_TOKEN: local-acceptance-only
+          FLOW_ERP_TENANT_ID: b67d4af7-71e1-4872-88f5-a85e47b40bd2
+          FLOW_ERP_ORGANIZATION_ID: '1'
         run: |
           set -euo pipefail
           mkdir -p .local
@@ -53,6 +60,7 @@ jobs:
           node scripts/demo/inventory.mjs >.local/ikinci-sayim.json
           diff -u .local/ilk-sayim.json .local/ikinci-sayim.json
           npm run demo:check:ui
+          npm run demo:check:flows
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -61,6 +69,7 @@ jobs:
           path: |
             .local/birlesik-demo-ui-kabul-ci/kabul/*
             .local/birlesik-demo-ui-kabul-ci/kullanici-kabulu/*/sonuclar.json
+            .local/birlesik-demo-ui-kabul-ci/akis-kabulu/*/
   filehub-integration:
     runs-on: ubuntu-latest
     timeout-minutes: 55

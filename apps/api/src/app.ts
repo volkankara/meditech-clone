@@ -3,6 +3,9 @@ import { workspaceRouter } from './modules/filehub/workspace';
 import { filehubConfig, filehubRoutes } from './modules/filehub/routes';
 import { safetyRoutes } from './modules/safety/routes';
 import { organizationRoutes } from './modules/organization/routes';
+import { flowRoutes } from './modules/flows/routes';
+import { erpSource } from './modules/flows/erp';
+import { flowBridge } from './modules/flows/bridge';
 import express from 'express';
 import helmet from 'helmet';
 import { randomUUID } from 'node:crypto';
@@ -92,6 +95,7 @@ export function createApp(
   const bridge = filehubRoutes(db,filehub);
   app.use(['/api/iam', '/api/integrations/filehub'], express.json({ limit: '4kb' }));
   app.use('/api', bridge);
+  app.use('/api', flowBridge(db,filehub));
   app.use('/api', (_req, res, next) => {
     activeUser(res);
     next();
@@ -99,6 +103,7 @@ export function createApp(
   app.use('/api/documents', express.json({ limit: '7mb' }), documentRoutes(db));
   app.use('/api/hr', express.json({ limit: '32kb' }), hrRoutes(db));
   app.use('/api/organization', express.json({ limit: '32kb' }), organizationRoutes(db));
+  app.use('/api/system/flows', express.json({limit:'64kb'}), flowRoutes(db,erpSource(options.integrationsEnv??process.env)));
   app.use('/api/safety', express.json({ limit: '32kb' }), safetyRoutes(db));
   app.use('/api/quality', express.json({ limit: '32kb' }), qualityRoutes(db));
   app.use('/api', workspaceRoutes(db));

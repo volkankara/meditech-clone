@@ -13,6 +13,8 @@ npm run demo
 
 ## FileHub Kalite Merkezi
 
+[Sistem Tanımları ve belge okuma akışları](docs/SISTEM-TANIMLARI-IS-AKISLARI.md) kılavuzu, tasarım yetkisi vermeyi, İK ve Genel Müdür kartlarını bağlamayı, ERP departmanı eşlemeyi ve yayımlanan şablonu FileHub’da bir belge sürümüne atamayı açıklar.
+
 Bu dalda Buray Kurumsal Portal depo kökünde, FileHub ise `filehub/` dizininde bulunur. FileHub komutlarını bu dizinde çalıştırın. [FileHub kurulumu](filehub/README.md)
 
 Kalite Merkezi, yayımlanmış belge sürümlerinin dağıtımını ve kişi bazında okuma teyidini izler. İç denetim bulgusundan DÖF açabilir, kaynağına dönebilir ve kapanış durumunu bulgu ekranından izleyebilirsiniz. DÖF kaydı kök nedeni, aksiyonları, kanıtları ve bağımsız etkinlik değerlendirmesini içerir. [Kalite Merkezi kullanım kılavuzu](filehub/docs/document-management.md#kalite-merkezi)

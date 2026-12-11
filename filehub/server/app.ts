@@ -20,6 +20,7 @@ import { documentCodeRoutes } from "./routes/document-codes.js";
 import { documentRelationRoutes } from "./routes/document-relations.js";
 import { documentTaskRoutes } from "./routes/document-tasks.js";
 import { distributionRoutes } from "./routes/distribution.js";
+import { readingFlowRoutes } from "./routes/reading-flows.js";
 import { qualityRoutes } from "./routes/quality.js";
 import { calibrationRoutes } from "./routes/calibration.js";
 import { supplierRoutes } from "./routes/supplier-quality.js";
@@ -133,6 +134,7 @@ export async function buildApp(config: AppConfig) {
   await documentRelationRoutes(app);
   await documentTaskRoutes(app);
   await distributionRoutes(app);
+  await readingFlowRoutes(app,config);
   await qualityRoutes(app, config);
   await calibrationRoutes(app);
   await supplierRoutes(app, config);

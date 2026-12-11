@@ -142,6 +142,24 @@ test('PostgreSQL üzerinde kurumsal iş akışları', async (t) => {
     hr = await login('hr');
   const refs = await read('/lookups', admin, lookups);
   const self = (await read('/auth/session', member, session)).user!;
+  await t.test('Şablon tasarımı, üyelik, kurum yalıtımı, eşzamanlı yayın ve arşiv',async()=>{
+    const base='/system/flows', readState=async(cookie:string)=>(await send(base,cookie)).json();
+    assert.equal((await send(base,member)).status,403);
+    assert.equal((await send(base+'/designers/'+self.id,member,{enabled:true},'PUT')).status,403);
+    assert.equal((await send(base+'/designers/'+self.id,admin,{enabled:true},'PUT')).status,200);
+    const design=await readState(member);assert.equal(design.admin,false);assert.deepEqual(design.members,[]);
+    const node={id:randomUUID(),key:'role:member',x:.5,y:.5}, body={name:'Test yayın',graph:{nodes:[node],edges:[]},revision:0,publish:true};
+    assert.equal((await send(base+'/templates',member,{...body,graph:{nodes:[{...node,key:'department:999999'}],edges:[]}})).status,422);
+    const created=await send(base+'/templates',member,body);assert.equal(created.status,201);
+    const {id:template} = await created.json(),path=base+'/templates/'+template;
+    const writes=await Promise.all([send(path,member,{...body,name:'Güncel ad',revision:1},'PUT'),send(path,member,{...body,name:'Güncel ad',revision:1},'PUT')]);assert.deepEqual(writes.map(x=>x.status).sort(),[200,409]);
+    const pubs=(await pool.query('select name,version from flow_publications where template_id=$1 order by version',[template])).rows;assert.deepEqual(pubs,[{name:'Test yayın',version:1},{name:'Güncel ad',version:2}]);
+    const other=(await pool.query("insert into organizations(name) values('Akış testi kurumu') returning id")).rows[0].id;
+    const c=await pool.connect();try{await c.query('begin');await c.query('set local role buray_portal_scoped');await c.query("select set_config('portal.organization',$1,true)",[String(other)]);assert.equal((await c.query('select * from flow_publications')).rowCount,0);assert.equal((await c.query('select * from flow_designers')).rowCount,0);await c.query('rollback');}finally{c.release();}
+    assert.equal((await send(path+'/archive',member,{revision:2})).status,200);assert.equal((await send(path,member,{...body,revision:3},'PUT')).status,409);
+    assert.equal((await send(base+'/designers/'+self.id,admin,{enabled:false},'PUT')).status,200);assert.equal((await send(base,member)).status,403);
+    assert.equal((await send('/integrations/filehub/reading-context','',{sub:randomUUID(),tenant:randomUUID(),time:Date.now(),op:'list'})).status,403);
+  });
   await t.test('FileHub bağlantısı etkin kurum ve oturum ile sınırlandırılır', async () => {
     assert.equal(filehubConfig({},true),undefined);
     assert.throws(()=>filehubConfig(integrationsEnv,true));

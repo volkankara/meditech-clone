@@ -163,6 +163,7 @@ export async function documentRoutes(app: FastifyInstance, config: AppConfig, ne
     const policy = externalServicePolicy(config, settings.aiClassification);
     return {
       maxDocumentBytes: config.DMS_MAX_DOCUMENT_BYTES,
+      readingFlowsEnabled: Boolean(config.MEDITECH_PORTAL_URL && config.ERP_AUTH_ENABLED && (await prisma.user.findUnique({where:{id:request.auth!.userId},select:{erpTenantId:true}}))?.erpTenantId),
       serverProcessing: config.DMS_SERVER_PROCESSING_ENABLED,
       documentTypes: typeDefinitions.map((type) => type.name),
       typeDefinitions,

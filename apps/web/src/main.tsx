@@ -1,6 +1,6 @@
 import { FilehubPage } from './modules/filehub/page';
 import { QualityPage, SafetyPage, WorkplacesPage } from './modules/operations/pages';
-import { StrictMode, useEffect } from 'react';
+import { lazy, StrictMode, Suspense, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
@@ -15,6 +15,7 @@ import { hrRoutes } from './modules/hr/routes';
 import { documentRoutes } from './modules/documents/routes';
 import { workspaceRoutes } from './modules/workspace/routes';
 
+const FlowPage = lazy(() => import('./modules/flows/page').then(({FlowPage}) => ({default: FlowPage})));
 const client = new QueryClient({
   defaultOptions: {
     queries: {
@@ -60,6 +61,7 @@ function App() {
               <Route element={<Layout />}>
                 {workspaceRoutes}
                 <Route path="/filehub/*" element={<FilehubPage />} />
+                <Route path="/sistem-tanimlari/is-akislari" element={<Suspense fallback={<p role="status">İş akışları yükleniyor…</p>}><FlowPage /></Suspense>} />
                 <Route path="/isyerleri" element={<WorkplacesPage />} />
                 <Route path="/isg/:id?" element={<SafetyPage />} />
                 <Route path="/kalite/:id?" element={<QualityPage />} />

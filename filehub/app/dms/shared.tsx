@@ -19,6 +19,7 @@ export function selectedCodeDefinition(definitions: DocumentCodeDefinition[], ty
 // Belge Merkezi istemci tipleri, etiketleri ve ortak form parçaları.
 
 export type DmsSettings = {
+  readingFlowsEnabled?: boolean;
   serverProcessing?: boolean;
   maxDocumentBytes: number;
   documentTypes: string[];

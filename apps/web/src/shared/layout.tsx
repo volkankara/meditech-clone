@@ -19,6 +19,7 @@ import {
   Grid3X3,
   LogOut,
   Menu as MenuIcon,
+  Settings,
   HardHat,
   Users,
   X,
@@ -80,6 +81,7 @@ const groups: { name: string; icon: LucideIcon; items: NavItem[] }[] = [
       { path: '/dokumanlar/teslim-edilen', label: 'Teslim Edilen Belgeler' },
     ],
   },
+  {name:'Sistem Tanımları',icon:Settings,items:[{path:'/sistem-tanimlari/is-akislari',label:'İş Akışları'}]},
 ];
 const navItems = groups.flatMap((g) => g.items).sort((a, b) => b.path.length - a.path.length);
 function currentItem(pathname: string) {
@@ -118,7 +120,8 @@ function Nav({
   const go = useNavigate();
   const activeGroup = groups.find((group) => group.items.includes(current));
   const [expanded, setExpanded] = useState(activeGroup?.name);
-  const visible = (item: NavItem) => !item.allow || item.allow(role);
+  const flowAccess=useRead('/system/flows/capability',z.object({design:z.boolean()}),role!=='admin');
+  const visible = (item: NavItem) => item.path==='/sistem-tanimlari/is-akislari' ? role==='admin'||flowAccess.data?.design===true : !item.allow || item.allow(role);
   function pageLink(item: NavItem) {
     const Icon = item.icon;
     return (

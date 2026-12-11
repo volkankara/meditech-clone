@@ -1,0 +1,79 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import { Router } from 'express';
+import { sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { id } from '@portal/contracts';
+import type { RootDatabase } from '../../shared/db';
+import { ensure } from '../../shared/http';
+import type { FilehubConfig } from '../filehub/routes';
+import { memberships } from './directory';
+
+// Read-only service contract. This uses a separate signing domain from ERP login tickets.
+const query = z
+  .object({
+    sub: z.uuid(),
+    tenant: z.uuid(),
+    op: z.enum(['member', 'list', 'template']),
+    template: id.optional(),
+    version: id.optional(),
+    time: z.number().int(),
+  })
+  .strict();
+export function flowBridge(db: RootDatabase, config: FilehubConfig | undefined) {
+  const r = Router();
+  r.post('/integrations/filehub/reading-context', async (req, res) => {
+    ensure(config, 503, 'FileHub bağlantısı yapılandırılmamış.');
+    const q = query.parse(req.body);
+    const mac = createHmac('sha256', config.secret)
+      .update(
+        JSON.stringify(['portal.reading.v1', q.sub, q.tenant, q.op, q.template ?? 0, q.version ?? 0, q.time]),
+      )
+      .digest('hex');
+    const supplied = Buffer.from(req.get('x-reading-proof') ?? '');
+    ensure(
+      supplied.length === 64 &&
+        timingSafeEqual(Buffer.from(mac), supplied) &&
+        Math.abs(Date.now() - q.time) < 30_000,
+      403,
+      'Servis kimliği doğrulanamadı.',
+    );
+    const org = config.organizationId;
+    const me =
+      await db.execute(sql`select 1 from users u join organization_members m on u.id=m.user_id join organizations o on o.id=m.organization_id
+      left join employees e on e.id=m.employee_id and e.organization_id=o.id where o.id=${org} and o.identity_id=${q.tenant}::uuid and u.identity_id=${q.sub}::uuid and (m.employee_id is null or e.status='active')`);
+    ensure(me.rows.length, 403, 'Etkin kurum üyeliği gerekli.');
+    const keys = (
+      await db.execute<{ key: string }>(
+        sql`${memberships(org)} select key from recipients where identity_id=${q.sub}::uuid`,
+      )
+    ).rows.map((x) => x.key);
+    const published = sql`from flow_templates t join flow_publications p on p.organization_id=t.organization_id and p.template_id=t.id and p.version=t.version where t.organization_id=${org} and not t.archived`;
+    if (q.op === 'member') {
+      res.json({ keys });
+      return;
+    }
+    if (q.op === 'list') {
+      res.json({
+        keys,
+        templates: (await db.execute(sql`select t.id,p.name,p.version ${published} order by p.name,t.id`))
+          .rows,
+      });
+      return;
+    }
+    ensure(q.template && q.version, 422, 'Şablon ve sürüm gerekli.');
+    const tpl = (
+      await db.execute<{ id: number; name: string; version: number }>(
+        sql`select t.id,p.name,p.version ${published} and t.id=${q.template} and p.version=${q.version}`,
+      )
+    ).rows[0];
+    ensure(tpl, 409, 'Şablon arşivlenmiş veya yeni sürümü yayımlanmış. Listeyi yenileyin.');
+    const steps = (
+      await db.execute<{ key: string; label: string; users: string[] }>(sql`${memberships(org)}
+      select s.target_key as key,s.label,coalesce(array_agg(r.identity_id) filter(where r.identity_id is not null),'{}') as users
+      from flow_steps s left join recipients r on r.key=s.target_key where s.organization_id=${org} and s.template_id=${tpl.id} and s.version=${tpl.version}
+      group by s.position,s.target_key,s.label order by s.position`)
+    ).rows;
+    res.json({ keys, template: { ...tpl, steps } });
+  });
+  return r;
+}

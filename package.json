@@ -22,7 +22,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node --env-file-if-exists=.env dist/api/manage.js migrate",
     "user:create": "node --env-file-if-exists=.env dist/api/manage.js user",
-    "test": "tsx --test tests/workflows.test.ts tests/web-serving.test.ts"
+    "test": "tsx --test tests/workflows.test.ts tests/web-serving.test.ts tests/reading-flow.test.ts",
+    "demo:check:flows": "node scripts/demo/reading-journeys.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.0",

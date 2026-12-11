@@ -8,6 +8,7 @@ import { DocumentPreview } from "./document-preview";
 import { DocumentRelationsPanel } from "./document-relations";
 import { DocumentTasksPanel } from "./document-tasks";
 import { DistributionPanel } from "./distribution";
+import { ReadingFlowPanel } from "./reading-flow";
 import { DocumentRetentionPanel } from "./retention";
 import {
   actionLabels,
@@ -39,7 +40,7 @@ import {
   type TransferTarget,
 } from "./shared";
 
-type DetailTab = "distribution" | "tasks" | "preview" | "metadata" | "relations" | "versions" | "history" | "comments" | "contract" | "activity" | "access" | "retention";
+type DetailTab = "reading" | "distribution" | "tasks" | "preview" | "metadata" | "relations" | "versions" | "history" | "comments" | "contract" | "activity" | "access" | "retention";
 type ReasonMode = "reject" | "return" | "cancel" | "revise" | null;
 type PickerMode = "assign" | "forward" | null;
 type CandidateGroup = { label: string | null; items: AssigneeCandidate[] };
@@ -525,6 +526,7 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, initialT
           <button type="button" {...tabAttributes("metadata")} className={tab === "metadata" ? "active" : ""}>Belge bilgileri</button>
           <button type="button" {...tabAttributes("tasks")} className={tab === "tasks" ? "active" : ""}>Görevler</button>
           <button type="button" {...tabAttributes("distribution")} className={tab === "distribution" ? "active" : ""}>Dağıtım ve okuma</button>
+          {settings?.readingFlowsEnabled && <button type="button" {...tabAttributes("reading")} className={tab === "reading" ? "active" : ""}>Okuma akışı</button>}
           <button type="button" {...tabAttributes("relations")} className={tab === "relations" ? "active" : ""}>İlişkiler</button>
           <button type="button" {...tabAttributes("retention")} className={tab === "retention" ? "active" : ""}>Saklama</button>
           <button type="button" {...tabAttributes("versions")} className={tab === "versions" ? "active" : ""}>Sürümler ({detail.versions.length})</button>
@@ -535,7 +537,7 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, initialT
           {can("manage_access") && <button type="button" {...tabAttributes("access", openAccess)} className={tab === "access" ? "active" : ""}><KeyRound size={14} />Erişim{detail.grants.length ? ` (${detail.grants.length})` : ""}</button>}
         </div>
 
-        {(["preview", "metadata", "tasks", "distribution", "relations", "retention", "versions", "history", "comments", "contract", ...(can("view_history") ? ["activity"] : []), ...(can("manage_access") ? ["access"] : [])] as DetailTab[]).filter((key) => key !== tab).map((key) => <div key={key} id={`${tabId}-${key}-panel`} role="tabpanel" aria-labelledby={`${tabId}-${key}-tab`} hidden />)}
+        {(["preview", "metadata", "tasks", "distribution", ...(settings?.readingFlowsEnabled ? ["reading"] : []), "relations", "retention", "versions", "history", "comments", "contract", ...(can("view_history") ? ["activity"] : []), ...(can("manage_access") ? ["access"] : [])] as DetailTab[]).filter((key) => key !== tab).map((key) => <div key={key} id={`${tabId}-${key}-panel`} role="tabpanel" aria-labelledby={`${tabId}-${key}-tab`} hidden />)}
         <div className="dms-tab-panel" role="tabpanel" id={`${tabId}-${tab}-panel`} aria-labelledby={`${tabId}-${tab}-tab`} tabIndex={0}>
           {tab === "preview" && <>
             {version && version.id !== document.currentVersionId && <InlineNotice kind="info">Sürüm {version.sequence} görüntüleniyor. Güncel sürüm için Sürümler sekmesinden seçim yapın.</InlineNotice>}
@@ -556,6 +558,7 @@ export function DocumentDetailModal({ api, id, settings, startPage = 1, initialT
           </form>}
           {tab === "tasks" && <DocumentTasksPanel api={api} document={document} canAssign={can("assign")} onChanged={refreshAll} />}
           {tab === "distribution" && <DistributionPanel api={api} document={document} versions={detail.versions} canDownload={canDownload} onChanged={refreshAll} />}
+          {tab === "reading" && version && <ReadingFlowPanel key={id+version.id} id={id} versionId={version.id} sequence={version.sequence} api={api}/>}
           {tab === "relations" && <DocumentRelationsPanel key={id} api={api} document={document} canManage={can("manage_relations")} onChanged={refreshAll} onOpen={onOpenDocument} />}
           {tab === "retention" && <DocumentRetentionPanel key={`${id}:${document.revision}`} api={api} document={document} onChanged={refreshAll} />}
           {tab === "versions" && <div className="dms-version-list">{detail.versions.map((item) => <article className="dms-version-card" key={item.id}>

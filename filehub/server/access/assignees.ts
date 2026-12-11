@@ -32,27 +32,30 @@ type Bucket = {
   labels: Set<string>;
 };
 
-export async function assigneeCandidates(access: DocumentAccess, requesterId: string | null, existingAccessOnly = false, db: Prisma.TransactionClient = prisma): Promise<AssigneeCandidate[]> {
+export async function assigneeCandidates(access: DocumentAccess, requesterId: string | null, existingAccessOnly = false, db: Prisma.TransactionClient = prisma, onlyUserIds?: string[]): Promise<AssigneeCandidate[]> {
   const { document, space } = access;
+  if (onlyUserIds?.length === 0) return [];
+  const activeUser = { status: "ACTIVE" as const, ...(onlyUserIds ? { id: { in: onlyUserIds } } : {}) };
   const now = new Date();
   const [units, assignments, delegations, overrides, documentGrants, members, owner, publicUsers] = await Promise.all([
     loadUnits(db),
     db.userRoleAssignment.findMany({
-      where: { ...activeWindow(now), user: { status: "ACTIVE" } },
+      where: { ...activeWindow(now), user: activeUser },
       include: { role: { include: { permissions: true } }, unit: { select: { id: true, name: true } }, user: { select: userSelect } },
     }),
     db.accessDelegation.findMany({
-      where: { revokedAt: null, startsAt: { lte: now }, endsAt: { gt: now }, fromUser: { status: "ACTIVE" }, toUser: { status: "ACTIVE" } },
+      where: { revokedAt: null, startsAt: { lte: now }, endsAt: { gt: now }, fromUser: { status: "ACTIVE" }, toUser: activeUser },
       include: { role: { include: { permissions: true } }, unit: { select: { id: true, name: true } }, fromUser: { select: { id: true, displayName: true } }, toUser: { select: userSelect } },
     }),
-    db.userPermissionOverride.findMany({ where: { ...activeWindow(now), user: { status: "ACTIVE" } }, include: { user: { select: userSelect } } }),
+    db.userPermissionOverride.findMany({ where: { ...activeWindow(now), user: activeUser }, include: { user: { select: userSelect } } }),
     db.documentAccessGrant.findMany({
-      where: { documentId: document.id, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }], user: { status: "ACTIVE" } },
+      where: { documentId: document.id, revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: now } }], user: activeUser },
       include: { user: { select: userSelect } },
     }),
-    db.spaceMember.findMany({ where: { spaceId: space.id, user: { status: "ACTIVE" } }, include: { user: { select: userSelect } } }),
-    db.user.findFirst({ where: { id: space.ownerId, status: "ACTIVE" }, select: userSelect }),
-    space.visibility === "COMPANY_PUBLIC" ? db.user.findMany({ where: { status: "ACTIVE" }, select: userSelect }) : Promise.resolve([] as CandidateUser[]),
+    db.spaceMember.findMany({ where: { spaceId: space.id, user: activeUser }, include: { user: { select: userSelect } } }),
+    db.user.findFirst({ where: { AND: [{ id: space.ownerId }, activeUser] }, select: userSelect }),
+    // Evaluate every requested reader, including a creator or system administrator without a space membership.
+    onlyUserIds || space.visibility === "COMPANY_PUBLIC" ? db.user.findMany({ where: activeUser, select: userSelect }) : Promise.resolve([] as CandidateUser[]),
   ]);
 
   const documentUnits = unitPath(units, space.unitId);

@@ -1,0 +1,17 @@
+{
+  "passed": [
+    "Ayrı ana menü ve yetkisiz tasarım erişiminin reddi",
+    "Yönetici üyeye tasarım yetkisi verir ve özel rol tanımlar",
+    "ERP okuma, açık departman eşlemesi ve kesintide koruma",
+    "Sürükle bırak ile farklı kaynaklardan kart ekleme ve bağlama",
+    "Dar ekranda klavyeyle kart ekleme, bağlama ve konumları koruma",
+    "Belgeye yayımlanan sürümü atama ve mükerrer atamayı durdurma",
+    "Yeni şablon sürümü eski atamayı değiştirmez, tasarım yetkisi geri alınabilir",
+    "İK ve Genel Müdür sıralı teyitleri, tekrar tıklama ve mobil görünüm",
+    "Atamayı gerekçeyle iptal etme ve eski sürümü yeniden atayamama",
+    "Üyesiz rol, eşzamanlı atama ve üyeliği kaldırılan okuyucu",
+    "Yeni belge sürümü boş başlar, önceki sürümün okuma kaydı korunur",
+    "Yayımlanmış belgeye atama onay durumunu ve dağıtılan sürümü korur"
+  ],
+  "errors": []
+}

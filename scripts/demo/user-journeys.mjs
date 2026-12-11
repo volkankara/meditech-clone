@@ -4,12 +4,9 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
-import { demoHome, demoPorts } from './config.mjs';
+import { demoHome, demoPorts, requireAcceptanceProfile } from './config.mjs';
 
-const profile = process.env.MEDITECH_DEMO_PROFILE || '';
-if (!/^ui-kabul(?:-[a-z0-9-]+)?$/.test(profile) || process.env.NODE_ENV === 'production') {
-  throw new Error('Bu test örnek kayıt yazar. Ayrı bir ui-kabul profiliyle yerel demoyu başlatın.');
-}
+await requireAcceptanceProfile();
 const require = createRequire(new URL('../../filehub/package.json', import.meta.url));
 const { chromium, expect: playwrightExpect } = require('@playwright/test');
 const expect = playwrightExpect.configure({ timeout: 9000 });
