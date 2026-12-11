@@ -41,6 +41,10 @@ function readToken(req: Request) {
     .find((s) => /^buray_session=[a-f0-9]{64}$/.test(s))
     ?.slice('buray_session='.length);
 }
+export function portalSessionHash(req: Request) {
+  const token = readToken(req);
+  return token && digest(token);
+}
 export async function resolveActor(db: Database, req: Request): Promise<Actor | undefined> {
   const token = readToken(req);
   if (!token) return undefined;

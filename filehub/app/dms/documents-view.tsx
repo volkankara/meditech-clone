@@ -1,5 +1,6 @@
 "use client";
 
+import { filehubUrl } from "../workspace-runtime";
 import { ArrowDownToLine, BookOpen, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCheck, Clock, CornerUpLeft, FileText, Files, LoaderCircle, Plus, RefreshCw, ScanText, Sparkles, Upload, UserCheck, X } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EmptyPanel, errorMessage, focusFormError, formatBytes, formatDate, PageTitle, useModalFocus, type ApiClient, type NoticeKind } from "../portal-ui";
@@ -248,7 +249,7 @@ export function DocumentCenter({ api, spaces, settings, search, notify, onSpaces
     { label: "Geçerliliği yaklaşan", value: stats.expiring, hint: "Önümüzdeki 30 gün", icon: <Clock size={20} /> },
   ] : [];
 
-  const actions = <div className="heading-actions"><button type="button" className="primary-button" disabled={!uploadTargets.length || !settings} onClick={() => setCreateOpen(true)}>Şablondan belge oluştur</button>{!embedded && <a className="secondary-button" href="/api/dms/export" title="Belge listesini PDF olarak indirir"><ArrowDownToLine size={16} />Envanteri indir</a>}<button type="button" className="secondary-button" onClick={() => void refresh()} disabled={loading}><RefreshCw size={16} />Yenile</button><button type="button" className="primary-button" onClick={() => setUploadOpen(true)} disabled={!uploadTargets.length || Boolean(progress)}><Plus size={17} />Belge Yükle</button></div>;
+  const actions = <div className="heading-actions"><button type="button" className="primary-button" disabled={!uploadTargets.length || !settings} onClick={() => setCreateOpen(true)}>Şablondan belge oluştur</button>{!embedded && <a className="secondary-button" href={filehubUrl("/api/dms/export")} title="Belge listesini PDF olarak indirir"><ArrowDownToLine size={16} />Envanteri indir</a>}<button type="button" className="secondary-button" onClick={() => void refresh()} disabled={loading}><RefreshCw size={16} />Yenile</button><button type="button" className="primary-button" onClick={() => setUploadOpen(true)} disabled={!uploadTargets.length || Boolean(progress)}><Plus size={17} />Belge Yükle</button></div>;
 
   const body = <>
     <div className="dms-inline-actions start">{settings?.canManageDocumentTypes && <><button type="button" className="secondary-button" onClick={() => setTemplatesOpen(true)}>Belge şablonlarını yönet</button><button type="button" className="secondary-button" onClick={() => setTypesOpen(true)}>Belge türlerini yönet</button><button type="button" className="secondary-button" onClick={() => setCodesOpen(true)}>Belge kodlarını yönet</button><button type="button" className="secondary-button" onClick={() => setRetentionOpen(true)}>Saklama politikalarını yönet</button></>}<button type="button" className="secondary-button" onClick={() => setRetentionReportOpen(true)}>Saklama aday raporu</button></div>

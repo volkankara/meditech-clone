@@ -1,11 +1,13 @@
 import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { filehubWeb } from './scripts/filehub-web';
 
 export default defineConfig({
   root: 'apps/web',
-  plugins: [react()],
-  resolve: { alias: { '@portal/contracts': resolve('packages/contracts/src/index.ts') } },
+  plugins: [react(),filehubWeb()],
+  define: { __MEDITECH_FILEHUB__: 'true' },
+  resolve: { dedupe: ['react','react-dom'], alias: { '@filehub/client': resolve('filehub/app/portal-app.tsx'), '@portal/contracts': resolve('packages/contracts/src/index.ts') } },
   css: { postcss: resolve('.') },
   build: {
     outDir: resolve('dist/web'),

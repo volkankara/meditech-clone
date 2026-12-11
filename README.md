@@ -9,7 +9,7 @@ npm run demo:setup
 npm run demo
 ```
 
-**Birleşik demo hazır** mesajından sonra [portalı](http://127.0.0.1:4360), [FileHub geçiş ekranını](http://127.0.0.1:4360/filehub) ve [çalışan uygulamasını](http://127.0.0.1:4360/calisan/) açın. Ayrı terminalde `npm run demo:check` örnek verilerle kabul kontrollerini çalıştırır. `npm run demo:stop` birleşik ortamı kapatır.
+**Birleşik demo hazır** mesajından sonra [portalı](http://127.0.0.1:4360), [portal içindeki FileHub Belge Merkezi’ni](http://127.0.0.1:4360/filehub) ve [çalışan uygulamasını](http://127.0.0.1:4360/calisan/) açın. Ayrı terminalde `npm run demo:check` örnek verilerle kabul kontrollerini çalıştırır. `npm run demo:stop` birleşik ortamı kapatır.
 
 ## FileHub Kalite Merkezi
 
@@ -70,6 +70,8 @@ Node.js 22.13 veya üzeri ve npm ile depo kökünde çalıştırın. Windows Pow
 
 ```sh
 npm ci
+npm --prefix filehub ci
+npm --prefix filehub run processors:prepare
 npm run local
 ```
 
@@ -122,6 +124,8 @@ docker compose exec -e PORTAL_EMAIL -e PORTAL_ORGANIZATION_NAME -e PORTAL_WORKPL
 
 ```sh
 npm ci
+npm --prefix filehub ci
+npm --prefix filehub run processors:prepare
 npm run build
 npm run db:migrate
 npm run user:create

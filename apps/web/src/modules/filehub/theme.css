@@ -1,0 +1,34 @@
+.filehub-ui { min-width:0; color:var(--buray-ink); --blue-600:var(--buray-accent); --blue-700:var(--buray-accent-hover); --blue-100:var(--buray-soft); --blue-50:var(--buray-pale); --ink-900:var(--buray-ink); --ink-200:var(--buray-line); background:transparent; font:inherit; }
+.filehub-ui .fh-integrated { min-width:0; }
+.filehub-ui .fh-sections { display:flex; align-items:center; flex-wrap:wrap; gap:4px; padding:5px; border:1px solid var(--buray-line); border-radius:10px; background:var(--buray-pale); }
+.filehub-ui .fh-sections button,.filehub-ui .fh-sections summary { cursor:pointer; color:#574b66; min-height:40px; display:inline-flex; align-items:center; padding:6px 13px; font-size:.85rem; font-weight:580; border-radius:6px; }
+.filehub-ui .fh-sections button:hover,.filehub-ui .fh-sections summary:hover { background:var(--buray-soft); color:var(--buray-accent-hover); }
+.filehub-ui .fh-sections button { gap:7px; }
+.filehub-ui .fh-sections button[aria-current=page]:hover { background:var(--buray-accent-hover); color:white; }
+.filehub-ui .fh-sections button[aria-current=page] { background:var(--buray-accent); color:white; }
+.filehub-ui .fh-sections details { margin-inline-start:auto; position:relative; }
+.filehub-ui .fh-sections summary::after { content:'⌄'; padding-inline-start:7px; }
+.filehub-ui .fh-sections details > div { position:absolute; z-index:12; inset-inline-end:0; min-width:185px; padding:5px; background:white; border:1px solid var(--buray-line); box-shadow:0 8px 24px #3527441a; border-radius:8px; }
+.filehub-ui .fh-sections details button { display:flex; width:100%; }
+.filehub-ui .fh-tools { display:flex; gap:.65rem; align-items:center; padding:14px 0; border-bottom:1px solid var(--buray-line); }
+.filehub-ui .fh-tools .global-search { width:min(30rem,100%); min-width:0; }
+.app-shell .filehub-ui .content { max-width:none; padding:22px 0; margin:0; }
+.filehub-ui .fh-body { min-width:0; }
+.filehub-ui .fh-body .page-heading h1 { font-size:clamp(1.45rem,2.5vw,2rem); line-height:1.2; }
+.filehub-ui .fh-body .page-heading { gap:.75rem; flex-wrap:wrap; }
+.filehub-ui .fh-body .eyebrow { color:var(--buray-accent); }
+.filehub-ui .fh-body .panel { border-color:var(--buray-line); border-radius:8px; }
+.filehub-ui .fh-unavailable,.filehub-ui .boot { padding:2rem; min-height:150px; background:var(--buray-pale); color:var(--buray-ink); border-radius:10px; }
+.filehub-ui .fh-sections :focus-visible { outline:3px solid var(--buray-accent); outline-offset:2px; }
+@media (max-width:650px) {
+  .filehub-ui .fh-sections { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .filehub-ui .fh-sections button,.filehub-ui .fh-sections summary { justify-content:center; min-height:44px; }
+  .filehub-ui .fh-sections details { grid-column:1/-1; margin:0; }
+  .filehub-ui .fh-sections summary { display:flex; }
+  .filehub-ui .fh-sections details > div { inset-inline:0; }
+  .filehub-ui .fh-tools .global-search { display:flex; }
+  .filehub-ui .dms-toolbar { height:auto; min-height:44px; flex-wrap:wrap; gap:4px 8px; }
+  .filehub-ui .dms-toolbar > div { min-width:0; height:auto; flex-wrap:wrap; }
+  .filehub-ui .dms-toolbar .toolbar-button { min-height:40px; }
+  .filehub-ui .dms-toolbar > span { padding:3px; }
+}

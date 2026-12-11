@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./palette.css";
 
 :root {
   --ink-950: #09111f;
@@ -12,10 +13,10 @@
   --ink-200: #dfe4ea;
   --ink-100: #edf1f5;
   --ink-50: #f6f8fa;
-  --blue-700: #164ba8;
-  --blue-600: #1b5dca;
-  --blue-100: #dce9ff;
-  --blue-50: #eff5ff;
+  --blue-700: var(--buray-accent-hover);
+  --blue-600: var(--buray-accent);
+  --blue-100: var(--buray-soft);
+  --blue-50: var(--buray-pale);
   --green-700: #147153;
   --green-100: #d8f0e7;
   --amber-700: #9b5c08;

@@ -40,8 +40,8 @@ Konsolda **Birleşik demo hazır** yazdığında aşağıdaki adresler kullanıl
 | Adres | İlk işlem |
 |---|---|
 | [Meditech portalı](http://127.0.0.1:4360) | **Örnek alana gir** ile yönetici olarak başlayın. Farklı rol seçerek personel ve onay kapsamını karşılaştırın. |
-| [FileHub geçiş ekranı](http://127.0.0.1:4360/filehub) | Kontrollü dokümanlar, ortak alanlar, belge kabulü veya Kalite Merkezi’ni seçin. Aynı oturumdaki kimlikle açılır. |
-| [FileHub](http://localhost:3060) | Doğrudan giriş veya Meditech üzerinden tek kullanımlık geçiş. Menüdeki **Meditech çalışma alanı** bağlantısı portala döner. |
+| [Portal içindeki Belge Merkezi](http://127.0.0.1:4360/filehub) | **Dokümanlar → FileHub · Doküman ve kalite merkezi** ile açılır. Mor sekmelerden [Kalite Merkezi](http://127.0.0.1:4360/filehub/kalite), ortak alanlar ve belge kabulüne geçebilirsiniz. Portal menüsü, adresi ve oturumu korunur. |
+| [Bağımsız FileHub](http://localhost:3060) | Ayrı kurulum ve uyumluluk testleri için doğrudan giriş desteklenir. Portal menüsü bu adrese yönlendirmez. |
 | [Çalışan uygulaması](http://127.0.0.1:4360/calisan/) | `member@ornek.invalid` hesabıyla giriş yapın. Bildirim ayrıntısını açın veya yeni bir ramak kala bildirimine başlayın. |
 
 Örnek yönetici, İK, editör ve çalışan hesapları sırasıyla `admin`, `hr`, `editor` ve `member` adlarını ve `@ornek.invalid` alanını kullanır. FileHub karşılıkları `demo.admin`, `demo.hr`, `demo.editor`, `demo.member` şeklindedir. Bu dört kurgusal hesabın ortak **demo parolası** ilk açılışta rastgele üretilir. Yalnız o bilgisayardaki `.local/birlesik-demo/demo-password.txt` dosyasında bulunur. Anahtarları, bu dosyayı ve `.local/` içeriğini paylaşmayın. Mevcut kişisel çalışma ortamları veya canlı veritabanı kullanılmaz.
@@ -66,6 +66,16 @@ API, FileHub web, dosya servisi ve PostgreSQL yalnız loopback üzerinde çalı�
 
 Bazı ekranlar kullanıcının rolüne, seçtiği alana, işlem durumuna veya tarihe göre boş sonuç gösterir. Örneğin bir çalışanın yetkisi dışındaki denetimler ve tamamlanmış bir kalibrasyona ait gecikme kuyruğu görünmeyebilir. Bu durumları örnek doldurmak için yetki kuralları gevşetilmedi.
 
+## Portalda FileHub
+
+Belge ve kalite ekranlarının React bileşenleri `filehub/app` altında paylaşılır. Portal bunları FileHub açıldığında yükler. Alt bölümlerin yolları yenileme, yer imi ve tarayıcının geri ve ileri düğmelerini destekler. Mor renkler yalnızca modül içeriğini etkiler.
+
+Tarayıcı istekleri `/api/filehub` üzerinden aynı adrese gider. Portal etkin kurum üyeliğini denetler, FileHub kimliğini sunucular arasında doğrular ve her yazma isteğinde CSRF doğrulaması yapar. FileHub kendi alan, dosya ve onay yetkilerini uygulamayı sürdürür. Dosyalar akış olarak iletilir. `FILEHUB_API_URL` portal sunucusunun erişebildiği servis kök adresidir. Tanımlanmazsa `FILEHUB_PUBLIC_URL` kullanılır.
+
+Yerel demo, Node süreçlerini ve PostgreSQL'i doğrudan başlatır. Depo kökündeki Compose portal ve PostgreSQL'i, FileHub Compose ise PostgreSQL ve Nextcloud hizmetlerini tanımlar. Portal imajı ortak arayüzü ve belge işleme dosyalarını içerir. Bu ön yüz değişikliği tablo şemalarını veya dağıtım topolojisini değiştirmez.
+
+Ekran görüntülerinde portal menüsünü ve modülün yerleşimini inceleyebilirsiniz. [Belge Merkezi](kullanici-kabulu/2026-12-11/filehub-portal-belgeler.png) · [Kalite Merkezi](kullanici-kabulu/2026-12-11/filehub-portal-kalite.png) · [Telefon görünümü](kullanici-kabulu/2026-12-11/filehub-portal-telefon.png). [Ekran kontrolleri ve kullanıcı senaryolarının sonuçları](kullanici-kabulu/2026-12-11/filehub-portal-kabul.json) ayrı test profilindeki tarayıcı çalıştırmasından alınmıştır.
+
 ## Üretim bağlantısı ve kabul sınırı
 
 1. Her uygulamanın kendi şema geçişini yedek üzerinde deneyin. Meditech için `npm run build` ve `npm run db:migrate`, FileHub için `npm --prefix filehub run db:generate` ve kontrollü teslim penceresinde `npm --prefix filehub run db:deploy` kullanılır. Veritabanları ve FileHub dosya deposunun tutarlı geri dönüşünü prova edin.
@@ -76,7 +86,7 @@ Bazı ekranlar kullanıcının rolüne, seçtiği alana, işlem durumuna veya ta
    npm --prefix filehub run meditech:bind -- FILEHUB_KULLANICI_UUID MEDITECH_SUB_UUID MEDITECH_KURUM_UUID "Talep numarası ve gerekçe"
    ```
 
-4. Lansman yalnız etkin üyelik ve yapılandırılmış tek kurum için geçerlidir. İmzalı bilet 45 saniyeliktir ve bir kez kullanılır. HTTPS kökenleri, uygulama oturumları ve yetki kararları ayrıdır. Her uygulamanın çıkış işlemi kendi oturumunu kapatır. Meditech bu bağlantıda parolayı doğrular. Çok faktörlü doğrulama (MFA) ve Meditech’ten açık FileHub oturumlarını anlık topluca iptal etme bu sürümde yoktur. Kurum politikası MFA gerektiriyorsa canlıya geçişten önce onaylı kimlik sağlayıcısı ve MFA akışı ayrıca doğrulanmalıdır. İşten ayrılan bir kullanıcı için iki sistemin açık oturumlarını iptal edin. Her FileHub örneği tek Meditech kurumu ve bir kimlik sağlayıcısı için yapılandırılır. FileHub hâlihazırda başka ERP kullanıyorsa sağlayıcıyı değiştirmeden önce hesap eşlemelerini ve firma araması bağımlılığını değerlendirin. Meditech uç noktası harici ERP firma rehberini sunmaz. Bu bağlantıda `ERP_COMPANY_LOOKUP_ENABLED=false` kalmalıdır.
+4. Lansman yalnız etkin üyelik ve yapılandırılmış tek kurum için geçerlidir. İmzalı bilet 45 saniyeliktir ve bir kez kullanılır. Portal menüsünden açılan FileHub, her istekte etkin portal oturumunu gerektirir. Portaldan çıkış bu erişimi de keser. Bağımsız FileHub’a ayrıca giriş yapıldıysa onun oturumu ayrı kapatılır. Meditech bu bağlantıda parolayı doğrular. Çok faktörlü doğrulama (MFA) ve Meditech’ten açık FileHub oturumlarını anlık topluca iptal etme bu sürümde yoktur. Kurum politikası MFA gerektiriyorsa canlıya geçişten önce onaylı kimlik sağlayıcısı ve MFA akışı ayrıca doğrulanmalıdır. İşten ayrılan bir kullanıcı için iki sistemin açık oturumlarını iptal edin. Her FileHub örneği tek Meditech kurumu ve bir kimlik sağlayıcısı için yapılandırılır. FileHub hâlihazırda başka ERP kullanıyorsa sağlayıcıyı değiştirmeden önce hesap eşlemelerini ve firma araması bağımlılığını değerlendirin. Meditech uç noktası harici ERP firma rehberini sunmaz. Bu bağlantıda `ERP_COMPANY_LOOKUP_ENABLED=false` kalmalıdır.
 5. Gerçek Nextcloud yetkilerini, ClamAV taramasını, kalıcı işçiyi, ters vekil/TLS ve güvenli çerezleri [FileHub üretim rehberiyle](../filehub/docs/production.md) doğrulayın. Kurumun onay vermesi gereken mevcut [ayrıcalıklı erişim ve etkinlik kaydı istisnaları](../filehub/docs/architecture.md) korunmuştur. E-imza örneği kendinden imzalı test sertifikası kullanır. SGK kaydı bir simülasyondur. Harici Gmail, yapay zekâ ve canlı kurum servisi çağrılmaz. Operasyon sahibinin geri yükleme, izleme, gerçek cihaz ve kurum kabulü tamamlanmadan yerel test sonucunu canlıya geçiş onayı saymayın.
 
 Sürümün ölçülen sonuçları ve kapsamı [kabul raporundadır](BIRLESIM-KABUL.md).

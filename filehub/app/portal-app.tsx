@@ -61,6 +61,8 @@ import { DocumentCenter } from "./dms/documents-view";
 import { QualityCenter } from "./dms/quality-center";
 import { IntakeCenter } from "./dms/intake-view";
 import { NotificationBell } from "./dms/notifications";
+import { filehubFetch, filehubUrl, integrated, type WorkspaceView } from "./workspace-runtime";
+import { WorkspaceNavigation } from "./workspace-nav";
 import { consumeErpSsoFragment } from "./erp-sso";
 import type { DmsSettings } from "./dms/shared";
 import { EmptyPanel, PageTitle, StatusBadge, errorMessage, focusFormError, formatBytes, formatDate, formatDateTime, formatter, initials, parseResponse, setFormPending, useModalFocus, type ApiClient } from "./portal-ui";
@@ -257,7 +259,7 @@ function removeUploadState(localId: string) {
   };
 }
 
-export function PortalApp() {
+export function PortalApp({ workspaceView, onWorkspaceNavigate }: { workspaceView?: WorkspaceView; onWorkspaceNavigate?: (view: WorkspaceView) => void } = {}) {
   const [user, setUser] = useState<User | null>(null);
   const [csrf, setCsrf] = useState("");
   const [spaces, setSpaces] = useState<Space[]>([]);
@@ -274,7 +276,8 @@ export function PortalApp() {
   const [createOpen, setCreateOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [savingSpace, setSavingSpace] = useState(false);
-  const [view, setView] = useState<PortalView>("overview");
+  const [view, setView] = useState<PortalView>(workspaceView ?? "overview");
+  const [previousRoute, setPreviousRoute] = useState(workspaceView);
   const [fileFilter, setFileFilter] = useState<FileFilter>("all");
   const [notice, setNotice] = useState<Notice | null>(null);
   const [contentLoading, setContentLoading] = useState(false);
@@ -340,7 +343,7 @@ export function PortalApp() {
     const headers = new Headers(init.headers);
     if (csrf && init.method && !["GET", "HEAD"].includes(init.method)) headers.set(csrfHeader, csrf);
     if (init.body && !(init.body instanceof Blob) && !(init.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
-    const send = () => fetch(path, { ...init, headers, credentials: "include" });
+    const send = () => filehubFetch(path, { ...init, headers, credentials: "include" });
     const response = await send();
     if (path !== "/api/auth/step-up" && response.status === 403) {
       const payload = await response.clone().json().catch(() => ({})) as { error?: { code?: string; details?: { ttlMinutes?: unknown } } };
@@ -376,38 +379,40 @@ export function PortalApp() {
   // işlenmemiş promise reddine dönüşmesin. Geçici parola değişimi bekleyen kullanıcı için çağrılmaz.
   const loadPortalData = useCallback(async () => {
     const [items, settings, dms] = await Promise.all([
-      fetch("/api/spaces", { credentials: "include" }).then((response) => parseResponse<Space[]>(response)),
-      fetch("/api/settings", { credentials: "include" }).then((response) => parseResponse<PortalSettings>(response)),
-      fetch("/api/dms/settings", { credentials: "include" }).then((response) => parseResponse<DmsSettings>(response)).catch(() => null),
+      filehubFetch("/api/spaces", { credentials: "include" }).then((response) => parseResponse<Space[]>(response)),
+      filehubFetch("/api/settings", { credentials: "include" }).then((response) => parseResponse<PortalSettings>(response)),
+      filehubFetch("/api/dms/settings", { credentials: "include" }).then((response) => parseResponse<DmsSettings>(response)).catch(() => null),
     ]);
     setSpaces(items);
     setPortalSettings(settings);
     setDmsSettings(dms);
   }, []);
 
-  const loadView = useCallback(async (nextView: PortalView) => {
-    setContentLoading(true);
+  const fetchViewData = useCallback(async (nextView: PortalView, signal?: AbortSignal) => {
+    const read = <T,>(path: string) => api<T>(path, {signal});
     try {
       if (nextView === "activity") {
         if (user?.role === "SYSTEM_ADMIN") {
-          const page = await api<SpaceActivityPage>("/api/admin/activity?limit=100");
+          const page = await read<SpaceActivityPage>("/api/admin/activity?limit=100");
           setActivityItems(page.items);
           setActivityCursor(page.nextCursor);
         } else {
-          setActivityItems(await api<ActivityItem[]>("/api/activity?limit=100"));
+          setActivityItems(await read<ActivityItem[]>("/api/activity?limit=100"));
           setActivityCursor(null);
         }
       }
-      if (nextView === "archives") setArchiveItems(await api<ArchiveItem[]>("/api/archives?limit=100"));
-      if (nextView === "users") setManagedUsers(await api<ManagedUser[]>("/api/admin/users"));
-      if (nextView === "system") setSystemStatus(await api<SystemStatus>("/api/system/status"));
-      if (nextView === "settings") setPortalSettings(await api<PortalSettings>("/api/settings"));
+      if (nextView === "archives") setArchiveItems(await read<ArchiveItem[]>("/api/archives?limit=100"));
+      if (nextView === "users") setManagedUsers(await read<ManagedUser[]>("/api/admin/users"));
+      if (nextView === "system") setSystemStatus(await read<SystemStatus>("/api/system/status"));
+      if (nextView === "settings") setPortalSettings(await read<PortalSettings>("/api/settings"));
     } catch (error) {
-      showNotice("error", errorMessage(error));
-    } finally {
-      setContentLoading(false);
+      if (!signal?.aborted) showNotice("error", errorMessage(error));
     }
   }, [api, showNotice, user]);
+  const loadView = useCallback(async (nextView: PortalView) => {
+    setContentLoading(true);
+    try { await fetchViewData(nextView); } finally { setContentLoading(false); }
+  }, [fetchViewData]);
 
   const displayView = useCallback((nextView: PortalView) => {
     setView(nextView);
@@ -419,6 +424,11 @@ export function PortalApp() {
   }, [loadView]);
 
   const navigate = useCallback((nextView: PortalView) => {
+    if (onWorkspaceNavigate) {
+      if (nextView === workspaceView) displayView(nextView);
+      else onWorkspaceNavigate(nextView);
+      return;
+    }
     const url = new URL(window.location.href);
     if (nextView === "quality" && url.hash !== qualityFragment) {
       window.history.replaceState({ ...window.history.state, portalView: view }, "");
@@ -429,9 +439,18 @@ export function PortalApp() {
       window.history.pushState({ ...window.history.state, portalView: nextView }, "", url);
     }
     displayView(nextView);
-  }, [displayView, view]);
+  }, [displayView, view, onWorkspaceNavigate, workspaceView]);
 
   useEffect(() => {
+    if (!workspaceView || !user) return;
+    if (user.role !== "SYSTEM_ADMIN" && ["users","system","access"].includes(workspaceView)) return;
+    const controller = new AbortController();
+    queueMicrotask(() => { if (!controller.signal.aborted) void fetchViewData(workspaceView, controller.signal); });
+    return () => controller.abort();
+  }, [workspaceView, user, fetchViewData]);
+
+  useEffect(() => {
+    if (integrated) return;
     function followQualityLink(event: HashChangeEvent) {
       if (window.location.hash === qualityFragment) displayView("quality");
       else if (new URL(event.oldURL).hash === qualityFragment) displayView(window.history.state?.portalView ?? "overview");
@@ -447,15 +466,15 @@ export function PortalApp() {
     void (async () => {
       try {
         erpLogin = window.location.hash.startsWith("#erp-sso=");
-        const ticket = consumeErpSsoFragment(window.location, window.history);
-        const erpResult = ticket ? await parseResponse<{ user: User; csrfToken: string }>(await fetch("/api/auth/erp-sso", {
+        const ticket = !integrated && consumeErpSsoFragment(window.location, window.history);
+        const erpResult = integrated ? await parseResponse<{user:User;csrfToken:string}>(await filehubFetch("/api/connect",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"})) : ticket ? await parseResponse<{ user: User; csrfToken: string }>(await fetch("/api/auth/erp-sso", {
           method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", redirect: "error",
           body: JSON.stringify({ token: ticket }),
         })) : null;
         const currentUser = erpResult?.user ?? await parseResponse<User>(await fetch("/api/me", { credentials: "include" }));
         const csrfResponse = erpResult ?? await parseResponse<{ csrfToken: string }>(await fetch("/api/auth/csrf", { credentials: "include" }));
         setUser(currentUser);
-        setView(landingView());
+        if (!integrated) setView(landingView());
         setCsrf(csrfResponse.csrfToken);
         if (!currentUser.mustChangePassword) await loadPortalData();
         const restoredUploads = await loadUploadStates(currentUser.id);
@@ -466,7 +485,7 @@ export function PortalApp() {
       } catch (error) {
         const message = error instanceof Error ? error.message : "";
         const code = (error as Error & { code?: string }).code;
-        if (erpLogin) setAuthError(errorMessage(error, "ERP girişi tamamlanamadı. ERP kısayolunu yeniden açın."));
+        if (integrated || erpLogin) setAuthError(errorMessage(error, "ERP girişi tamamlanamadı. ERP kısayolunu yeniden açın."));
         setConnectionError(!erpLogin && code !== "UNAUTHORIZED" && !message.includes("Oturum"));
       } finally {
         setBooting(false);
@@ -608,7 +627,7 @@ export function PortalApp() {
     setStepUpError("");
     setFormPending(formElement, true);
     try {
-      await parseResponse(await fetch("/api/auth/step-up", {
+      await parseResponse(await filehubFetch("/api/auth/step-up", {
         method: "POST", headers: { "Content-Type": "application/json", [csrfHeader]: csrf }, credentials: "include",
         body: JSON.stringify({ password: form.get("password") }),
       }));
@@ -643,6 +662,7 @@ export function PortalApp() {
   };
 
   const openSpace = async (space: Space) => {
+    if (onWorkspaceNavigate && workspaceView !== "spaces") onWorkspaceNavigate("spaces");
     setContentLoading(true);
     try {
       const [detail, entries] = await Promise.all([
@@ -1176,7 +1196,7 @@ export function PortalApp() {
         let attempt = 0;
         while (true) {
           try {
-            const response = await fetch(`/api/uploads/${session.id}/chunks/${index}`, {
+            const response = await filehubFetch(`/api/uploads/${session.id}/chunks/${index}`, {
               method: "PUT",
               headers: { [csrfHeader]: csrf, "Content-Type": "application/octet-stream" },
               credentials: "include",
@@ -1274,10 +1294,24 @@ export function PortalApp() {
     return matchesSearch && matchesType;
   }), [files, search, fileFilter]);
 
+  if (workspaceView && previousRoute !== workspaceView) {
+    setPreviousRoute(workspaceView);
+    setView(workspaceView);
+    setSelectedSpace(null);
+    setCurrentPath("");
+    setSearch("");
+    setSidebarOpen(false);
+  }
+
   if (booting) return <div className="boot"><div className="brand-mark">FH</div><LoaderCircle className="spin" size={22} /><span>Güvenli çalışma alanı hazırlanıyor</span></div>;
+  if (!user && integrated) return <section className="fh-unavailable" role="alert"><h2>FileHub açılamadı</h2><p>{authError || "FileHub bağlantısı şu anda kullanılamıyor."}</p><button className="secondary-button" onClick={() => window.location.reload()}>Yeniden dene</button></section>;
   if (!user) return <LoginScreen onSubmit={login} onReset={completePasswordReset} error={authError} success={authSuccess} connectionError={connectionError} />;
   if (user.mustChangePassword) return <ForcedPasswordChangeScreen user={user} onSubmit={changeForcedPassword} onLogout={() => void logout()} notice={notice} onDismissNotice={() => setNotice(null)}/>;
 
+  if (workspaceView && user.role !== "SYSTEM_ADMIN" && ["users","system","access"].includes(workspaceView)) {
+    return <section className="fh-unavailable" role="alert"><h2>Bu bölüme erişim yetkiniz yok</h2><button className="secondary-button" onClick={() => navigate("documents")}>Belge Merkezi’ne dön</button></section>;
+  }
+  const ContentTag = integrated ? "section" : "main";
   const activeView: PortalView = user.role !== "SYSTEM_ADMIN" && (view === "users" || view === "system" || view === "access") ? "overview" : view;
   const totalUsed = spaces.reduce((sum, space) => sum + Number(space.usedBytes), 0);
   const totalQuota = spaces.reduce((sum, space) => sum + Number(space.quotaBytes), 0);
@@ -1288,8 +1322,8 @@ export function PortalApp() {
   const canDelete = granted.has("DELETE");
 
   return (
-    <div className="portal-shell">
-      <aside className={`sidebar ${sidebarOpen ? "open" : ""}`}>
+    <div className={integrated ? "fh-integrated" : "portal-shell"}>
+      {integrated ? <WorkspaceNavigation view={activeView} canManage={user.role === "SYSTEM_ADMIN"} onNavigate={navigate} /> : <aside className={`sidebar ${sidebarOpen ? "open" : ""}`}>
         {portalSettings?.meditechPortalUrl && <a className="suite-return" href={portalSettings.meditechPortalUrl}>← Meditech çalışma alanı</a>}
         <div className="sidebar-brand"><div className="brand-mark small">FH</div><div><strong>Buray File Hub</strong><span>Buray Demiryolu</span></div><button className="icon-button sidebar-close" onClick={() => setSidebarOpen(false)} aria-label="Menüyü kapat"><X size={18} /></button></div>
         <div className="sidebar-content">
@@ -1306,13 +1340,13 @@ export function PortalApp() {
           <div className="sidebar-storage"><div className="storage-title"><span>Alan kullanımı</span><HardDrive size={16} /></div><strong>{formatBytes(totalUsed)}</strong><span>{totalQuota ? `${formatBytes(totalQuota)} ortak alan kotası` : "Henüz kota ayrılmadı"}</span><div className="mini-progress"><i style={{ width: `${totalQuota ? Math.min(totalUsed / totalQuota * 100, 100) : 0}%` }} /></div></div>
         </div>
         <button className="profile-chip" onClick={logout} aria-label="Oturumu kapat" title="Oturumu kapat"><span className="avatar">{initials(user.displayName)}</span><span><strong>{user.displayName}</strong><small>{user.role === "SYSTEM_ADMIN" ? "Sistem yöneticisi" : "Şirket kullanıcısı"}</small></span><LogOut size={17} /></button>
-      </aside>
+      </aside>}
 
-      <main className="main-area">
-        <header className="topbar">
-          <button className="icon-button mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="Menüyü aç"><Menu size={20} /></button>
+      <ContentTag className={integrated ? "fh-body" : "main-area"}>
+        <header className={integrated ? "fh-tools" : "topbar"}>
+          {!integrated && <button className="icon-button mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="Menüyü aç"><Menu size={20} /></button>}
           <div className="global-search"><Search size={18} /><input ref={searchInputRef} value={search} onChange={(event) => setSearch(event.target.value)} placeholder={selectedSpace ? (spaceTab === "documents" ? "Bu alanın belgelerinde ara" : "Bu alanda dosya ara") : activeView === "documents" ? "Belge adı, numarası veya içerikte ara" : "Ekranda ara"} aria-label="Ara"/><kbd>⌘ K</kbd></div>
-          <div className="top-actions"><button className="icon-button" aria-label="Yardım" onClick={() => setHelpOpen(true)}><CircleHelp size={19} /></button><NotificationBell key={user.id} api={api} settings={dmsSettings} notify={showNotice} /><span className="top-divider"/><button className="compact-user" onClick={() => navigate("settings")}><span className="avatar light">{initials(user.displayName)}</span><span>{user.displayName}</span><ChevronDown size={15} /></button></div>
+          <div className="top-actions"><button className="icon-button" aria-label="Yardım" onClick={() => setHelpOpen(true)}><CircleHelp size={19} /></button><NotificationBell key={user.id} onQuality={integrated ? () => navigate("quality") : undefined} api={api} settings={dmsSettings} notify={showNotice} />{!integrated && <><span className="top-divider"/><button className="compact-user" onClick={() => navigate("settings")}><span className="avatar light">{initials(user.displayName)}</span><span>{user.displayName}</span><ChevronDown size={15} /></button></>}</div>
         </header>
 
         {contentLoading && <div className="content-progress" role="status"><LoaderCircle className="spin" size={16}/> İçerik güncelleniyor</div>}
@@ -1359,7 +1393,7 @@ export function PortalApp() {
                 <div className="page-heading file-heading"><div><div className="title-row"><span className="large-folder"><Folder size={26} fill="currentColor"/></span><div><h2>{currentPath.split("/").at(-1) || "Dosyalar"}</h2><p>{currentPath ? "Bu klasördeki dosya ve alt klasörler" : "Ortak alanın güncel dosya ve klasörleri"}</p></div></div></div>{canUpload && <div className="heading-actions"><button className="secondary-button" onClick={() => setFolderOpen(true)}><FolderPlus size={17}/>Yeni Klasör</button><button className="primary-button" onClick={() => fileInputRef.current?.click()}><Upload size={17}/>Dosya Yükle</button><input ref={fileInputRef} hidden type="file" multiple onChange={(event) => event.target.files && void handleFiles(event.target.files)}/></div>}</div>
                 <div className="file-toolbar"><div><button className={`toolbar-button ${fileFilter === "all" ? "active" : ""}`} onClick={() => setFileFilter("all")}>Tümü</button><button className={`toolbar-button ${fileFilter === "files" ? "active" : ""}`} onClick={() => setFileFilter("files")}>Dosyalar</button><button className={`toolbar-button ${fileFilter === "folders" ? "active" : ""}`} onClick={() => setFileFilter("folders")}>Klasörler</button></div><span>{filteredFiles.length} öğe</span></div>
                 {canUpload ? <div className="drop-zone" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); void handleFiles(event.dataTransfer.files); }}><CloudUpload size={20}/><span>Dosyaları yüklemek için buraya sürükleyin</span><button onClick={() => fileInputRef.current?.click()}>Dosya seç</button></div> : <div className="drop-zone readonly"><LockKeyhole size={18}/><span>Bu alanda yalnızca görüntüleme yetkiniz bulunuyor.</span></div>}
-                <div className="file-table-wrap"><table className="file-table"><thead><tr><th className="check-cell"><input type="checkbox" aria-label="Tümünü seç" checked={filteredFiles.length > 0 && filteredFiles.every((file) => selectedFiles.has(file.href))} onChange={(event) => setSelectedFiles(event.target.checked ? new Set(filteredFiles.map((file) => file.href)) : new Set())}/></th><th>Ad</th><th>Sahibi</th><th>Değiştirilme</th><th>Boyut</th><th aria-label="İşlemler"/></tr></thead><tbody>{filteredFiles.map((file) => <tr key={file.href} onDoubleClick={() => file.isDirectory && void openFolder(file.name)}><td className="check-cell"><input type="checkbox" checked={selectedFiles.has(file.href)} onChange={(event) => setSelectedFiles((current) => { const next = new Set(current); if (event.target.checked) next.add(file.href); else next.delete(file.href); return next; })} aria-label={`${file.name} seç`}/></td><td><button className="file-name" disabled={!file.isDirectory && !canDownload} onClick={() => file.isDirectory ? void openFolder(file.name) : window.open(`/api/spaces/${selectedSpace.id}/files/download?path=${encodeURIComponent([currentPath, file.name].filter(Boolean).join("/"))}&disposition=inline`, "_blank")}><span className={`file-icon ${file.isDirectory ? "folder" : ""}`}>{fileIcon(file)}</span><span><strong>{file.name}</strong><small>{file.isDirectory ? "Klasör" : file.contentType || "Dosya"}</small></span></button></td><td>{selectedSpace.owner?.displayName || user.displayName}</td><td>{formatDate(file.modifiedAt)}</td><td>{file.isDirectory ? "—" : formatBytes(file.size)}</td><td><div className="row-actions">{!file.isDirectory && canDownload && <button className="icon-button" title="İndir" onClick={() => window.open(`/api/spaces/${selectedSpace.id}/files/download?path=${encodeURIComponent([currentPath, file.name].filter(Boolean).join("/"))}`, "_blank")}><ArrowDownToLine size={16}/></button>}{canEdit && <button className="icon-button" title="Yeniden adlandır" onClick={() => setFileAction({ mode: "rename", file })}><Pencil size={15}/></button>}{canDelete && <button className="icon-button danger" title="Çöp kutusuna taşı" onClick={() => setFileAction({ mode: "delete", file })}><Trash2 size={15}/></button>}</div></td></tr>)}</tbody></table>{!filteredFiles.length && <div className="empty-files"><Folder size={36}/><strong>{search || fileFilter !== "all" ? "Eşleşen öğe yok" : "Bu klasör boş"}</strong><span>{search || fileFilter !== "all" ? "Arama veya filtre seçiminizi değiştirin." : canUpload ? "Dosyaları sürükleyin veya “Dosya Yükle” ile başlayın." : "Bu alanda henüz dosya bulunmuyor."}</span></div>}</div>
+                <div className="file-table-wrap"><table className="file-table"><thead><tr><th className="check-cell"><input type="checkbox" aria-label="Tümünü seç" checked={filteredFiles.length > 0 && filteredFiles.every((file) => selectedFiles.has(file.href))} onChange={(event) => setSelectedFiles(event.target.checked ? new Set(filteredFiles.map((file) => file.href)) : new Set())}/></th><th>Ad</th><th>Sahibi</th><th>Değiştirilme</th><th>Boyut</th><th aria-label="İşlemler"/></tr></thead><tbody>{filteredFiles.map((file) => <tr key={file.href} onDoubleClick={() => file.isDirectory && void openFolder(file.name)}><td className="check-cell"><input type="checkbox" checked={selectedFiles.has(file.href)} onChange={(event) => setSelectedFiles((current) => { const next = new Set(current); if (event.target.checked) next.add(file.href); else next.delete(file.href); return next; })} aria-label={`${file.name} seç`}/></td><td><button className="file-name" disabled={!file.isDirectory && !canDownload} onClick={() => file.isDirectory ? void openFolder(file.name) : window.open(filehubUrl(`/api/spaces/${selectedSpace.id}/files/download?path=${encodeURIComponent([currentPath, file.name].filter(Boolean).join("/"))}&disposition=inline`), "_blank")}><span className={`file-icon ${file.isDirectory ? "folder" : ""}`}>{fileIcon(file)}</span><span><strong>{file.name}</strong><small>{file.isDirectory ? "Klasör" : file.contentType || "Dosya"}</small></span></button></td><td>{selectedSpace.owner?.displayName || user.displayName}</td><td>{formatDate(file.modifiedAt)}</td><td>{file.isDirectory ? "—" : formatBytes(file.size)}</td><td><div className="row-actions">{!file.isDirectory && canDownload && <button className="icon-button" title="İndir" onClick={() => window.open(filehubUrl(`/api/spaces/${selectedSpace.id}/files/download?path=${encodeURIComponent([currentPath, file.name].filter(Boolean).join("/"))}`), "_blank")}><ArrowDownToLine size={16}/></button>}{canEdit && <button className="icon-button" title="Yeniden adlandır" onClick={() => setFileAction({ mode: "rename", file })}><Pencil size={15}/></button>}{canDelete && <button className="icon-button danger" title="Çöp kutusuna taşı" onClick={() => setFileAction({ mode: "delete", file })}><Trash2 size={15}/></button>}</div></td></tr>)}</tbody></table>{!filteredFiles.length && <div className="empty-files"><Folder size={36}/><strong>{search || fileFilter !== "all" ? "Eşleşen öğe yok" : "Bu klasör boş"}</strong><span>{search || fileFilter !== "all" ? "Arama veya filtre seçiminizi değiştirin." : canUpload ? "Dosyaları sürükleyin veya “Dosya Yükle” ile başlayın." : "Bu alanda henüz dosya bulunmuyor."}</span></div>}</div>
                 <div className="file-footer"><span>{filteredFiles.length} öğe</span><span>{formatBytes(filteredFiles.reduce((sum, file) => sum + file.size, 0))}</span></div>
               </>}
               {spaceTab === "documents" && <DocumentCenter api={api} spaces={spaces} settings={dmsSettings} search={search} notify={showNotice} onSpacesChanged={loadSpaces} onCatalogueChanged={loadPortalData} spaceId={selectedSpace.id} spaceName={selectedSpace.name} />}
@@ -1379,7 +1413,7 @@ export function PortalApp() {
                 : activeView === "access" && user.role === "SYSTEM_ADMIN" ? <AccessAdmin api={api} notify={showNotice} search={search} />
                 : activeView === "settings" ? <SettingsView api={api} notify={showNotice} user={user} settings={portalSettings} dms={dmsSettings} onRevokeSessions={() => void revokeOtherSessions()} onUpdateSystemSettings={updateSystemSettings} />
                   : null}
-      </main>
+      </ContentTag>
 
       {createOpen && <CreateSpaceModal onClose={() => setCreateOpen(false)} onSubmit={createSpace} saving={savingSpace} />}
       {folderOpen && <CreateFolderModal onClose={() => setFolderOpen(false)} onSubmit={createFolder} />}
@@ -1576,7 +1610,7 @@ function ArchivesView({ items, search, onRefresh, onCancel }: { items: ArchiveIt
       <tbody>{filtered.map((item) => <tr key={item.id}>
         <td><strong>{item.space.name}</strong>{item.status === "FAILED" && <small className="archive-error">{errors[item.errorCode ?? ""] ?? "Arşiv hazırlanamadı. Alanı kontrol edin veya sistem yöneticisine bildirin."}</small>}{item.requiresRebuild && <small className="archive-error">Bu eski paketin belge güvenliği doğrulanamıyor. Ortak alan ayarlarından arşivi yeniden oluşturun.</small>}</td>
         <td>{item.requestedBy.displayName}</td><td><StatusBadge value={item.status}/></td><td><div className="archive-progress"><i style={{ width: `${item.progress}%` }}/></div><small>%{item.progress}</small></td><td>{formatDateTime(item.createdAt)}</td><td>{item.sizeBytes ? formatBytes(Number(item.sizeBytes)) : "—"}</td>
-        <td><div className="row-actions">{item.status === "READY" && !item.requiresRebuild && <button className="table-action" onClick={() => window.open(`/api/archives/${item.id}/download`, "_blank")}><ArrowDownToLine size={14}/>İndir</button>}{["QUEUED", "PROCESSING", "READY"].includes(item.status) && <button className="table-action danger-text" onClick={() => onCancel(item)}>İptal</button>}</div></td>
+        <td><div className="row-actions">{item.status === "READY" && !item.requiresRebuild && <button className="table-action" onClick={() => window.open(filehubUrl(`/api/archives/${item.id}/download`), "_blank")}><ArrowDownToLine size={14}/>İndir</button>}{["QUEUED", "PROCESSING", "READY"].includes(item.status) && <button className="table-action danger-text" onClick={() => onCancel(item)}>İptal</button>}</div></td>
       </tr>)}</tbody>
     </table> : <EmptyPanel icon={<Archive size={28}/>} title="Arşiv işi bulunmuyor" text="Alan sahibi, ortak alan ayarlarından gerçek bir ZIP arşivi talep edebilir."/>}</div>
   </section>;

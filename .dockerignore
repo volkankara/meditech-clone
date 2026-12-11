@@ -10,6 +10,16 @@ Adsız
 *.log
 
 apps/mobile
-# FileHub is released independently. Keep its sources, dependencies and fixture assets out of the portal image.
-filehub
+# Only the shared FileHub client, its domain imports and build inputs enter the build context.
+filehub/*
+!filehub/package*.json
+!filehub/app
+!filehub/server
+filehub/server/*
+!filehub/server/dms
+!filehub/server/lib
+!filehub/server/access
+!filehub/scripts
+filehub/scripts/*
+!filehub/scripts/prepare-processors.mjs
 .github

@@ -1,3 +1,4 @@
+import {filehubNav, selectFilehubSection} from './filehub-ui.mjs';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
@@ -26,17 +27,18 @@ const main=page.locator('#main');
 async function api(path) {const r=await page.request.get(portal+'/api'+path);assert.ok(r.ok(),path+' '+r.status());return r.json();}
 async function visit(path,text) {
   await page.goto(portal+path);
+  if (path==='/isg' || path==='/kalite') await page.getByRole('combobox',{name:'İşyeri',exact:true}).selectOption({label:'Saha İşletmesi'});
   await expect(main).toContainText(text,{timeout:15000});
   await expect(main).not.toContainText(/Sayfa bulunamadı|İşlem tamamlanamadı|Bir hata oluştu/);
 }
 async function fhNav(button) {
-  await page.locator('aside').getByRole('button',{name:button}).first().click();
+  await selectFilehubSection(page,button);
 }
 async function land(section) {
   await page.goto(portal+'/filehub');
-  await main.getByRole('button',{name:section+' ekranını aç'}).click();
-  await page.waitForURL(u=>u.origin===fh);
-  await expect(page.getByRole('link',{name:/Meditech çalışma alanı/})).toBeVisible({timeout:25000});
+  await fhNav(section);
+  assert.equal(new URL(page.url()).origin,portal);
+  await expect(page.getByRole('navigation',{name:'Ana menü'})).toBeVisible();
 }
 try {
   await check('Portal · Örnek yönetici girişi',async()=>{
@@ -53,13 +55,77 @@ try {
     ['/dokumanlar/e-imzali','İmzalı belgeler','Demo Imza'],['/dokumanlar/dijital-imza','Dijital imza','Personel izin prosedürü'],
     ['/dokumanlar/teslim-edilen','Belge teslimi','Personel izin prosedürü'],['/isyerleri','İşyeri yönetimi','Emre Yılmaz'],
     ['/isg','Ramak kala bildirimleri','geçiş işaretlemesi'],['/kalite','İSG düzeltici faaliyetleri','Geçiş işaretlemesini'],
-    ['/filehub','FileHub geçişleri','Kontrollü dokümanlar'],
+    ['/filehub','FileHub Belge Merkezi','Hat ölçüm ve kalibrasyon kaydı'],
   ]) await check('Portal · '+label,()=>visit(path,content));
   for(const [endpoint,path,field] of [['/hr/employees','/personel','fullName'],['/hr/leaves','/izinler','employeeName'],['/documents','/dokumanlar','title'],['/documents/archive','/dokumanlar/dijital-arsiv','title']]){
     await check('Portal · Kayıt ayrıntısı '+path,async()=>{const row=(await api(endpoint)).items[0];assert.ok(row);await visit(path+'/'+row.id,row[field]||'Talep');});
   }
   for(const [path,detail] of [['/isg','geçiş işaretlemesi'],['/kalite','Geçiş işaretlemesini']]) await check('Portal · İşyeri kaydının ayrıntısı '+path,async()=>{
     await visit(path,detail); await main.locator('a[href^="'+path+'/"]').first().click();await expect(main).toContainText(detail);
+  });
+  await check('FileHub · Sol menü, aynı adres ve tarayıcı geçmişi',async()=>{
+    const nav=page.getByRole('navigation',{name:'Ana menü'});
+    await visit('/dokumanlar','Personel izin prosedürü');
+    const group=nav.getByRole('button',{name:'Dokümanlar',exact:true});
+    const links=group.locator('..').locator('.rail-children a');
+    const labels=await links.allTextContents();
+    const entry=nav.getByRole('link',{name:'FileHub · Doküman ve kalite merkezi'});
+    await entry.click();
+    await expect(main).toContainText('Hat ölçüm ve kalibrasyon kaydı');
+    assert.equal(new URL(page.url()).pathname,'/filehub');
+    await page.screenshot({path:out+'/05-filehub-belgeler.png'});
+    await expect(entry).toHaveAttribute('aria-current','page');
+    assert.deepEqual(await links.allTextContents(),labels);
+    await expect(page.locator('.filehub-ui aside.sidebar, .filehub-ui .sidebar-brand, .filehub-ui iframe')).toHaveCount(0);
+    await fhNav('Kalite Merkezi');
+    await expect(main).toContainText('Ölçüm etiketi güncellenmeli');
+    assert.equal(page.url(),portal+'/filehub/kalite');
+    await page.goBack();await expect(main).toContainText('Hat ölçüm ve kalibrasyon kaydı');
+    await page.goForward();await page.reload();await expect(main).toContainText('Ölçüm etiketi güncellenmeli');
+    assert.equal(context.pages().length,1);
+  });
+  await check('FileHub · Dar ekranda bölüm geçişi ve portal menüsü',async()=>{
+    try {
+      for (const width of [360,390,768]) {
+        await page.setViewportSize({width,height:844});
+        for (const [section,content] of [['Belge Merkezi','Hat ölçüm ve kalibrasyon kaydı'],['Ortak Alanlar','Kalite'],['Belge Kabul','İncelenecek saha yazısı'],['Kalite Merkezi','Ölçüm etiketi güncellenmeli']]) {
+          await fhNav(section); await expect(main).toContainText(content);
+          assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),width+' px · '+section+' yatay taşıyor');
+        }
+      }
+      await page.setViewportSize({width:390,height:844});
+      await fhNav('Kalite Merkezi');await expect(main).toContainText('Ölçüm etiketi güncellenmeli');
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'Sayfa yatay taşıyor');
+      await page.screenshot({path:out+'/04-filehub-mobil.png'});
+      await page.getByRole('button',{name:'Menüyü aç'}).click();
+      await expect(page.getByRole('link',{name:'FileHub · Doküman ve kalite merkezi'})).toBeVisible();
+      await page.getByRole('button',{name:'Menüyü kapat'}).click();
+    } finally { await page.setViewportSize({width:1440,height:980}); }
+  });
+  await check('FileHub · Bulunmayan bölümden Belge Merkezi’ne dönüş',async()=>{
+    await page.goto(portal+'/filehub/bilinmeyen');await expect(main).toContainText('FileHub bölümü bulunamadı');
+    await main.getByRole('link',{name:'Belge Merkezi’ne dön'}).click();await expect(main).toContainText('Hat ölçüm ve kalibrasyon kaydı');
+  });
+  await check('FileHub · Bağlantı kesintisinden tekrar deneme',async()=>{
+    const where='**/api/filehub/connect*';
+    await page.route(where,r=>r.fulfill({status:503,json:{message:'FileHub geçici olarak çevrimdışı.'}}));
+    try {await page.reload();await expect(main.getByRole('alert')).toContainText('FileHub geçici olarak çevrimdışı.');}
+    finally {await page.unroute(where);}
+    await main.getByRole('button',{name:'Yeniden dene'}).click();await expect(main).toContainText('Hat ölçüm ve kalibrasyon kaydı');
+  });
+  await check('FileHub · Yerel PDF ve OCR dosyaları',async()=>{
+    for (const path of ['pdf.worker.min.mjs','worker.min.js','lang/tur.traineddata.gz','lang/eng.traineddata.gz']){
+      const response=await page.request.head(portal+'/processors/'+path);
+      assert.equal(response.status(),200,path);
+      assert.ok(Number(response.headers()['content-length'])>1024,path);
+      assert.ok(!response.headers()['content-type'].includes('text/html'),path);
+    }
+  });
+  await check('FileHub · Oturum, yazma doğrulaması ve kurum sınırı',async()=>{
+    const anonymous=await browser.newContext();
+    try {assert.equal((await anonymous.request.get(portal+'/api/filehub/me')).status(),401);} finally {await anonymous.close();}
+    assert.equal((await page.request.post(portal+'/api/filehub/settings/sessions/revoke-others',{data:{}})).status(),403);
+    assert.equal((await page.request.get(portal+'/api/filehub/me?org=999999')).status(),403);
   });
   for(const [destination,heading] of [['Kontrollü dokümanlar','Belge Merkezi'],['Ortak alanlar','Ortak Alanlar'],['Belge kabulü','Belge Kabul'],['Kalite Merkezi','Kalite Merkezi']])
     await check('Tek oturum · '+heading,async()=>{await land(destination);await expect(page.locator('main')).toContainText(({'Belge Merkezi':'Hat ölçüm ve kalibrasyon kaydı','Belge Kabul':'İncelenecek saha yazısı','Kalite Merkezi':'Ölçüm etiketi güncellenmeli','Ortak Alanlar':'Kalite'})[heading]);assert.ok(!new URL(page.url()).hash.includes('erp-sso'));});
@@ -77,18 +143,18 @@ try {
     });
   }
   await check('FileHub · İnceleme ve onay kuyrukları ve üretilmiş şablon',async()=>{
-    const r=await page.request.get(fh+'/api/dms/documents');assert.ok(r.ok());const docs=(await r.json()).documents;
+    const r=await page.request.get(portal+'/api/filehub/dms/documents');assert.ok(r.ok());const docs=(await r.json()).documents;
     for(const [title,status] of [['Teknik inceleme bekleyen yağlama planı','REVIEW'],['Onay bekleyen bakım teslim tutanağı','APPROVAL_PENDING'],['Şablondan üretilen saha teslim yazısı','DRAFT']]) assert.equal(docs.find(d=>d.title===title)?.status,status);
   });
   await check('FileHub · Yayımlanan belgenin dosyası, şablonu ve saklama politikası',async()=>{
-    const get=async(path)=>{const res=await page.request.get(fh+path);assert.ok(res.ok(),path+' '+res.status());return res.json();};
+    const get=async(path)=>{const res=await page.request.get(portal+path.replace('/api/','/api/filehub/'));assert.ok(res.ok(),path+' '+res.status());return res.json();};
     const catalogue=await get('/api/dms/templates');assert.ok(JSON.stringify(catalogue).includes('Örnek saha yazısı'));
     const policies=await get('/api/admin/dms/retention-policies');assert.ok(JSON.stringify(policies).includes('Yıllık saha kaydı incelemesi'));
     await fhNav(/^Belge Merkezi/); await page.getByText('Hat ölçüm ve kalibrasyon kaydı',{exact:true}).first().click();
     await expect(page.getByRole('dialog')).toContainText('Hat ölçüm ve kalibrasyon kaydı');
     const docs=await get('/api/dms/documents?q=Hat%20%C3%B6l%C3%A7%C3%BCm'); const record=docs.documents.find(d=>d.title==='Hat ölçüm ve kalibrasyon kaydı');
     assert.ok(record);const information=await get('/api/dms/documents/'+record.id);const version=information.versions[0];
-    const bytes=await page.request.get(fh+'/api/dms/documents/'+record.id+'/file?version='+version.id);
+    const bytes=await page.request.get(portal+'/api/filehub/dms/documents/'+record.id+'/file?version='+version.id);
     assert.equal(bytes.status(),200);assert.match((await bytes.body()).toString('utf8'),/Yerel örnek kaydı/);
     await page.getByRole('button',{name:'Pencereyi kapat'}).click();
   });
@@ -99,7 +165,7 @@ try {
       if(needle) await expect(page.getByRole('tabpanel')).toContainText(needle);else await expect(page.getByRole('tabpanel')).toContainText(/Sistem|Deniz|Kayıt|üyelik|başarılı/i);
     });
   }
-  await check('FileHub · Meditech’e dönüş',async()=>{await page.getByRole('link',{name:/Meditech çalışma alanı/}).click();await expect(main).toContainText('Kontrollü dokümanlar');});
+  await check('FileHub · Meditech’e dönüş',async()=>{await page.getByRole('link',{name:'Buray Portal ana sayfa'}).click();await expect(main).toContainText('Çalışan dağılımı');});
   await check('Tek oturum · tek kullanımlık giriş ve kurum doğrulaması',async()=>{
     const issued=await page.request.post(portal+'/api/integrations/filehub/launch',{data:{section:'spaces'}});assert.equal(issued.status(),200);
     const {url}=await issued.json();const token=new URL(url).hash.slice(9);
@@ -114,9 +180,15 @@ try {
     const response=await page.request.post(portal+'/api/auth/demo',{data:{role}}); assert.equal(response.status(),204);
     const me=await api('/auth/session');assert.equal(me.user.role,role);
     await land('Kontrollü dokümanlar');
-    const user=await (await page.request.get(fh+'/api/me')).json();
+    const user=await (await page.request.get(portal+'/api/filehub/me')).json();
     assert.equal(user.username,'demo.'+role);assert.equal(user.role,'USER');assert.equal(user.erpManaged,true);
-    await expect(page.locator('aside').getByRole('button',{name:'Kullanıcılar'})).toHaveCount(0);
+    await filehubNav(page).locator('summary').click();await expect(filehubNav(page).getByRole('button',{name:'Kullanıcılar'})).toHaveCount(0);
+  });
+  await check('FileHub · Çalışan yönetim bağlantısında yetki uyarısı görür',async()=>{
+    await page.goto(portal+'/filehub/kullanicilar');
+    await expect(main.getByRole('alert')).toContainText('Bu bölüme erişim yetkiniz yok');
+    await expect(main.getByRole('table')).toHaveCount(0);
+    await main.getByRole('button',{name:'Belge Merkezi’ne dön'}).click();await expect(filehubNav(page)).toBeVisible();
   });
   await check('Çalışan uygulaması · giriş, bildirim detayı ve yeni form',async()=>{
     await page.setViewportSize({width:390,height:844});await page.goto(portal+'/calisan/');

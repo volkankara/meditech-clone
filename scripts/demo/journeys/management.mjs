@@ -1,3 +1,4 @@
+import { selectFilehubSection } from '../filehub-ui.mjs';
 import { randomBytes } from 'node:crypto';
 export default async function management({
   expect,
@@ -11,27 +12,19 @@ export default async function management({
   field,
   choose,
   tag,
-  fh,
 }) {
   const p = pages.admin,
     content = p.locator('main'),
     d = p.getByRole('dialog'),
     username = 'qa.' + tag;
   const check = (id, kind, name, fn) => run('ADM-' + id, kind, name, p, fn);
-  const nav = async (name) =>
-    p
-      .locator('aside')
-      .getByRole('button', { name: new RegExp('^' + name) })
-      .first()
-      .click();
+  const nav = (name) => selectFilehubSection(p,name);
   await check(
     '01',
     'olumlu',
     'Yönetici FileHub genel bakış ve kullanıcı dizinine menüden ulaşır',
     async () => {
       await go(p, '/filehub');
-      await click(main(p), 'Kontrollü dokümanlar ekranını aç');
-      await p.waitForURL((u) => u.origin === fh);
       await nav('Genel Bakış');
       await expect(content).toContainText('Ortak Alanlar');
       await nav('Kullanıcılar');

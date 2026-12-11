@@ -1,10 +1,10 @@
+import {filehubNav, selectFilehubSection} from '../filehub-ui.mjs';
 export default async function filehub({
   assert,
   expect,
   run,
   pages,
   portal,
-  fh,
   go,
   main,
   click,
@@ -22,9 +22,9 @@ export default async function filehub({
     check = (id, kind, name, page, fn) => run('FH-' + id, kind, name, page, fn);
   const land = async (page, section) => {
     await go(page, '/filehub');
-    await click(main(page), section + ' ekranını aç');
-    await page.waitForURL((url) => url.origin === fh);
-    await expect(page.getByRole('link', { name: /Meditech çalışma alanı/ })).toBeVisible({ timeout: 25000 });
+    await selectFilehubSection(page,section);
+    assert.equal(new URL(page.url()).origin,portal);
+    await expect(page.getByRole('navigation',{name:'Ana menü'})).toBeVisible();
   };
   const quality = async (area) => {
     await land(p, 'Kalite Merkezi');
@@ -140,12 +140,7 @@ export default async function filehub({
     p,
     async () => {
       await p.reload();
-      await p.getByRole('link', { name: /Meditech çalışma alanı/ }).waitFor();
-      await p
-        .locator('aside')
-        .getByRole('button', { name: /^Ortak Alanlar/ })
-        .first()
-        .click();
+      await selectFilehubSection(p,'Ortak Alanlar');
       await p
         .locator('button.space-card')
         .filter({ has: p.getByText('Kalite', { exact: true }) })
@@ -303,18 +298,19 @@ export default async function filehub({
     async () => {
       await land(member, 'Kontrollü dokümanlar');
       await expect(member.getByRole('heading', { name: 'Belgeleriniz, tek bir yerde.' })).toBeVisible();
+      await filehubNav(member).locator('summary').click();
       for (const name of ['Kullanıcılar', 'Roller ve Yetkiler', 'Sistem Durumu'])
-        await expect(button(member.locator('aside'), name)).toHaveCount(0);
+        await expect(button(filehubNav(member), name)).toHaveCount(0);
     },
   );
   await check(
     '21',
     'olumlu',
-    'FileHub bağlantısı aynı kullanıcının Meditech oturumuna döner',
+    'Kullanıcı aynı oturumda portal menüsünden ana sayfaya döner',
     member,
     async () => {
-      await member.getByRole('link', { name: /Meditech çalışma alanı/ }).click();
-      await expect(main(member)).toContainText('Kontrollü dokümanlar');
+      await member.getByRole('link', { name: 'Buray Portal ana sayfa' }).click();
+      await expect(main(member)).toContainText('Çalışan dağılımı');
       assert.equal(new URL(member.url()).origin, portal);
       await expect(member.getByRole('button', { name: 'Hesap menüsü' })).toContainText('Emre Yılmaz');
     },

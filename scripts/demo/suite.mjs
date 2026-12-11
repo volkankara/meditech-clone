@@ -23,7 +23,7 @@ async function key(name) {
 const [secret,password,adminPassword,dbPassword]=await Promise.all(['sso.key','demo-password.txt','filehub-admin.key','filehub-db.key'].map(key));
 const p=demoPorts();
 const origin='http://127.0.0.1:'+p.portal,web='http://localhost:'+p.web;
-Object.assign(process.env,{PORT:String(p.portal),PORTAL_PG_PORT:String(p.pg),FILEHUB_PUBLIC_URL:web,
+Object.assign(process.env,{PORT:String(p.portal),PORTAL_PG_PORT:String(p.pg),FILEHUB_API_URL:'http://127.0.0.1:'+p.api,FILEHUB_PUBLIC_URL:web,
   FILEHUB_ORGANIZATION_ID:'1',FILEHUB_SSO_SECRET:secret,ERP_AUTH_ENABLED:'true',ERP_API_URL:origin+'/api',
   ERP_SSO_SECRET:secret,MEDITECH_PORTAL_URL:origin+'/filehub',FILEHUB_BUILD_TARGET:'node',
   FILEHUB_LOCAL_NEXTCLOUD_STATE_PATH:path.join(fhHome,'suite-storage.json'),

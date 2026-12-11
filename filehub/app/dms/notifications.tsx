@@ -13,7 +13,7 @@ type NotificationPage = { notifications: Receipt[]; total: number; unreadCount: 
 type Preferences = { workflowEnabled: boolean; processingEnabled: boolean; remindersEnabled: boolean };
 
 /** Mounted with a user-id key: receipt state is never shared between signed-in users. */
-export function NotificationBell({ api, settings, notify }: { api: ApiClient; settings: DmsSettings | null; notify: Notify }) {
+export function NotificationBell({ api, settings, notify, onQuality }: { onQuality?: () => void; api: ApiClient; settings: DmsSettings | null; notify: Notify }) {
   const [open, setOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [qualityCount, setQualityCount] = useState(0);
@@ -45,12 +45,13 @@ export function NotificationBell({ api, settings, notify }: { api: ApiClient; se
     </button>
     {/* The sticky header's backdrop-filter creates a containing block for fixed children.
         Dialogs belong to the document viewport, not the 64px header. */}
-    {open && createPortal(<NotificationModal api={api} onClose={() => setOpen(false)} onCount={setUnreadCount} onOpenDocument={(receipt) => { setOpen(false); setInitialTab(receipt.kind === "READ_REQUESTED" ? "distribution" : "preview"); setDocumentId(receipt.documentId); }} />, document.body)}
-    {documentId && createPortal(<DocumentDetailModal key={documentId} api={api} id={documentId} initialTab={initialTab} settings={settings} onClose={() => setDocumentId(null)} onChanged={refreshBadge} onOpenDocument={id => { setInitialTab("preview"); setDocumentId(id); }} notify={notify} processFile={processFile} />, document.body)}
+    {open && createPortal(<NotificationModal api={api} onQuality={onQuality} onClose={() => setOpen(false)} onCount={setUnreadCount} onOpenDocument={(receipt) => { setOpen(false); setInitialTab(receipt.kind === "READ_REQUESTED" ? "distribution" : "preview"); setDocumentId(receipt.documentId); }} />, document.querySelector(".filehub-ui") ?? document.body)}
+    {documentId && createPortal(<DocumentDetailModal key={documentId} api={api} id={documentId} initialTab={initialTab} settings={settings} onClose={() => setDocumentId(null)} onChanged={refreshBadge} onOpenDocument={id => { setInitialTab("preview"); setDocumentId(id); }} notify={notify} processFile={processFile} />, document.querySelector(".filehub-ui") ?? document.body)}
   </>;
 }
 
-function NotificationModal({ api, onClose, onCount, onOpenDocument }: {
+function NotificationModal({ api, onClose, onCount, onOpenDocument, onQuality }: {
+  onQuality?: () => void;
   api: ApiClient; onClose: () => void; onCount: (count: number) => void; onOpenDocument: (receipt: Receipt) => void;
 }) {
   const dialogRef = useModalFocus<HTMLElement>(onClose);
@@ -106,7 +107,7 @@ function NotificationModal({ api, onClose, onCount, onOpenDocument }: {
         {message && <p role="alert">{message}</p>}{success && <p role="status">{success}</p>}
         {busy && <p role="status">Bildirimler güncelleniyor…</p>}
         {page && <p>{page.total} belge bildirimi · {page.unreadCount} okunmamış</p>}
-        {!!page?.qualityCount && <p><a href="#kalite-merkezi" onClick={onClose}>Kalite Merkezi · {page.qualityCount} gecikme bildirimi</a></p>}
+        {!!page?.qualityCount && <p><a href={onQuality ? "/filehub/kalite" : "#kalite-merkezi"} onClick={event => { onClose(); if (onQuality) { event.preventDefault(); onQuality(); } }}>Kalite Merkezi · {page.qualityCount} gecikme bildirimi</a></p>}
         <ul className="notification-list" aria-label="Belge bildirimleri">{page?.notifications.map((receipt) => <li key={receipt.id} className="dms-version-card">
           <strong>{receipt.message}{!receipt.readAt && " · Yeni"}</strong><span>{receipt.number} · {receipt.title}</span><small>{formatDateTime(receipt.createdAt)}</small>
           <div className="notification-toolbar"><button className="text-button" disabled={busy} onClick={() => void read(receipt, true)}>Belgeyi aç</button>{!receipt.readAt && <button className="text-button" disabled={busy} onClick={() => void read(receipt, false)}><Check size={16} />Okundu işaretle</button>}</div>

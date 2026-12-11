@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 
 // Portal ekranlarının ve Belge Merkezi bileşenlerinin paylaştığı biçimlendirme, form ve diyalog yardımcıları.
 
-type ApiErrorPayload = { error?: { code?: string; message?: string; details?: unknown; fields?: Record<string, string[]>; requestId?: string } };
+type ApiErrorPayload = { message?: string; error?: { code?: string; message?: string; details?: unknown; fields?: Record<string, string[]>; requestId?: string } };
 type ApiError = Error & { code?: string; details?: unknown; fields?: Record<string, string[]>; requestId?: string };
 export type ApiClient = <T>(path: string, init?: RequestInit) => Promise<T>;
 export type NoticeKind = "success" | "error" | "info";
@@ -85,7 +85,7 @@ export async function parseResponse<T>(response: Response): Promise<T> {
     const labels: Record<string, string> = { username: "Kullanıcı adı", displayName: "Ad soyad", email: "E-posta", password: "Parola", newPassword: "Yeni parola", name: "Ad", description: "Açıklama", quotaBytes: "Kota", storageWarningPercent: "Uyarı eşiği", storageCriticalPercent: "Kritik eşik", title: "Belge başlığı", number: "Belge numarası", type: "Belge türü", documentDate: "Belge tarihi", expiry: "Son geçerlilik", names: "Departmanlar" };
     const fieldEntry = Object.entries(payload.error?.fields ?? {}).find(([, messages]) => messages?.length);
     const fieldMessage = fieldEntry ? `${labels[fieldEntry[0]] ?? fieldEntry[0]}: ${fieldEntry[1][0]}` : null;
-    const message = fieldMessage ?? payload.error?.message ?? "İşlem tamamlanamadı.";
+    const message = fieldMessage ?? payload.error?.message ?? payload.message ?? "İşlem tamamlanamadı.";
     const error = new Error(message) as ApiError;
     error.code = payload.error?.code;
     error.details = payload.error?.details;

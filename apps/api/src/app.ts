@@ -1,4 +1,5 @@
 import { qualityRoutes } from './modules/quality/routes';
+import { workspaceRouter } from './modules/filehub/workspace';
 import { filehubConfig, filehubRoutes } from './modules/filehub/routes';
 import { safetyRoutes } from './modules/safety/routes';
 import { organizationRoutes } from './modules/organization/routes';
@@ -68,7 +69,7 @@ export function createApp(
         req.headers.origin === origin.origin ||
         (options.demo && req.headers.origin === origin.origin.replace('127.0.0.1', 'localhost'));
       ensure(!req.headers.origin || allowed, 403, 'İsteğin kaynağı doğrulanamadı.');
-      ensure(req.is('application/json'), 415, 'İstek JSON biçiminde olmalıdır.');
+      if (!req.path.startsWith('/filehub/') || req.path === '/filehub/connect') ensure(req.is('application/json'), 415, 'İstek JSON biçiminde olmalıdır.');
     }
     next();
   });
@@ -86,7 +87,9 @@ export function createApp(
     express.json({ limit: '16kb' }),
     authRoutes(db, options.demo === true, options.secure === true),
   );
-  const bridge = filehubRoutes(db, filehubConfig(options.integrationsEnv ?? process.env, options.secure === true));
+  const filehub = filehubConfig(options.integrationsEnv ?? process.env, options.secure === true);
+  app.use('/api/filehub', workspaceRouter(db,filehub,options.secure === true));
+  const bridge = filehubRoutes(db,filehub);
   app.use(['/api/iam', '/api/integrations/filehub'], express.json({ limit: '4kb' }));
   app.use('/api', bridge);
   app.use('/api', (_req, res, next) => {
@@ -108,13 +111,16 @@ export function serveWeb(app: express.Express, dir = resolve('dist/web')) {
     express.static(dir, {
       index: false,
       setHeaders(res, file) {
+        // OCR compiles WebAssembly inside its local, separately served worker.
+        if (file.endsWith('worker.min.js'))
+          res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' data: blob:");
         if (file.includes('assets'))
           res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
       },
     }),
   );
   app.get('/{*route}', (req, res) => {
-    if (!req.accepts('html') || req.path.startsWith('/assets/')) {
+    if (!req.accepts('html') || req.path.startsWith('/assets/') || req.path.startsWith('/processors/')) {
       res.sendStatus(404);
       return;
     }

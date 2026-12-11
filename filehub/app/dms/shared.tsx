@@ -1,5 +1,6 @@
 "use client";
 
+import { filehubUrl } from "../workspace-runtime";
 import type { ApiClient } from "../portal-ui";
 import type { FieldDefinition, DynamicValues } from "../../server/dms/dynamic-metadata";
 import type { CodeConfiguration, CodeSegment } from "../../server/dms/document-codes";
@@ -361,7 +362,7 @@ export function documentFileUrl(documentId: string, versionId?: string | null, i
   if (versionId) params.set("version", versionId);
   if (inline) params.set("disposition", "inline");
   const query = params.toString();
-  return `/api/dms/documents/${documentId}/file${query ? `?${query}` : ""}`;
+  return filehubUrl(`/api/dms/documents/${documentId}/file${query ? `?${query}` : ""}`);
 }
 
 /** Sunucudaki sürüm dosyasını tarayıcıya alır (yeniden işleme ve OCR için). */

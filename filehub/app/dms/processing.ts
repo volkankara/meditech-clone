@@ -38,6 +38,7 @@ async function loadOcrWorker(progress: (message: string) => void): Promise<Tesse
   const { createWorker } = await import("tesseract.js");
   return createWorker(["tur", "eng"], 1, {
     workerPath: "/processors/worker.min.js",
+    workerBlobURL: false,
     corePath: "/processors/core",
     langPath: "/processors/lang",
     logger: (message: { status?: string; progress?: number }) => {

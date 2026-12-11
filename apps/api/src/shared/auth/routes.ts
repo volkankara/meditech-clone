@@ -46,6 +46,7 @@ export function authRoutes(db: Database, demo: boolean, secure: boolean) {
     activeUser(res);
     await endSession(db, req);
     res
+      .clearCookie('buray_fh_workspace', {path:'/api/filehub',httpOnly:true,sameSite:'strict',secure})
       .clearCookie('buray_session', { path: '/', httpOnly: true, sameSite: 'strict', secure })
       .status(204)
       .end();
